@@ -185,6 +185,29 @@
 .roster-v2:not([open]) { display:none; }
 /* 選擇要同步的設備：疊在清冊視窗上的較小視窗，手機版與清冊相同改為全螢幕（見下方 650px 規則）。 */
 .matrix-import-dialog.roster-site-picker { width:min(60rem,calc(100vw - 48px)); height:min(84dvh,52rem); }
+/* 弱電工程昇位圖：圖面優先保留空間，工具列與資訊面板在上下；手機版沿用清冊視窗全螢幕。 */
+.riser-toolbar { align-items:end; }
+.riser-toolbar .construction-plan-actions { flex-wrap:wrap; }
+.riser-canvas { overflow:auto; max-height:min(66dvh,48rem); border:1px solid var(--line,#dcded2); border-radius:7px; background:#fffefa; cursor:grab; touch-action:pan-x pan-y; }
+.riser-canvas:active { cursor:grabbing; }
+.riser-canvas:fullscreen { max-height:none; background:#fffefa; }
+.riser-canvas svg { display:block; max-width:none; }
+.riser-svg [data-riser-device], .riser-svg [data-riser-group], .riser-svg [data-riser-edge] { cursor:pointer; }
+.riser-info { margin-top:10px; }
+.riser-info h3 { margin:0 0 4px; }
+.riser-info p { margin:4px 0; }
+.riser-output > summary { cursor:pointer; padding:.4rem 0; font-weight:700; }
+@media(max-width:650px){
+  /* 手機版優先保留圖面空間：篩選兩欄並排、輸出收合、圖面加高。 */
+  .drawing-filter-bar.riser-toolbar { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .drawing-filter-bar.riser-toolbar > label { min-width:0; }
+  .drawing-filter-bar.riser-toolbar > .construction-plan-actions, .drawing-filter-bar.riser-toolbar > .riser-output { grid-column:1/-1; }
+  .riser-canvas { max-height:72dvh; }
+}
+.riser-check { display:inline-block; padding:2px 10px; border-radius:999px; font-size:.85em; white-space:nowrap; }
+.riser-check.warn { background:#fdecea; color:#9b2c22; }
+.riser-check.pending { background:#fff4dc; color:#8a5a00; }
+.riser-check.unknown { background:#eceee6; color:#4f5a49; }
 .roster-site-picker .roster-picker-footer { flex:0 0 auto; justify-content:flex-end; margin:0; padding:10px 24px; border-top:1px solid var(--line,#cbd2c5); background:#fbfcf8; }
 .roster-head { flex:0 0 auto; display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:20px 24px 16px; background:#f4f3ea; border-bottom:1px solid var(--line,#cbd2c5); }
 .roster-head h2 { margin:0; font:600 25px/1.4 var(--interface-display,inherit); letter-spacing:.025em; }

@@ -87,7 +87,7 @@ function projectDrawingsButton(projectId,plans){
 }
 // 施工規劃清冊入口放在「工作管理 > 施工規劃」各專案的「工程圖」按鈕旁。
 function projectRosterButton(projectId,plans){
- return plans.some(plan=>plan.project_id===projectId) ? `<button type="button" class="outline" data-open-roster="${esc(projectId)}">施工規劃清冊</button>` : '';
+ return plans.some(plan=>plan.project_id===projectId) ? `<button type="button" class="outline" data-open-roster="${esc(projectId)}">施工規劃清冊</button><button type="button" class="outline" data-open-riser="${esc(projectId)}">昇位圖／線路</button>` : '';
 }
 function constructionPlanButton(project){return constructionEligible(project)&&canConstructionPermission('construction_plans')?`<button type="button" class="outline" data-construction-project="${esc(project.id)}">施工規劃</button>`:"";}
 function constructionPlanById(id){return (state.constructionPlans||[]).find(p=>p.id===id);}

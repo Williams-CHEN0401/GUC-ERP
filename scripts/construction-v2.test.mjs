@@ -160,13 +160,44 @@ test('roster site sync suggests the contracted service by equipment type, and le
   assert.equal(Object.hasOwn(c.siteSyncSuggestions(types,services,{'廣播喇叭':null,'網路攝影機':'bc'}),'廣播喇叭'),false);
   assert.equal(c.siteSyncSuggestions(types,services,{'網路攝影機':'bc'})['網路攝影機'],undefined);
 });
-test('roster code rename is blocked for duplicates (case-insensitive) and recorded devices; case-only change allowed',()=>{
+test('roster code rename is blocked for duplicates (case-insensitive); recorded devices and case-only changes allowed',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
   const plans=[{id:'a',drawing_points:[{code:'CAM10'},{code:'SPK-C-01'}],equipment_state:[{code:'CAM10',item:'i'}]},{id:'b',drawing_points:[{code:'SPK-C-01'},{code:'SPK02'}]}];
   assert.match(c.rosterRenameProblem(plans,'SPK-C-01','spk02'),/已存在/);
-  assert.match(c.rosterRenameProblem(plans,'CAM10','CAM10A'),/施工紀錄/);
+  assert.equal(c.rosterRenameProblem(plans,'CAM10','CAM110'),'','recorded devices keep their history and can be renumbered');
   assert.equal(c.rosterRenameProblem(plans,'SPK-C-01','SPK-C-01A'),'');
   assert.equal(c.rosterRenameProblem(plans,'SPK-C-01','spk-c-01'),'');
+});
+test('shared equipment icons: wiring nodes (rack, fiber, box, AP) win over generic network; floors parsed and ranked',()=>{
+  const c=load('../construction-v2.js');
+  const key=t=>c.equipmentIconKey(t);
+  assert.equal(key('網路機櫃'),'rack');assert.equal(key('MDF 主配線架'),'rack');assert.equal(key('主機房'),'rack');assert.equal(key('網路配線架'),'rack');
+  assert.equal(key('光纖收容箱'),'fiber');assert.equal(key('光纖配線架'),'fiber');assert.equal(key('弱電箱'),'box');assert.equal(key('無線基地台'),'ap');
+  assert.equal(key('PoE 交換器'),'network');assert.equal(key('網路攝影機'),'monitoring');assert.equal(key('錄影主機'),'monitoring');assert.equal(key('門禁控制器'),'access');
+  assert.equal(c.equipmentIconUrl('rack'),'/assets/equipment-icons/rack.svg');assert.equal(c.equipmentIconUrl('monitoring'),'/assets/equipment-icons/monitoring.png');
+  assert.equal(c.isWiringNodeType('PoE 交換器'),true);assert.equal(c.isWiringNodeType('網路攝影機'),false);
+  assert.equal(c.equipmentFloor({floor:'2f'}),'2F');assert.equal(c.equipmentFloor({location:'2F 走廊'}),'2F');assert.equal(c.equipmentFloor({location:'B1 停車場'}),'B1F');assert.equal(c.equipmentFloor({location:'屋頂'}),'RF');assert.equal(c.equipmentFloor({location:'穿堂'}),'');
+  assert.deepEqual(['1F','B1F','RF','3F','2F'].sort((a,b)=>c.floorRank(b)-c.floorRank(a)),['RF','3F','2F','1F','B1F']);
+});
+test('riser layout: floors top-down, CAM10～CAM20 grouped to their switch, backbone to core, unlinked devices flagged',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js');
+  const pts=[{id:'core',code:'CORE-SW01',type:'網路交換器',floor:'1F',building:'行政大樓'},{id:'rack',code:'RACK-02',type:'網路機櫃',floor:'2F',building:'行政大樓'},{id:'sw',code:'SW-02',type:'PoE 交換器',floor:'2F',building:'行政大樓'},
+    ...Array.from({length:11},(_,i)=>({id:'c'+(i+10),code:'CAM'+(i+10),type:'網路攝影機',location:'2F',building:'行政大樓'})),{id:'c30',code:'CAM30',type:'網路攝影機',location:'3F',building:'行政大樓'}];
+  const devices=c.riserDevices([{content:'設備安裝',drawing_points:pts}]);
+  const links=[...Array.from({length:11},(_,i)=>({id:'l'+i,from_equipment_id:'c'+(i+10),to_equipment_id:'sw',cable_type:'網路線',cable_spec:'CAT.6',status:'pending',quantity:1})),
+    {id:'bb',from_equipment_id:'sw',to_equipment_id:'core',cable_type:'光纖',status:'completed',quantity:1}];
+  const layout=c.riserLayout(devices,links);
+  assert.deepEqual([...layout.bands.map(b=>b.floor)],['3F','2F','1F']);
+  const group=[...layout.groups.values()];assert.equal(group.length,1);assert.equal(c.riserGroupLabel(group[0].devices.map(d=>d.code)),'CAM10～CAM20 × 11');
+  assert.equal(layout.edges.filter(e=>e.kind==='trunk').length,1);assert.equal(layout.edges.find(e=>e.kind==='trunk').color,'#c76b12');
+  // 正交走線：每段只有水平或垂直。
+  for(const e of layout.edges)for(let i=1;i<e.points.length;i++)assert(e.points[i][0]===e.points[i-1][0]||e.points[i][1]===e.points[i-1][1],'orthogonal segment');
+  assert.equal([...layout.unlinked.values()].flat().map(d=>d.code).join(),'CAM30');
+  const rel=c.riserRelated(links,'c15');assert.deepEqual([...rel.up].sort(),['core','sw']);assert.equal(c.riserRelated(links,'sw').down.size,11);
+  const checks=c.riserChecks(devices,links);
+  assert.match(checks.find(x=>x.title.includes('配線目的地')).detail,/CAM30/);assert.equal(checks.find(x=>x.title.includes('規格待設定')).detail,'1 條線路');
+  assert(checks.some(x=>x.level==='unknown'));
+  const svg=c.riserSvg(layout,{title:'土庫國小'});assert.match(svg,/CAM10～CAM20 × 11/);assert.match(svg,/非正式施工圖或竣工圖/);
 });
 test('roster site sync selection: writable devices selected by default, unchecked codes excluded case-insensitively',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="弱電箱">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6b74"/><stop offset="1" stop-color="#2f3b42"/></linearGradient></defs>
+  <rect x="18" y="14" width="60" height="68" rx="6" fill="url(#g)"/>
+  <rect x="25" y="21" width="46" height="54" rx="3" fill="#d5dde2"/>
+  <path d="M33 33h30M33 43h30M33 53h30" stroke="#3c4a52" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="36" cy="64" r="3" fill="#7ee0a8"/><circle cx="46" cy="64" r="3" fill="#f2c14e"/>
+  <rect x="64" y="44" width="4" height="10" rx="2" fill="#2f3b42"/>
+</svg>

@@ -276,7 +276,8 @@ async function updateSiteDetail(table: string, id: string, rowVersion: number, s
   const response = await db(`${table}?id=eq.${id}&site_id=eq.${siteId}&row_version=eq.${rowVersion}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(values) });
   if (!response.ok) {
     const failure = await response.json().catch(() => ({})) as { code?: string };
-    if (failure.code === "23505") throw new Error("案場編號或名稱已被使用，請確認後重試。");
+    // 設備編號與 IP 重複由資料庫觸發器回覆明確原因（例如「此 IP 位址已被其他有效設備使用。」），直接顯示。
+    if (failure.code === "23505") throw new Error(/^此(設備編號|IP)/.test(String((failure as {message?:string}).message||"")) ? String((failure as {message?:string}).message) : "案場編號或名稱已被使用，請確認後重試。");
     throw new Error("案場資料更新失敗，請確認輸入內容後重試。");
   }
   const rows = await response.json() as Row[];
@@ -413,7 +414,7 @@ function authorizeRead(user:AppUser,params:URLSearchParams,siteRequest:boolean) 
  }
  if(siteRequest)requirePermission(user,"site");
  if(scope==='pending_work_log_items'&&!entity&&params.get('work_type')!=='維修紀錄'&&hasConstructionPermission(user,'construction_plans')&&hasConstructionPermission(user,'construction_logs'))return;
- if((["construction_plans","construction_drawings","construction_drawing_file"].includes(scope)||scope==="nas_upload_context"&&params.has("construction_plan_id"))&&!entity){if(!hasConstructionPermission(user,'construction_plans'))throw new Error("沒有施工規劃查看權限。");return;}
+ if((["construction_plans","construction_drawings","construction_drawing_file","construction_equipment_history","construction_cables"].includes(scope)||scope==="nas_upload_context"&&params.has("construction_plan_id"))&&!entity){if(!hasConstructionPermission(user,'construction_plans'))throw new Error("沒有施工規劃查看權限。");return;}
  if(entity){
   const module=entity.startsWith("monitoring_")?"monitoring":entity.startsWith("phone_")?"phone":entity.startsWith("equipment_history")||entity==="maintenance_workers"?"history":({shared_work_log:"worklogs",audit_logs:"audit",customer_service_management:"customers",inventory:"inventory",customers:"customers",projects:"projects",suppliers:"suppliers",repairs:"repairs",pickups:"pickups",receipts:"purchases"} as Record<string,string>)[entity];
   if(!module)throw new Error("您的帳號沒有執行此操作的權限。");
@@ -748,7 +749,7 @@ async function queryRecords(params: URLSearchParams,user:AppUser) {
   return { records: await get(path), entity: params.get("entity"), sort: params.get("sort"), direction };
 }
 
-const MONITORING_DEVICE_SELECT = "id,site_id,device_no,device_name,ip_address,device_type,network_cable_no,cabinet,device_brand,device_model,details,notes,http_port,supports_audio,resolution_width,resolution_height,fps,access_station_no,serial_number,installed_on,warranty_end_on,manual_url,spreadsheet_fields,status,credential_configured,created_by,updated_by,created_at,updated_at,row_version";
+const MONITORING_DEVICE_SELECT = "id,site_id,project_id,construction_equipment_id,equipment_type,device_no,device_name,ip_address,device_type,network_cable_no,cabinet,device_brand,device_model,details,notes,http_port,supports_audio,resolution_width,resolution_height,fps,access_station_no,serial_number,installed_on,warranty_end_on,manual_url,spreadsheet_fields,status,credential_configured,created_by,updated_by,created_at,updated_at,row_version";
 const MONITORING_SORTS: Record<string,string> = {
   updated: "updated_at",
   name: "device_name",
@@ -1076,6 +1077,41 @@ async function deleteAccount(payload: Row, actor: AppUser) {
   const response = await authApi(`/auth/v1/admin/users/${target.auth_user_id}`, { method: "DELETE" });
   if (!response.ok) throw new Error("刪除帳號失敗。");
 }
+// 案場承攬設備（非監控承攬項目）的詳細欄位：以 Excel 範本的穩定欄位代碼對應 site_devices 欄位，只處理有送出的欄位。
+// 帳號與密碼仍由加密帳密流程管理，不在此更新；自訂範本欄位存於 spreadsheet_fields。
+const SITE_DEVICE_STATUSES=["planned","installed","tested","active","inactive","maintenance"];
+const SITE_DEVICE_TEXT:Record<string,[number,string]>={device_brand:[120,"品牌"],device_model:[160,"型號"],access_station_no:[80,"站號"],network_cable_no:[120,"網路線號"],cabinet:[160,"機櫃"],
+  details:[4000,"詳細資料"],notes:[4000,"備註"],serial_number:[160,"序號"],equipment_type:[160,"設備類型"]};
+const SITE_DEVICE_INTEGER:Record<string,[number,number,string]>={http_port:[1,65535,"連接埠"],resolution_width:[1,16384,"解析度（寬）"],resolution_height:[1,16384,"解析度（高）"],fps:[1,240,"FPS"]};
+function siteDeviceDetailInput(values: Row) {
+  const row:Row={},has=(key:string)=>Object.prototype.hasOwnProperty.call(values,key),fail=(label:string)=>{throw new Error(`${label}格式不正確。`);};
+  for(const [key,[max,label]] of Object.entries(SITE_DEVICE_TEXT))if(has(key)){const value=nullable(values[key],max);if(value===null)fail(label);row[key]=value||null;}
+  for(const [key,[min,max,label]] of Object.entries(SITE_DEVICE_INTEGER))if(has(key)){const raw=text(values[key]),value=Number(raw);if(raw&&(!Number.isInteger(value)||value<min||value>max))fail(label);row[key]=raw?value:null;}
+  if(has("ip_address")){const value=ipAddress(values.ip_address);if(value===null)fail("IP 位址");row.ip_address=value||null;}
+  if(has("supports_audio")){const raw=values.supports_audio;row.supports_audio=raw===null||raw===""?null:raw===true||raw==="true"?true:raw===false||raw==="false"?false:fail("支援音訊");}
+  for(const [key,label] of [["installed_on","安裝日期"],["warranty_end_on","保固到期日"]] as const)if(has(key)){
+    const raw=text(values[key]);if(!raw){row[key]=null;continue;}
+    const value=date(raw),day=value?new Date(value+"T00:00:00Z"):null;if(!value||!day||Number.isNaN(day.getTime())||day.toISOString().slice(0,10)!==value)fail(label);row[key]=value;
+  }
+  if(has("manual_url")){const value=nullable(values.manual_url,1000);if(value===null||(value&&!/^https?:\/\/\S+$/i.test(value)))fail("說明書網址");row.manual_url=value||null;}
+  if(has("spreadsheet_fields")){
+    const fields=values.spreadsheet_fields;
+    if(!fields||typeof fields!=="object"||Array.isArray(fields)||Object.keys(fields).length>50)fail("自訂欄位");
+    const result:Record<string,string>={};
+    for(const [key,value] of Object.entries(fields as Row)){
+      if(!key.trim()||key.length>120||/[\u0000-\u001f]/.test(key)||/password|passwd|密碼|帳密|secret|token|api.?key/i.test(key)||["__proto__","constructor","prototype"].includes(key.toLowerCase())||(value!==null&&typeof value!=="string")||String(value??"").length>4000)fail("自訂欄位");
+      result[key]=String(value??"").trim();
+    }
+    row.spreadsheet_fields=result;
+  }
+  return row;
+}
+// 自訂欄位以送出的鍵覆蓋，空白代表清除；未送出的鍵（例如範本後來移除的欄位）保留，避免調整範本造成資料遺失。
+function mergeSpreadsheetFields(current: unknown, next: Record<string,string>) {
+  const merged:Record<string,string>={...(current&&typeof current==="object"&&!Array.isArray(current)?current as Record<string,string>:{})};
+  for(const [key,value] of Object.entries(next)){if(value)merged[key]=value;else delete merged[key];}
+  return merged;
+}
 function monitoringDeviceInput(payload: Row) {
   const values=monitoringImportInput(payload),status=text(payload.status)||"active",audio=payload.supports_audio;
   if(!["active","inactive","maintenance"].includes(status))throw new Error("設備狀態不正確。");
@@ -1191,8 +1227,16 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     if(!user || !hasConstructionPermission(user,'construction_plans','UPDATE'))throw Error("沒有管理設備清冊的權限。");
     const versions=payload.versions;
     if(!uuid(payload.project_id)||typeof payload.from!=="string"||typeof payload.to!=="string"||payload.from.length>80||payload.to.length>80
-      ||!versions||typeof versions!=="object"||Array.isArray(versions))throw Error("請重新核對要修改的設備編號。");
-    return rpc("rename_construction_equipment_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{from:payload.from,to:payload.to,versions}});
+      ||!versions||typeof versions!=="object"||Array.isArray(versions)||(payload.reason!=null&&(typeof payload.reason!=="string"||payload.reason.length>500)))throw Error("請重新核對要修改的設備編號。");
+    return rpc("rename_construction_equipment_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{from:payload.from,to:payload.to,versions,reason:payload.reason??null}});
+  }
+  if(operation==="save_construction_cable_links"){
+    // 線路新增、修改、刪除：端點、權限與版本由資料庫判斷（須能管理此案清冊）。
+    if(!user || !hasConstructionPermission(user,'construction_plans','UPDATE'))throw Error("沒有管理設備清冊與線路的權限。");
+    const links=payload.links??[],remove=payload.delete??[];
+    if(!uuid(payload.project_id)||!Array.isArray(links)||!Array.isArray(remove)||links.length+remove.length<1||links.length+remove.length>1000
+      ||![...links,...remove].every(row=>row&&typeof row==="object"&&!Array.isArray(row))||JSON.stringify(payload).length>2_000_000)throw Error("請重新核對線路資料。");
+    return rpc("save_construction_cable_links_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{links,delete:remove}});
   }
   if(operation==="assign_construction_drawing_equipment"){
     if(!uuid(payload.asset_id)||!Number.isInteger(payload.row_version)||!(payload.codes===null||Array.isArray(payload.codes)&&payload.codes.every((code:unknown)=>typeof code==="string")))throw new Error("請重新讀取工程圖。");
@@ -1754,9 +1798,19 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
       return save("site_routes",{route_no,from_location,to_location,route_description:route_description||null,cable_type:cable_type||null});
     }
     if(module==="devices"){
-      const device_no=limited(values.device_no,80),device_name=limited(values.device_name,160),inventory_item_id=text(values.inventory_item_id)?uuid(values.inventory_item_id):null,status=text(values.status)||"planned",notes=nullable(values.notes,1000);
-      if(!device_no||!device_name||(text(values.inventory_item_id)&&!inventory_item_id)||!["planned","installed","tested"].includes(status)||notes===null)throw new Error("請完整填寫設備點位資料。");
-      return save("site_devices",{project_id:null,inventory_item_id,device_no,device_name,status,notes:notes||null});
+      const device_no=limited(values.device_no,80),device_name=limited(values.device_name,160),inventory_item_id=text(values.inventory_item_id)?uuid(values.inventory_item_id):null,status=text(values.status)||"planned";
+      if(!device_no||!device_name||(text(values.inventory_item_id)&&!inventory_item_id)||!SITE_DEVICE_STATUSES.includes(status))throw new Error("請完整填寫設備點位資料。");
+      const detail=siteDeviceDetailInput(values);
+      if(id){
+        // 修改：依範本欄位代碼只更新送出的欄位；保留 ERP 清冊關聯（project_id、construction_equipment_id）、庫存品項與資料來源。
+        if(detail.spreadsheet_fields){
+          const current=await get(`site_devices?id=eq.${id}&site_id=eq.${site.id}&deleted_at=is.null&select=spreadsheet_fields`) as Row[];
+          if(current.length!==1)throw new Error("案場資料已被其他使用者更新，請重新載入後再修改。");
+          detail.spreadsheet_fields=mergeSpreadsheetFields(current[0].spreadsheet_fields,detail.spreadsheet_fields as Record<string,string>);
+        }
+        return updateSiteDetail("site_devices",id,rowVersion,site.id,{device_no,device_name,status,...(inventory_item_id?{inventory_item_id}:{}),...detail,updated_by:actor});
+      }
+      return insert("site_devices",{site_id:site.id,project_id:null,inventory_item_id,device_no,device_name,status,...detail,...meta});
     }
     if(module==="notes"){
       const note_type=limited(values.note_type,80),title=limited(values.title,160),content=limited(values.content,4000),importance=text(values.importance);
@@ -2327,6 +2381,14 @@ async function handleRequest(request: Request) {
       if(scopeName==="construction_plans"){
         const projectId=params.get("project_id");if(projectId&&!uuid(projectId))throw new Error("工作內容編號不正確。");
         return json(await constructionSnapshot(user,projectId?uuid(projectId):null));
+      }
+      // 設備編號異動歷程與線路清冊：查看權限由資料庫依施工規劃範圍判斷。
+      if(scopeName==="construction_equipment_history"||scopeName==="construction_cables"){
+        const projectId=uuid(params.get("project_id"));if(!projectId)throw new Error("工作內容編號不正確。");
+        const data=scopeName==="construction_cables"
+          ?await rpc("construction_cable_links_v1",{p_actor_user_id:user.id,p_project_id:projectId}) as Row
+          :{history:await rpc("construction_equipment_code_changes_v1",{p_actor_user_id:user.id,p_project_id:projectId})};
+        return json({...data,scope:scopeName,current_user:publicUser(user),errors:[]});
       }
       if(scopeName==="construction_drawings"){
         const planId=uuid(params.get("plan_id"));if(!planId)throw new Error("施工規劃編號不正確。");

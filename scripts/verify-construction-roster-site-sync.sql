@@ -40,7 +40,8 @@ begin
     values(tuku_site,'CAM11','已刪除設備','camera','inactive','site_data','verify',now()) returning id into deleted;
   result:=public.sync_construction_roster_site_v1(admin,tuku,jsonb_build_object('dry_run',true,'mapping',mapping));
   if (result#>>'{summary,insert}')::int<>110 or (result#>>'{summary,fill}')::int<>1 or (result#>>'{summary,skipped}')::int<>1 then raise exception '3 summary %',result->'summary'; end if;
-  if (select r->'fields' from jsonb_array_elements(result->'rows') r where r->>'code'='CAM10')<>'["device_model", "notes"]'::jsonb
+  -- 第二階段起：以編號比對到既有設備時一併建立識別碼關聯、編號大小寫依清冊、補設備類型。
+  if (select r->'fields' from jsonb_array_elements(result->'rows') r where r->>'code'='CAM10')<>'["link", "device_no", "equipment_type", "device_model", "notes"]'::jsonb
     then raise exception '3 fill fields %',(select r from jsonb_array_elements(result->'rows') r where r->>'code'='CAM10'); end if;
 
   -- 4. 寫入：建立廣播系統案場；攝影機為 camera、廣播設備不分種類；狀態「已規劃」並記錄來源工作內容。
