@@ -96,7 +96,7 @@ async function equipmentWorkbookDiff(file,plan){
 function importEquipmentWorkbook(id){
   const dialog=document.createElement('dialog');
   dialog.className='matrix-import-dialog';
-  dialog.innerHTML=`<h3>匯入設備施工進度表</h3><p>第一列使用設備編號、設備名稱及子項目名稱。空白和「未填報」會保留原值。</p>
+  dialog.innerHTML=`<h2>匯入設備施工進度表</h2><p>第一列使用設備編號、設備名稱及子項目名稱。空白和「未填報」會保留原值。</p>
     <p>可填進度：未開始、施工中、已完成、不適用。</p>
     <label>Excel 活頁簿<input type="file" accept=".xlsx"></label><output role="status"></output>
     <div class="construction-gantt-scroll" data-diff></div><label data-log-date hidden>施工日誌日期<input type="date"></label>

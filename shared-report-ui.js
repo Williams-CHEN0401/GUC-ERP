@@ -56,7 +56,7 @@ async function openMaterialEstimates(){
  if(!projectId||document.querySelector('#materialEstimateDialog'))return;
  const dialog=document.createElement('dialog');dialog.id='materialEstimateDialog';dialog.className='alias-dialog gr-estimate-dialog';
  dialog.setAttribute('aria-labelledby','materialEstimateTitle');
- dialog.innerHTML='<header><h2 id="materialEstimateTitle">初始預計用料</h2><button type="button" data-estimate-close aria-label="關閉預計用料">關閉</button></header><p data-estimate-error role="status" aria-live="polite">載入中…</p><div data-estimate-body></div>';
+ dialog.innerHTML='<header class="modal-head"><h2 id="materialEstimateTitle">初始預計用料</h2><button type="button" data-estimate-close aria-label="關閉預計用料" title="關閉">×</button></header><p data-estimate-error role="status" aria-live="polite">載入中…</p><div data-estimate-body></div>';
  document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove());dialog.querySelector('[data-estimate-close]').onclick=()=>dialog.close();dialog.showModal();
  const error=dialog.querySelector('[data-estimate-error]'),body=dialog.querySelector('[data-estimate-body]');let data,busy=false;
  const sameUser=()=>{if(state.currentUser?.id!==userId)throw Error('登入帳號已變更，請重新開啟設定。');};
