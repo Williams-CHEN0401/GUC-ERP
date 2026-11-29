@@ -680,7 +680,7 @@ async function exportErpData(payload:Row,user:AppUser){
  const filters=payload.scope==='filtered'&&payload.filters&&typeof payload.filters==='object'?payload.filters as Row:{};
  let snapshot:Row;
  if(spec.scope==='audit'){
-  const params=new URLSearchParams();for(const field of ['q','actor','module','action','from','to','event_kind','outcome','request_id','entity_id','actor_user_id'])if(filters[field])params.set(field,text(filters[field]));params.set('page_size','100');
+  const params=new URLSearchParams();for(const field of ['q','actor','module','action','from','to','event_kind','outcome','request_id','entity_id','actor_user_id','hide_verification'])if(filters[field])params.set(field,text(filters[field]));params.set('page_size','100');
   const rows:Row[]=[];let expected=0;
   for(let page=1;page<=10000;page++){params.set('page',String(page));const result=await auditRecords(params,user);expected=result.pagination.total;rows.push(...result.records);if(page>=result.pagination.page_count)break;if(page===10000)throw new Error('日誌超過匯出範圍，請縮小日期條件。');}
   if(rows.length!==expected)throw new Error('日誌資料於匯出期間變動，請重新匯出。');
@@ -2022,6 +2022,7 @@ async function recordAuditOutcome(response:Response){
  }
  return response;
 }
+const VERIFICATION_ACCOUNT_PATTERN="^qah?[0-9a-f]{12}$";
 async function auditRecords(params: URLSearchParams, user: AppUser) {
   if(user.permissions)requirePermission(user,"audit");else requireRole(user,["admin"]);
   const page=Math.max(1,Math.min(10000,Number(params.get("page"))||1)),size=Math.max(1,Math.min(100,Number(params.get("page_size"))||25));
@@ -2050,6 +2051,12 @@ async function auditRecords(params: URLSearchParams, user: AppUser) {
   }
   for(const field of ["request_id","entity_id","actor_user_id"]){const value=params.get(field);if(value){if(!uuid(value))throw new Error("日誌識別碼不正確。");query.set(field,`eq.${value}`);}}
   if(params.get("id")){if(!/^\d+$/.test(params.get("id")!))throw new Error("日誌識別碼不正確。");query.set("id",`eq.${params.get("id")}`);}
+  // Release/diagnostic tooling creates and deletes temporary accounts directly in the
+  // database (no operator), named qa/qah + 12 hex. Written null-safe so no other row is hidden.
+  if(params.get("hide_verification")==="1"){
+    const name=(column:string)=>`or(${column}->>username.is.null,${column}->>username.not.match."${VERIFICATION_ACCOUNT_PATTERN}")`;
+    query.set("and",`(or(entity_type.not.in.(app_users,app_user),actor.not.is.null,actor_user_id.not.is.null,and(${name("after_data")},${name("before_data")})))`);
+  }
   const response=await db(`audit_logs?${query}`,{headers:{Prefer:"count=exact"}});
   if(!response.ok)throw new Error("日誌查詢失敗。");
   const records=(await response.json() as Row[]).map(auditProjection),total=Number(response.headers.get("content-range")?.split('/')[1]||0);
