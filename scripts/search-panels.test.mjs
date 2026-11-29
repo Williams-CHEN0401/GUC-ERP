@@ -30,6 +30,15 @@ test('reset dispatches original events in dependency order and does not change d
   assert.deepEqual(events,[['category','change',true,''],['customer','change',true,''],['keyword','input',true,''],['date','change',true,'']]);
   assert.equal(customer.disabled,true);
 });
+test('checkbox filters reset to their default checked state and appear in the summary only when changed',()=>{
+  const events=[];
+  const box=Object.assign({tagName:'INPUT',type:'checkbox',value:'1',checked:false,defaultChecked:true},{ownerDocument:{defaultView:{Event:class{constructor(type,init){this.type=type;Object.assign(this,init);}}}},dispatchEvent(e){events.push([e.type,this.checked,this.value]);}});
+  const field={label:'隱藏發布驗證暫時帳號',initial:'1',control:box};
+  assert.deepEqual(Array.from(describeFilters([field])),['隱藏發布驗證暫時帳號：否']);
+  resetFields([field]);
+  assert.deepEqual(events,[['change',true,'1']]);
+  assert.deepEqual(Array.from(describeFilters([field])),[]);
+});
 test('all list filters share a presentation-only module; form pickers remain out of scope',()=>{
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   assert.equal((html.match(/class="filterbar/g)||[]).length,19);

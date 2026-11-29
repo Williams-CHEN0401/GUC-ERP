@@ -14,19 +14,23 @@
     }
     return control.defaultValue || "";
   }
+  const isCheckbox = control => control.type === "checkbox";
   function describeFilters(fields) {
-    return fields.filter(({control, initial}) => !control.disabled && control.value !== initial &&
+    const checks = fields.filter(({control}) => isCheckbox(control) && !control.disabled && control.checked !== Boolean(control.defaultChecked))
+      .map(({control, label}) => `${label}：${control.checked ? "是" : "否"}`);
+    return fields.filter(({control, initial}) => !isCheckbox(control) && !control.disabled && control.value !== initial &&
       // Empty is a real filter for construction's "未分類"; do not discard it.
       (control.tagName === "SELECT" || control.value.trim()))
-      .map(({control, label}) => `${label}：${control.tagName === "SELECT" ? control.selectedOptions[0]?.textContent.trim() || control.value : control.value.trim()}`);
+      .map(({control, label}) => `${label}：${control.tagName === "SELECT" ? control.selectedOptions[0]?.textContent.trim() || control.value : control.value.trim()}`).concat(checks);
   }
   function resetFields(fields) {
     // DOM order preserves category -> customer -> department/project dependencies.
     for (const {control, initial} of fields) {
       if (control.tagName === "SELECT") {
         control.value = Array.from(control.options).some(option => option.value === initial) ? initial : control.options[0]?.value ?? "";
-      } else control.value = initial;
-      control.dispatchEvent(new control.ownerDocument.defaultView.Event(control.tagName === "SELECT" || control.type === "date" ? "change" : "input", {bubbles: true}));
+      } else if (isCheckbox(control)) control.checked = Boolean(control.defaultChecked);
+      else control.value = initial;
+      control.dispatchEvent(new control.ownerDocument.defaultView.Event(control.tagName === "SELECT" || control.type === "date" || isCheckbox(control) ? "change" : "input", {bubbles: true}));
     }
   }
   function enhance(document) {

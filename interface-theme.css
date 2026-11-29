@@ -199,6 +199,11 @@ input[type=checkbox] { accent-color: var(--green-800); }
 .audit-technical > summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 .audit-record-info { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 20px; }
 .audit-record-info h3 { margin: 0 0 8px; font-size: 17px; }
+/* Checkbox filter: align with the value column of the search panel; never stretch the box. */
+.audit-filters .audit-filter-check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.search-panel-fields > .search-panel-field.audit-filter-check { display: flex; padding-left: 118px; }
+.audit-filters .audit-filter-check input[type=checkbox] { width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; flex: none; }
+@media (max-width: 640px) { .search-panel-fields > .search-panel-field.audit-filter-check { padding-left: 0; } }
 /* 變更摘要 stays one short sentence per row; the full text is in 查看詳細. */
 #logTable .audit-summary-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.6; }
 .audit-dialog-footer { flex: 0 0 auto; display: flex; justify-content: flex-end; padding: 16px 24px; border-top: 1px solid var(--line); background: var(--surface); }
