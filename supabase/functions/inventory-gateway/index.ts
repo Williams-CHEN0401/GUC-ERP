@@ -1180,8 +1180,19 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     const mapping=payload.mapping??{};
     const validMapping=mapping&&typeof mapping==="object"&&!Array.isArray(mapping)&&Object.keys(mapping).length<=200
       &&Object.entries(mapping as Row).every(([type,service])=>type.length<=160&&(service===null||!!uuid(service)));
-    if(!uuid(payload.project_id)||typeof payload.dry_run!=="boolean"||!validMapping)throw Error("請重新核對同步設定。");
-    return rpc("sync_construction_roster_site_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{dry_run:payload.dry_run,mapping}});
+    // codes：只同步勾選的設備；未提供時處理全部設備（相容舊版畫面）。
+    const codes=payload.codes??null;
+    const validCodes=codes===null||Array.isArray(codes)&&codes.length<=5000&&codes.every((code:unknown)=>typeof code==="string"&&code.length>=1&&code.length<=80);
+    if(!uuid(payload.project_id)||typeof payload.dry_run!=="boolean"||!validMapping||!validCodes)throw Error("請重新核對同步設定。");
+    return rpc("sync_construction_roster_site_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{dry_run:payload.dry_run,mapping,...(codes?{codes}:{})}});
+  }
+  if(operation==="rename_construction_equipment"){
+    // 修改設備編號：同步更新此案各施工規劃清冊、子項目指派、工程圖定位，以及由本案同步到案場承攬系統的設備；權限與版本由資料庫判斷。
+    if(!user || !hasConstructionPermission(user,'construction_plans','UPDATE'))throw Error("沒有管理設備清冊的權限。");
+    const versions=payload.versions;
+    if(!uuid(payload.project_id)||typeof payload.from!=="string"||typeof payload.to!=="string"||payload.from.length>80||payload.to.length>80
+      ||!versions||typeof versions!=="object"||Array.isArray(versions))throw Error("請重新核對要修改的設備編號。");
+    return rpc("rename_construction_equipment_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{from:payload.from,to:payload.to,versions}});
   }
   if(operation==="assign_construction_drawing_equipment"){
     if(!uuid(payload.asset_id)||!Number.isInteger(payload.row_version)||!(payload.codes===null||Array.isArray(payload.codes)&&payload.codes.every((code:unknown)=>typeof code==="string")))throw new Error("請重新讀取工程圖。");
