@@ -1175,7 +1175,8 @@ document.addEventListener("change",(event)=>{
   if(event.target.closest("#modalForm")&&event.target.name==="workType"){event.target.dataset.userSelected="true";syncWorkLogProjectNames();syncWorkLogMaintenanceType();}
 });
 
-const auditPage={page:1,size:25,direction:"desc",total:0,pageCount:1,records:[],filters:"",history:null,busy:false,error:"",generation:0};
+const AUDIT_DEFAULT_FILTERS="hide_verification=1";
+const auditPage={page:1,size:25,direction:"desc",total:0,pageCount:1,records:[],filters:AUDIT_DEFAULT_FILTERS,history:null,busy:false,error:"",generation:0};
 async function loadAuditPage(){
   if(!accessToken||!canModule("audit"))return;
   const generation=++auditPage.generation;auditPage.busy=true;auditPage.error="";auditPage.records=[];renderSystemLogs();
@@ -1192,7 +1193,7 @@ function renderSystemLogs(){
   document.querySelector("#logPagination").innerHTML=`<span>共 ${auditPage.total} 筆</span><div><button type="button" class="secondary" data-audit-page="prev" ${auditPage.busy||auditPage.page<=1?"disabled":""}>上一頁</button><span>${auditPage.page} / ${auditPage.pageCount}</span><button type="button" class="secondary" data-audit-page="next" ${auditPage.busy||auditPage.page>=auditPage.pageCount?"disabled":""}>下一頁</button></div>`;
 }
 document.querySelector("#auditReload").addEventListener("click",()=>void loadAuditPage());
-document.querySelector("#auditReset").addEventListener("click",()=>{document.querySelector("#auditFilters").reset();auditPage.page=1;auditPage.filters="";void loadAuditPage();});
+document.querySelector("#auditReset").addEventListener("click",()=>{document.querySelector("#auditFilters").reset();auditPage.page=1;auditPage.filters=AUDIT_DEFAULT_FILTERS;void loadAuditPage();});
 let auditDetailTrigger=null;
 function openAuditDetail(id,trigger=document.activeElement){
   if(!canModule("audit"))return;

@@ -17,6 +17,16 @@ test('metadata and history use the same permission gate and database read path',
  paths.length=0;await assert.rejects(c.auditRecords(new URLSearchParams({include_history:'1'}),{...user,role:'viewer',permissions:[]}));assert.equal(paths.length,0);
  for(const params of [{event_kind:'bad'},{outcome:'bad'},{request_id:'x'},{entity_id:'x'},{actor_user_id:'x'}])await assert.rejects(c.auditRecords(new URLSearchParams(params),user));
 });
+test('hide_verification excludes only operator-less temporary qa/qah accounts, null-safe; off by default',async()=>{
+ const {context:c}=harness(),paths=[];c.db=async path=>{paths.push(path);return Response.json([],{headers:{'content-range':'*/0'}});};
+ await c.auditRecords(new URLSearchParams({hide_verification:'1',module:'accounts'}),user);
+ const q=new URLSearchParams(paths[0].split('?')[1]),and=q.get('and');
+ assert.equal(q.get('entity_type'),'in.(app_user,app_users,session,app_roles,role_permissions,project_access,erp_private_access)');
+ assert.equal(and,'(or(entity_type.not.in.(app_users,app_user),actor.not.is.null,actor_user_id.not.is.null,and(or(after_data->>username.is.null,after_data->>username.not.match."^qah?[0-9a-f]{12}$"),or(before_data->>username.is.null,before_data->>username.not.match."^qah?[0-9a-f]{12}$"))))');
+ const pattern=new RegExp('^qah?[0-9a-f]{12}$');for(const name of ['qa0123456789ab','qah474d38fee762'])assert(pattern.test(name));for(const name of ['qa_admin','qa0123456789abc','yu1113','QA0123456789AB'])assert(!pattern.test(name));
+ paths.length=0;await c.auditRecords(new URLSearchParams({}),user);assert.equal(new URLSearchParams(paths[0].split('?')[1]).get('and'),null);
+ paths.length=0;await c.auditRecords(new URLSearchParams({hide_verification:'0'}),user);assert.equal(new URLSearchParams(paths[0].split('?')[1]).get('and'),null);
+});
 test('same-request identifiers survive row writes and outcome recording; forged context is ignored',async()=>{
  const h=harness(),events=[];h.context.change=async()=>{events.push(vm.runInContext('({...auditContext.getStore()})',h.context));return{id};};h.context.insert=async(_table,row)=>{events.push({...row,context:vm.runInContext('({...auditContext.getStore()})',h.context)});return[row];};
  const response=await h.handler(new Request('https://test.invalid/inventory-gateway',{method:'POST',headers:{'x-guc-audit-context':'forged'},body:JSON.stringify({operation:'update_supplier',payload:{id}})}));assert.equal(response.status,201);assert.equal(events.length,2);assert.equal(events[1].event_kind,'request');assert.equal(events[1].outcome,'completed');assert.equal(events[1].context.actorId,user.id);assert.equal(events[0].requestId,events[1].context.requestId);assert.equal(events[1].context.operation,'update_supplier');
