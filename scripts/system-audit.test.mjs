@@ -34,3 +34,28 @@ test('audit presentation distinguishes account/text/unknown actors and labels cu
  assert.equal(a.auditEntityLabel('supplier_return_documents'),'供應商退貨單');assert.equal(a.auditEntityLabel('role_permissions'),'角色權限');assert.equal(a.auditEvidence({actor:'舊姓名'}),'僅原始操作者文字');assert.equal(a.auditEvidence({}),'操作者未記錄');assert.equal(a.auditOutcome({outcome:'failed'}),'送出失敗');assert.equal(a.auditModuleLabel({entity_type:'site_return_documents'}),'進貨、取貨與退貨');assert.equal(a.auditChanges({after_data:{password:'bad'}})[0].after,'[已遮蔽]');
  assert.equal(a.auditChanges({after_data:{name:'有效內容',notes:null,floor:''}}).length,1);
 });
+
+test('audit rows read as one Chinese phrase plus a short change summary; detail keeps every field',()=>{
+ const c=vm.createContext({});vm.runInContext(fs.readFileSync(new URL('../audit-ui.js',import.meta.url),'utf8'),c);const a=c.GUCAudit;
+ const receipt={action:'update',entity_type:'stock_receipt',actor:'yu1113',before_data:{quantity:5,notes:'舊',updated_at:'a',row_version:1},after_data:{quantity:8,notes:'舊',updated_at:'b',row_version:2}};
+ assert.equal(a.auditHeadline(receipt),'修改進貨紀錄');assert.equal(a.auditChangeSummary(receipt),'數量由「5」改為「8」');assert.equal(a.auditSummary(receipt),'yu1113 修改進貨紀錄');
+ // Many or long fields collapse to field names; full values stay in auditChanges for 查看詳細.
+ const log={action:'update',entity_type:'site_work_logs',before_data:{summary:'a',pending_content:'x',completed_content:'y',status:'in_progress',time_period:'上午'},after_data:{summary:'b',pending_content:'z',completed_content:'w',status:'completed',time_period:'下午'}};
+ assert.equal(a.auditChangeSummary(log),'修改了 工作摘要、待辦內容、完成內容、狀態 等 5 個欄位');assert.equal(a.auditChanges(log).find(x=>x.key==='status').after,'已完成');
+ assert.equal(a.auditChangeSummary({action:'update',entity_type:'customers',before_data:{notes:'甲'.repeat(40)},after_data:{notes:'乙'}}),'修改了 備註');
+ // Soft delete, batch, request results, login and bookkeeping-only updates.
+ assert.equal(a.auditHeadline({action:'update',entity_type:'site_work_logs',before_data:{deleted_at:null},after_data:{deleted_at:'2026-11-01'}}),'刪除工作日誌');
+ assert.equal(a.auditChangeSummary({action:'update',entity_type:'site_work_logs',before_data:{deleted_at:null,title:'日誌A'},after_data:{deleted_at:'2026-11-01',delete_reason:'使用者封存',title:'日誌A'}}),'刪除「日誌A」，原因：使用者封存');
+ assert.equal(a.auditChangeSummary({action:'BATCH_UPDATE',entity_type:'phone_extensions',after_data:{count:10,patch:{floor:'2F'},entity_ids:['00000000-0000-4000-8000-000000000001']}}),'批次修改 10 筆：樓層');
+ const failed={action:'update',event_kind:'request',outcome:'failed',operation:'create_pickup_batch',entity_type:'pickup_record',after_data:{http_status:409,operation:'create_pickup_batch'}};
+ assert.equal(a.auditHeadline(failed),'送出「建立取貨單」');assert.match(a.auditChangeSummary(failed),/^送出失敗（回應 409）/);
+ assert.equal(a.auditHeadline({action:'LOGIN',entity_type:'session'}),'登入系統');
+ const technical=a.auditChanges({action:'update',entity_type:'work_assignments',before_data:{assignment_request_id:null},after_data:{assignment_request_id:'00000000-0000-4000-8000-000000000002'}});
+ assert.equal(technical[0].technical,true);assert.equal(a.auditChangeSummary({action:'update',entity_type:'work_assignments',before_data:{assignment_request_id:null},after_data:{assignment_request_id:'00000000-0000-4000-8000-000000000002'}}),'只更新內部關聯或系統欄位，資料內容未變');
+ // New records name the item and key facts; internal IDs never appear in the summary.
+ const created=a.auditChangeSummary({action:'insert',entity_type:'inventory_items',record_label:'D005',after_data:{item_name:'六進六出傳訊模組',unit:'台',category_id:'00000000-0000-4000-8000-000000000003',created_at:'2026-11-28'}});
+ assert.equal(created,'建立「六進六出傳訊模組」，單位 台');
+ // A masked secret change is still reported as changed, without revealing either value.
+ const secret=a.auditChanges({action:'update',entity_type:'app_users',before_data:{password:'old-secret'},after_data:{password:'new-secret'}});
+ assert.equal(secret.length,1);assert.equal(secret[0].before,'[已遮蔽]');assert.equal(secret[0].after,'[已遮蔽]');assert.doesNotMatch(a.auditChangeSummary({action:'update',entity_type:'app_users',before_data:{password:'old-secret'},after_data:{password:'new-secret'}}),/secret/);
+});
