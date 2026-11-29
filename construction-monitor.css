@@ -183,6 +183,9 @@
 /* 施工規劃清冊：沿用網站對話框（modal-card）的標題列、底色與間距；內容區捲動，標題與狀態列固定。 */
 .matrix-import-dialog.roster-v2 { width:min(80rem,calc(100vw - 24px)); height:min(92dvh,62rem); max-height:calc(100dvh - 24px); padding:0; overflow:hidden; display:flex; flex-direction:column; border:0; border-radius:10px; background:var(--surface,#fffdf7); box-shadow:0 24px 80px #303b3433; }
 .roster-v2:not([open]) { display:none; }
+/* 選擇要同步的設備：疊在清冊視窗上的較小視窗，手機版與清冊相同改為全螢幕（見下方 650px 規則）。 */
+.matrix-import-dialog.roster-site-picker { width:min(60rem,calc(100vw - 48px)); height:min(84dvh,52rem); }
+.roster-site-picker .roster-picker-footer { flex:0 0 auto; justify-content:flex-end; margin:0; padding:10px 24px; border-top:1px solid var(--line,#cbd2c5); background:#fbfcf8; }
 .roster-head { flex:0 0 auto; display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:20px 24px 16px; background:#f4f3ea; border-bottom:1px solid var(--line,#cbd2c5); }
 .roster-head h2 { margin:0; font:600 25px/1.4 var(--interface-display,inherit); letter-spacing:.025em; }
 .roster-head p { margin:4px 0 0; color:#66715b; }

@@ -160,3 +160,19 @@ test('roster site sync suggests the contracted service by equipment type, and le
   assert.equal(Object.hasOwn(c.siteSyncSuggestions(types,services,{'廣播喇叭':null,'網路攝影機':'bc'}),'廣播喇叭'),false);
   assert.equal(c.siteSyncSuggestions(types,services,{'網路攝影機':'bc'})['網路攝影機'],undefined);
 });
+test('roster code rename is blocked for duplicates (case-insensitive) and recorded devices; case-only change allowed',()=>{
+  const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
+  const plans=[{id:'a',drawing_points:[{code:'CAM10'},{code:'SPK-C-01'}],equipment_state:[{code:'CAM10',item:'i'}]},{id:'b',drawing_points:[{code:'SPK-C-01'},{code:'SPK02'}]}];
+  assert.match(c.rosterRenameProblem(plans,'SPK-C-01','spk02'),/已存在/);
+  assert.match(c.rosterRenameProblem(plans,'CAM10','CAM10A'),/施工紀錄/);
+  assert.equal(c.rosterRenameProblem(plans,'SPK-C-01','SPK-C-01A'),'');
+  assert.equal(c.rosterRenameProblem(plans,'SPK-C-01','spk-c-01'),'');
+});
+test('roster site sync selection: writable devices selected by default, unchecked codes excluded case-insensitively',()=>{
+  const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
+  const rows=[{code:'CAM20',action:'insert'},{code:'CAM21',action:'fill'},{code:'CAM22',action:'unchanged'},{code:'CAM23',action:'skipped'},{code:'SPK01',action:'insert'}];
+  const all=c.siteSyncSelection(rows,new Set());
+  assert.deepEqual([...all.codes],['CAM20','CAM21','SPK01']);assert.equal(all.insert,2);assert.equal(all.fill,1);assert.equal(all.writable,3);
+  const some=c.siteSyncSelection(rows,new Set(['cam20','cam22']));
+  assert.deepEqual([...some.codes],['CAM21','SPK01']);assert.equal(some.insert,1);assert.equal(some.writable,3);
+});

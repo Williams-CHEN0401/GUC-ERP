@@ -60,8 +60,8 @@ begin
     then raise exception '4 seeded device overwritten %',(select to_jsonb(d) from public.site_devices d where id=seeded); end if;
   if (select deleted_at is null from public.site_devices where id=deleted) or exists(select from public.site_devices where site_id=tuku_site and device_no='CAM11' and id<>deleted)
     then raise exception '4 deleted device recreated'; end if;
-  -- 沒有名稱的設備以「建築物 區域 類型」命名，建築物與區域寫入備註。
-  if not exists(select from public.site_devices where site_id=tuku_site and device_no='CAM12' and device_name like '%1F%網路攝影機' and notes like '%1F%')
+  -- 沒有名稱的設備以設備編號作為名稱，建築物與區域寫入備註。
+  if not exists(select from public.site_devices where site_id=tuku_site and device_no='CAM12' and device_name='CAM12' and notes like '%1F%')
     then raise exception '4 fallback name %',(select to_jsonb(d) from public.site_devices d where site_id=tuku_site and device_no='CAM12'); end if;
 
   -- 5. 重複同步不重複建立；案場系統修改過的內容不被覆寫。
