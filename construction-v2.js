@@ -2,9 +2,12 @@
 // 資料仍以既有施工規劃（主項目）、子項目與清冊為唯一來源；權限由 Gateway 與 RPC 驗證。
 
 /* ---------- 設備圖示：沿用案場承攬系統的承攬項目圖示（透明背景版本） ---------- */
-const EQUIPMENT_ICON_KEYS=['monitoring','audio','phone','network','barrier','emergency','access'];
-const EQUIPMENT_TYPE_SUGGESTIONS=['監視攝影機','廣播喇叭','門禁讀卡機','網路設備','對講設備','電話','柵欄機','緊急求救按鈕'];
-// 與案場系統 serviceNavigationIcon 相同的判斷順序，另加入常見設備類型關鍵字。
+const EQUIPMENT_ICON_KEYS=['monitoring','audio','phone','network','barrier','emergency','access','rack','ap','fiber','box'];
+// 配線節點（機房、配線架、機櫃、弱電箱、交換器、控制主機）與終端設備共用同一份清冊與圖示資源。
+const WIRING_NODE_TYPES=['主機房','電信室','弱電機房','MDF 主配線架','IDF 中間配線架','網路機櫃','壁掛式機櫃','弱電箱','接線箱','光纖收容箱','光纖配線架','網路配線架','網路交換器','PoE 交換器','門禁控制器','廣播控制主機','錄影主機'];
+const EQUIPMENT_TYPE_SUGGESTIONS=['監視攝影機','廣播喇叭','門禁讀卡機','網路設備','對講設備','電話','柵欄機','緊急求救按鈕','無線基地台',...WIRING_NODE_TYPES];
+// 與案場系統 serviceNavigationIcon 相同的判斷順序，另加入常見設備類型關鍵字；配線節點（機櫃、光纖、弱電箱、AP）優先判斷，
+// 避免「網路機櫃」「光纖配線架」被歸為一般網路設備。案場承攬系統以同一份 /assets/equipment-icons 圖示顯示（不另存圖檔）。
 function equipmentIconKey(text){
   const value=String(text||'').toLocaleLowerCase('zh-Hant');
   if(!value.trim())return '';
@@ -12,13 +15,32 @@ function equipmentIconKey(text){
   if(/(emergency|\bsos\b|求救|緊急)/.test(value))return 'emergency';
   if(/(barrier|parking|柵欄|栅栏|停車|閘門)/.test(value))return 'barrier';
   if(/(phone|telephone|電話|話機)/.test(value))return 'phone';
-  if(/(surveillance|monitor|cctv|camera|監控|監視|攝影)/.test(value))return 'monitoring';
+  if(/(光纖|fiber|\bodf\b)/.test(value))return 'fiber';
+  if(/(機櫃|rack|\bmdf\b|\bidf\b|配線架|機房|電信室)/.test(value))return 'rack';
+  if(/(弱電箱|接線箱|端子箱|配線箱|\bbox\b)/.test(value))return 'box';
+  if(/(無線基地台|無線網路|wi-?fi|\bap\b|access point)/.test(value))return 'ap';
+  if(/(surveillance|monitor|cctv|camera|監控|監視|攝影|錄影)/.test(value))return 'monitoring';
   if(/(cabling|network|switch|弱電|網路|佈線|布線|交換器|集線器)/.test(value))return 'network';
   if(/(audio|speaker|broadcast|音響|廣播|喇叭|擴音)/.test(value))return 'audio';
   if(/(access|door|card|門禁|刷卡|讀卡|卡機)/.test(value))return 'access';
   return '';
 }
-function equipmentIconUrl(key){return key?`/assets/equipment-icons/${key}.png`:'/assets/equipment-icons/default.svg';}
+const EQUIPMENT_SVG_ICONS=new Set(['rack','ap','fiber','box']);
+function equipmentIconUrl(key){return key?`/assets/equipment-icons/${key}.${EQUIPMENT_SVG_ICONS.has(key)?'svg':'png'}`:'/assets/equipment-icons/default.svg';}
+// 配線節點：機房、配線架、機櫃、弱電箱、交換器、控制器與主機（昇位圖中作為線路匯集點）。
+function isWiringNodeType(type){return /(機房|電信室|配線架|機櫃|rack|\bmdf\b|\bidf\b|弱電箱|接線箱|收容箱|交換器|switch|集線器|控制器|控制主機|錄影主機|\bnvr\b|主機)/i.test(String(type||''));}
+// 所屬樓層：優先使用清冊的「所屬樓層」，否則由設置區域辨識（例如「2F 走廊」「B1F」「RF」「屋頂」）。
+function equipmentFloor(point){
+  const explicit=String(point?.floor||'').trim();if(explicit)return explicit.toUpperCase();
+  const match=String(point?.location||'').normalize('NFKC').toUpperCase().match(/(B\d{1,2}F?|\d{1,3}F|RF|屋頂)/);
+  if(!match)return '';const value=match[1];return value==='屋頂'?'RF':/^B\d+$/.test(value)?value+'F':value;
+}
+// 樓層排序值：RF 最高、地上樓層依數字、地下樓層最低；未知樓層排最後。
+function floorRank(floor){
+  const value=String(floor||'').toUpperCase();if(value==='RF')return 1000;
+  const basement=value.match(/^B(\d+)F?$/);if(basement)return -Number(basement[1]);
+  const above=value.match(/^(\d+)F$/);if(above)return Number(above[1]);return -1000;
+}
 // 優先順序：設備類型 → 工程圖的承攬內容（工程類型）→ 施工規劃標題 → 預設圖示。
 function equipmentIconFor(point,service,planTitle){
   return equipmentIconUrl(equipmentIconKey(point?.type)||equipmentIconKey(service?`${service.code||''} ${service.name||''}`:'')||equipmentIconKey(planTitle));

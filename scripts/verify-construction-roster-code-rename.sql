@@ -48,10 +48,11 @@ begin
 
   -- 3. 拒絕：已有施工紀錄、新編號已存在、空白、版本過期、不能管理清冊的使用者。
   select jsonb_object_agg(id::text,row_version) into versions from public.construction_plans where project_id=tuku and deleted_at is null;
-  failed:=false; begin perform public.rename_construction_equipment_v1(admin,tuku,jsonb_build_object('from','CAM10','to','CAM10X','versions',versions)); exception when others then failed:=true; message:=sqlerrm; end;
-  if not failed or message not like '%施工紀錄%' then raise exception '3 recorded device renamed: %',message; end if;
+  -- 第二階段起：已有施工紀錄的設備也可以修改編號（日誌保留原始編號，詳見 verify-device-identity.sql）。
+  perform public.rename_construction_equipment_v1(admin,tuku,jsonb_build_object('from','CAM10','to','CAM10X','versions',versions));
+  select jsonb_object_agg(id::text,row_version) into versions from public.construction_plans where project_id=tuku and deleted_at is null;
   failed:=false; begin perform public.rename_construction_equipment_v1(admin,tuku,jsonb_build_object('from','CAM20','to','cam21','versions',versions)); exception when others then failed:=true; message:=sqlerrm; end;
-  if not failed or message not like '%已存在%' then raise exception '3 duplicate accepted: %',message; end if;
+  if not failed or message not like '%不能合併或覆蓋%' then raise exception '3 duplicate accepted: %',message; end if;
   failed:=false; begin perform public.rename_construction_equipment_v1(admin,tuku,jsonb_build_object('from','CAM20','to',' CAM20Z','versions',versions)); exception when others then failed:=true; end;
   if not failed then raise exception '3 padded code accepted'; end if;
   failed:=false; begin perform public.rename_construction_equipment_v1(admin,tuku,jsonb_build_object('from','CAM20','to','CAM20Z','versions',(select jsonb_object_agg(id::text,row_version-1) from public.construction_plans where project_id=tuku and deleted_at is null))); exception when others then failed:=true; end;
