@@ -211,6 +211,10 @@
 .roster-v2 .roster-table-scroll { max-height:min(62dvh,42rem); overflow:auto; border:1px solid var(--line,#dcded2); border-radius:7px; background:var(--surface,#fffefa); }
 .roster-top { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0 0 8px; }
 .roster-top select, .roster-top input { width:100%; min-height:44px; box-sizing:border-box; }
+/* 清冊視窗的下拉選單與輸入框沿用一般表單欄位（.form-grid）的框線、圓角、內距與聚焦效果；欄位 46px、按鈕至少 44px。 */
+.roster-v2 :is(select, textarea, input:not([type=checkbox]):not([type=radio]):not([type=file])) { box-sizing:border-box; min-height:46px; padding:9px 11px; border:1px solid #cdd2c3; border-radius:5px; background-color:var(--surface,#fffefa); color:var(--ink,#303b34); font:inherit; }
+.roster-v2 :is(select, textarea, input:not([type=checkbox]):not([type=radio]):not([type=file])):focus { border-color:#849573; box-shadow:0 0 0 3px #e7ecdd; }
+.roster-v2 :is(.roster-action-row, .roster-selection, .roster-panel) button { min-height:44px; }
 .roster-item-chips { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
 .roster-item-chips button { display:inline-flex; flex-direction:column; align-items:flex-start; min-height:44px; text-align:left; }
 .roster-item-chips button small { font-size:.78em; color:#58685f; }
