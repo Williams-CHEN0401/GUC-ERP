@@ -371,7 +371,6 @@ input[type=checkbox] { accent-color: var(--green-800); }
 .attachment-upload-progress[data-stage="checking"] { border-left-color: #b7821f; background: #fff8e8; color: #725515; }
 .attachment-upload-progress[data-stage="error"] { border-left-color: #b64545; background: #fff2f2; color: #842f2f; }
 .attachment-upload-progress[data-stage="uploading"]::before { border-color: #c8cdbb; border-top-color: var(--green-800); }
-.assignment-completion-dialog::backdrop { background: #303b3466; }
 .construction-item-check input, .modal-card .form-grid .construction-item-check input[type=checkbox] { accent-color: var(--green-800); }
 .system-switch-button { border-color: #c8cdbb; }
 .report-heading { background: linear-gradient(135deg, var(--surface), var(--green-50)); }
@@ -385,3 +384,29 @@ input[type=checkbox] { accent-color: var(--green-800); }
 .project-subtabs button:hover { background: transparent; color: var(--green-900); }
 .project-subtabs button.active, .project-subtabs button[aria-selected="true"] { background: transparent; color: var(--green-900); border-bottom-color: var(--green-800); font-weight: 800; }
 @media (max-width: 780px) { .project-subtabs button { min-height: 48px; } }
+
+/* Dialogs: windows with a title bar reuse .modal-head; short confirmation dialogs share one frame. */
+.customer-services-dialog { padding: 0 0 24px; border-color: var(--line); border-radius: 10px; color: var(--ink); box-shadow: 0 24px 80px #303b3433; }
+.customer-services-dialog > header.modal-head { position: sticky; top: 0; z-index: 3; align-items: flex-start; margin: 0 0 20px; }
+.customer-services-dialog > :not(header) { margin-left: 24px; margin-right: 24px; }
+.customer-services-dialog .modal-head p { margin: 0 0 4px; font-size: 13px; }
+.customer-services-dialog .modal-head h2 { margin: 0; }
+.customer-services-dialog :is(input, select, textarea) { border-color: var(--line); border-radius: 7px; background: var(--surface); }
+.customer-services-dialog::backdrop, .assignment-completion-dialog::backdrop { background: #303b3480; }
+.assignment-completion-dialog { border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; box-shadow: 0 24px 80px #303b3433; }
+.assignment-completion-dialog h2 { font-family: var(--interface-display); }
+
+/* Customer service table matches .table-card. */
+.customer-service-table { border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.customer-service-table table { border-collapse: collapse; }
+.customer-service-table th { background: #eeeee4; color: #606b54; padding: 14px 16px; border-bottom: 0; font-size: 12px; font-weight: 650; letter-spacing: .03em; }
+.customer-service-table td { padding: 15px 16px; border-bottom: 0; border-top: 1px solid #e7e8df; font-size: 14px; line-height: 1.6; }
+.customer-service-table tbody tr:hover { background: #f4f5ec; }
+@media (max-width: 780px) {
+  .customer-service-table th { padding: 13px 14px; }
+  .customer-service-table td { padding: 15px 14px; }
+}
+@media (max-width: 640px) {
+  .customer-services-dialog { padding: 0 0 16px; }
+  .customer-services-dialog > :not(header) { margin-left: 16px; margin-right: 16px; }
+}

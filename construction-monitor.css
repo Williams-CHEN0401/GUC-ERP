@@ -93,8 +93,9 @@
 @media(max-width:650px){.drawing-grid > .drawing-note{grid-column:1/-1;max-height:40vh}}
 .drawing-scroll {overflow:auto;max-width:100%}
 @media(max-width:650px){.drawing-scroll .drawing-stage {min-width:46rem}}
-.matrix-import-dialog {width:min(44rem,94vw);max-height:85vh;overflow:auto;box-sizing:border-box;border:1px solid #cbd2c5;border-radius:8px;padding:1.2rem;color:inherit;background:#fffdf7}
-.matrix-import-dialog::backdrop {background:#26352a66}
+.matrix-import-dialog {width:min(44rem,94vw);max-height:85vh;overflow:auto;box-sizing:border-box;border:1px solid var(--line,#dcded2);border-radius:10px;padding:24px;color:var(--ink,inherit);background:var(--surface,#fffefa);box-shadow:0 24px 80px #303b3433}
+.matrix-import-dialog::backdrop {background:#303b3480}
+.matrix-import-dialog > h2 {margin:0 0 16px;font-family:var(--interface-display,inherit)}
 .matrix-import-dialog output {display:block;margin-block:.8rem}
 .matrix-import-dialog [data-diff] {max-height:32vh;overflow:auto}
 .matrix-import-dialog .construction-plan-actions {margin-top:1rem}
@@ -207,8 +208,7 @@
 .roster-import-summary { display:grid; gap:4px; margin:8px 0; padding:10px 12px; border:1px solid #dfe5dc; border-radius:6px; background:#fff; }
 .roster-import-summary p { margin:0; }
 .roster-table-scroll.is-preview { max-height:40vh; }
-.roster-v2 .roster-table-scroll { max-height:min(62dvh,42rem); overflow:auto; border:1px solid #e3e8e1; border-radius:6px; }
-.roster-v2 .roster-table thead th { background:#f4f3ea; }
+.roster-v2 .roster-table-scroll { max-height:min(62dvh,42rem); overflow:auto; border:1px solid var(--line,#dcded2); border-radius:7px; background:var(--surface,#fffefa); }
 .roster-top { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0 0 8px; }
 .roster-top select, .roster-top input { width:100%; min-height:44px; box-sizing:border-box; }
 .roster-item-chips { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
@@ -225,8 +225,10 @@
 .roster-selection button, .roster-panel button, .drawing-zoom-controls button { min-height:40px; }
 .roster-table-scroll { overflow:auto; max-height:55vh; }
 .roster-table { width:100%; border-collapse:collapse; }
-.roster-table th, .roster-table td { padding:.45rem; border-bottom:1px solid #e3e8e1; text-align:left; vertical-align:middle; }
-.roster-table thead th { position:sticky; top:0; background:#fffdf7; z-index:1; }
+/* 清冊表格沿用主要表格（.table-card）的表頭底色、字重與留白。 */
+.roster-table th, .roster-table td { padding:15px 16px; border-bottom:1px solid #e7e8df; text-align:left; vertical-align:middle; line-height:1.6; }
+.roster-table thead th { position:sticky; top:0; z-index:1; padding:14px 16px; background:#eeeee4; color:#606b54; font-weight:650; letter-spacing:.03em; }
+.roster-table tbody tr:not(.is-selected, .is-error):hover { background:#f4f5ec; }
 .roster-table tr.is-selected { background:var(--green-50,#f0f2e9); }
 .roster-table small { display:block; color:#5d6b62; }
 .roster-icon { width:32px; height:32px; object-fit:contain; }
