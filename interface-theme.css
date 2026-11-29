@@ -104,7 +104,7 @@ button:disabled { cursor: not-allowed; }
 .project-row { border-color: var(--line); padding-block: 16px; }
 .project-row strong { line-height: 1.6; }
 
-.primary, .secondary, .outline { border-radius: 5px; min-height: 44px; padding: 10px 17px; font-size: 14px; line-height: 1.45; font-weight: 600; box-shadow: none; }
+.primary, .secondary, .outline { border-radius: 6px; min-height: 44px; padding: 10px 17px; font-size: 14px; line-height: 1.45; font-weight: 600; box-shadow: none; }
 .primary { background: var(--green-800); border-color: var(--green-800); color: #fffefa; }
 .primary:hover { background: var(--green-900); border-color: var(--green-900); }
 .secondary, .outline { background: var(--surface); border-color: #cbd0c0; color: #4b5644; }
@@ -140,7 +140,7 @@ tr[data-row-editor]:focus-visible, tr[data-work-log-row]:focus-visible { outline
 .pagination-bar button { min-width: 40px; }
 #logPagination button { width: auto; height: auto; min-height: 44px; white-space: nowrap; font-size: 14px; }
 .worklog-action-menu > div { border-color: var(--line); box-shadow: 0 12px 28px #303b3420; }
-.worklog-action-menu > button { border-color: var(--line); border-radius: 5px; }
+.worklog-action-menu > button { border-color: var(--line); border-radius: 6px; }
 
 /* Form geometry, sticky footers and modal open/close rules are intentionally inherited. */
 .form-grid { gap: 18px; }
