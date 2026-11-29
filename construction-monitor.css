@@ -131,7 +131,7 @@
 
 /* ===== 工作管理第二版：子項目日期排程、甘特圖、施工規劃清冊、工程圖檢視 ===== */
 .construction-item-editor { grid-template-columns:minmax(160px,1fr) 150px 110px 120px auto; }
-.construction-item-editor output { display:block; padding:8px 0; font-weight:700; color:#285244; }
+.construction-item-editor output { display:block; padding:8px 0; font-weight:700; color:var(--green-800,#4b6047); }
 .construction-checklist li[data-schedule-status="overdue"] { border-color:#c9802a; background:#fff6e8; }
 @media(max-width:640px){ .construction-item-editor { grid-template-columns:1fr 1fr; } }
 
@@ -142,7 +142,7 @@
 .v2-gantt-toolbar [role="group"] { display:inline-flex; gap:0; }
 .v2-gantt-toolbar [role="group"] button { border-radius:0; margin:0 -1px 0 0; }
 .v2-gantt-toolbar [role="group"] button:first-child { border-radius:6px 0 0 6px; } .v2-gantt-toolbar [role="group"] button:last-child { border-radius:0 6px 6px 0; }
-.v2-gantt-toolbar [aria-pressed="true"] { background:#285244; color:#fff; border-color:#285244; }
+.v2-gantt-toolbar [aria-pressed="true"] { background:var(--green-800,#4b6047); color:#fff; border-color:var(--green-800,#4b6047); }
 .v2-gantt-toolbar button { min-height:36px; min-width:44px; padding:2px 12px; line-height:1.2; }
 .v2-gantt-legend { display:flex; flex-wrap:wrap; gap:4px 14px; margin-left:auto; color:#58685f; line-height:1.3; }
 .v2-gantt-legend span::before { content:""; display:inline-block; width:.9em; height:.9em; margin-right:.3em; border-radius:3px; vertical-align:-1px; background:var(--gantt-color); }
@@ -188,14 +188,14 @@
 .roster-close { flex:none; width:44px; min-height:44px; padding:0; border:0; border-radius:5px; background:transparent; color:#66715b; font-size:24px; line-height:1; cursor:pointer; }
 .roster-close:hover { background:#e5e8da; }
 .roster-scroll { flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; padding:16px 24px 20px; }
-.matrix-import-dialog .roster-status { flex:0 0 auto; margin:0; padding:10px 24px; border-top:1px solid var(--line,#cbd2c5); background:#fbfcf8; color:#285244; min-height:1.6em; }
+.matrix-import-dialog .roster-status { flex:0 0 auto; margin:0; padding:10px 24px; border-top:1px solid var(--line,#cbd2c5); background:#fbfcf8; color:var(--green-800,#4b6047); min-height:1.6em; }
 .roster-status:empty { display:none; }
 .roster-tools { display:grid; gap:8px; margin:12px 0; }
 .roster-tools .roster-panel { margin:0; }
 .roster-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(18rem,1fr)); gap:12px; margin:12px 0; }
 .roster-action-group { display:grid; align-content:start; gap:10px; padding:12px 14px; border:1px solid #dfe5dc; border-radius:8px; background:#f6f9f4; }
 .roster-action-group h3 { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin:0; font-weight:700; }
-.roster-count { font-weight:400; color:#285244; }
+.roster-count { font-weight:400; color:var(--green-800,#4b6047); }
 .roster-action-row { display:flex; flex-wrap:wrap; align-items:end; gap:8px; }
 .roster-action-row > label { display:grid; gap:4px; flex:1 1 11rem; min-width:0; }
 .roster-action-row select, .roster-action-row input { width:100%; min-height:40px; box-sizing:border-box; }
@@ -214,8 +214,8 @@
 .roster-item-chips { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
 .roster-item-chips button { display:inline-flex; flex-direction:column; align-items:flex-start; min-height:44px; text-align:left; }
 .roster-item-chips button small { font-size:.78em; color:#58685f; }
-.roster-item-chips [aria-pressed="true"] { background:#285244; color:#fff; border-color:#285244; }
-.roster-item-chips [aria-pressed="true"] small { color:#e3f0ea; }
+.roster-item-chips [aria-pressed="true"] { background:var(--green-800,#4b6047); color:#fff; border-color:var(--green-800,#4b6047); }
+.roster-item-chips [aria-pressed="true"] small { color:var(--green-100,#e4e9dd); }
 .roster-panel { border:1px solid var(--line,#cbd2c5); border-radius:8px; padding:0 12px; margin:8px 0; background:#fbfcf8; }
 .roster-panel > summary { cursor:pointer; padding:.7rem 0; font-weight:700; }
 .roster-editor .span-all, .roster-editor fieldset { grid-column:1/-1; }
@@ -227,10 +227,10 @@
 .roster-table { width:100%; border-collapse:collapse; }
 .roster-table th, .roster-table td { padding:.45rem; border-bottom:1px solid #e3e8e1; text-align:left; vertical-align:middle; }
 .roster-table thead th { position:sticky; top:0; background:#fffdf7; z-index:1; }
-.roster-table tr.is-selected { background:#eaf4ee; }
+.roster-table tr.is-selected { background:var(--green-50,#f0f2e9); }
 .roster-table small { display:block; color:#5d6b62; }
 .roster-icon { width:32px; height:32px; object-fit:contain; }
-.roster-chip { display:inline-block; margin:2px 4px 2px 0; padding:1px 8px; border-radius:999px; background:#e4efe8; color:#244d39; font-size:.85em; }
+.roster-chip { display:inline-block; margin:2px 4px 2px 0; padding:1px 8px; border-radius:999px; background:var(--green-100,#e4e9dd); color:var(--green-900,#394d36); font-size:.85em; }
 .roster-preview .is-error { background:#fdecea; }
 .danger-text { color:#b3261e; }
 .outline-file { display:inline-flex; align-items:center; gap:6px; padding:8px 12px; border:1px solid #8a9a8e; border-radius:6px; cursor:pointer; }
@@ -259,13 +259,13 @@
 .drawing-device-search input { width:100%; }
 .device-search-results { position:absolute; z-index:20; left:0; right:0; top:100%; max-height:50vh; overflow:auto; margin:4px 0 0; padding:4px; list-style:none; background:#fff; border:1px solid #9aa99e; border-radius:6px; box-shadow:0 6px 20px #0002; }
 .device-search-results button { display:flex; align-items:center; gap:8px; width:100%; min-height:44px; padding:6px; text-align:left; background:transparent; border:0; border-bottom:1px solid #eef2ee; }
-.device-search-results button:hover, .device-search-results button:focus-visible { background:#eef5f0; }
+.device-search-results button:hover, .device-search-results button:focus-visible { background:var(--green-50,#f0f2e9); }
 .device-search-results img { width:28px; height:28px; object-fit:contain; flex:none; }
 .device-search-results span { flex:1; min-width:0; } .device-search-results small { display:block; color:#5d6b62; }
-.device-search-results em { font-style:normal; font-size:.85em; color:#285244; white-space:nowrap; }
+.device-search-results em { font-style:normal; font-size:.85em; color:var(--green-800,#4b6047); white-space:nowrap; }
 .drawing-filter-bar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:end; margin:8px 0; }
 .drawing-filter-bar label { min-width:9rem; }
-.drawing-edit { margin-top:8px; } .drawing-edit > summary { cursor:pointer; color:#285244; }
+.drawing-edit { margin-top:8px; } .drawing-edit > summary { cursor:pointer; color:var(--green-800,#4b6047); }
 .drawing-viewer-toolbar h3 small { display:block; font-size:.75em; font-weight:400; color:#5d6b62; }
 .drawing-zoom-controls { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
 .drawing-zoom-controls output { min-width:3.5em; text-align:center; font-variant-numeric:tabular-nums; }
@@ -315,19 +315,17 @@
   .drawing-side-panel { max-height:calc(100dvh - 90px); }
 }
 .construction-matrix [data-cell-status="unassigned"] { color:#9aa59d; background:#f6f7f4; }
-/* 工程圖視窗分頁：工程圖與點位／上傳工程圖 */
-.drawing-window-tabs { display:flex; gap:0; border-bottom:2px solid #dfe5dc; margin:4px 0 8px; }
-.drawing-window-tabs button { min-height:44px; padding:6px 18px; border:1px solid transparent; border-bottom:0; border-radius:6px 6px 0 0; background:transparent; margin-bottom:-2px; }
-.drawing-window-tabs [aria-selected="true"] { background:#fff; border-color:#dfe5dc; border-bottom:2px solid #fff; color:#285244; font-weight:700; }
+/* 工程圖視窗分頁：工程圖與點位／上傳工程圖。與各頁主分頁（section-tabs）相同的底線樣式。 */
+.drawing-window-tabs, .drawing-service-tabs { display:flex; flex-wrap:nowrap; gap:24px; overflow-x:auto; overscroll-behavior-x:contain; border-bottom:1px solid var(--line,#dcded2); margin:4px 0 12px; }
+.drawing-window-tabs button, .drawing-service-tabs button { flex:0 0 auto; min-height:44px; margin:0; padding:10px 2px 15px; border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; color:var(--muted,#62685b); font-weight:400; box-shadow:none; white-space:nowrap; }
+.drawing-window-tabs button:not(:disabled):hover, .drawing-service-tabs button:not(:disabled):hover { background:transparent; color:var(--green-900,#394d36); }
+.drawing-window-tabs [aria-selected="true"], .drawing-service-tabs [aria-selected="true"] { background:transparent; color:var(--green-900,#394d36); border-bottom-color:var(--green-800,#4b6047); font-weight:800; }
 .drawing-tab-panel[hidden] { display:none !important; }
 /* 工程圖：承攬類型頁籤、整合後的點位示意圖與本圖設備指定 */
-.drawing-service-tabs { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 12px; }
-.drawing-service-tabs button { display:inline-flex; flex-direction:column; align-items:flex-start; min-height:44px; text-align:left; }
-.drawing-service-tabs button small { color:#58685f; }
-.drawing-service-tabs [aria-selected="true"] { background:#285244; color:#fff; border-color:#285244; }
-.drawing-service-tabs [aria-selected="true"] small { color:#e3f0ea; }
+.drawing-service-tabs button { display:inline-flex; flex-direction:column; align-items:flex-start; text-align:left; }
+.drawing-service-tabs button small, .drawing-service-tabs [aria-selected="true"] small { color:var(--muted,#62685b); font-weight:400; }
 .drawing-overview-filter { display:inline-flex; flex-wrap:wrap; gap:4px; }
-.drawing-overview-filter [aria-pressed="true"] { background:#285244; color:#fff; border-color:#285244; }
+.drawing-overview-filter [aria-pressed="true"] { background:var(--green-800,#4b6047); color:#fff; border-color:var(--green-800,#4b6047); }
 .drawing-overview-group { margin:0 0 12px; border:1px solid #dfe5dc; border-radius:8px; overflow:hidden; background:#fff; }
 .drawing-overview-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; background:#f4f3ea; border-bottom:1px solid #dfe5dc; }
 .drawing-overview-head h4 { margin:0; } .drawing-overview-head h4 small { margin-left:8px; font-weight:400; color:#58685f; }
@@ -335,7 +333,7 @@
 .link-button { padding:0; min-height:0; border:0; background:none; color:#1f5c8a; text-decoration:underline; cursor:pointer; }
 .drawing-note-places { margin:.3rem 0; }
 .drawing-assign-body { display:grid; gap:8px; padding:4px 0 10px; }
-.drawing-assign-body p { margin:0; color:#285244; }
+.drawing-assign-body p { margin:0; color:var(--green-800,#4b6047); }
 .drawing-assign-body label { display:grid; gap:4px; max-width:28rem; }
 .drawing-assign-body small { color:#5d6b62; }
 .roster-v2 :is(.roster-top,.roster-editor,.roster-selection) label:not(.construction-item-check), .drawing-filter-bar label, .drawing-device-search label, .drawing-side-panel label, .drawing-edit label { display:grid; gap:4px; }

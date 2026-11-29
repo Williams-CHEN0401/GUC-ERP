@@ -334,3 +334,42 @@ input[type=checkbox] { accent-color: var(--green-800); }
 .work-management-tabs{flex-wrap:wrap}
 .work-management-tabs[hidden],.work-management-tabs a[hidden]{display:none}
 .work-management-tabs a:focus-visible{outline:2px solid var(--primary,#4d6249);outline-offset:2px}
+
+/* Remaining legacy teal accents follow the olive palette. Status and chart colours (done, on plan, stock donut) keep their meaning. */
+.toast { background: var(--green-950); }
+.toast > span { background: #71825e; }
+.toast p { color: #d9decc; }
+.notice { border-color: #cbd0c0; color: var(--green-900); }
+.notice button { color: var(--muted); }
+.kpi-icon.green { background: var(--green-100); color: var(--green-800); }
+.route-line i { background: #c8cdbb; }
+.route-line i:after { color: #879273; }
+.timeline > div { border-left-color: #c8cdbb; }
+.timeline > div:before { background: #879273; }
+.note-card { border-left-color: #a4b096; }
+.role.admin { background: var(--green-100); color: #4b623c; }
+.attachment-upload-summary { border-color: #cbd0c0; background: var(--green-50); }
+.attachment-upload-summary > span { background: var(--green-100); }
+.attachment-dropzone { border-color: #b9c2ab; background: #fafaf4; }
+.attachment-dropzone output { color: var(--green-900); background: var(--green-50); }
+.nas-status-card.ready, .nas-status-card.preview { border-color: #c8cdbb; background: var(--green-50); }
+.nas-status-card.ready > span, .nas-status-card.preview > span { background: var(--green-100); color: var(--green-800); }
+.nas-status-card.ready b, .nas-status-card.preview b { color: var(--green-900); }
+.attachment-upload-progress { border-left-color: #879273; background: var(--green-50); color: var(--green-900); }
+.attachment-upload-progress[data-stage="checking"] { border-left-color: #b7821f; background: #fff8e8; color: #725515; }
+.attachment-upload-progress[data-stage="error"] { border-left-color: #b64545; background: #fff2f2; color: #842f2f; }
+.attachment-upload-progress[data-stage="uploading"]::before { border-color: #c8cdbb; border-top-color: var(--green-800); }
+.assignment-completion-dialog::backdrop { background: #303b3466; }
+.construction-item-check input, .modal-card .form-grid .construction-item-check input[type=checkbox] { accent-color: var(--green-800); }
+.system-switch-button { border-color: #c8cdbb; }
+.report-heading { background: linear-gradient(135deg, var(--surface), var(--green-50)); }
+.report-chart-row progress::-webkit-progress-value { background: linear-gradient(90deg, var(--green-800), #879273); }
+.customer-services-dialog [data-service-row]:focus-visible { outline-color: var(--green-800); }
+.equipment-drawer-list label:has(input:checked) { border-color: #a4b096; }
+
+/* Customer and work-content sub-tabs use the same underline presentation as .section-tabs. */
+.project-subtabs { flex-wrap: nowrap; gap: 24px; overflow-x: auto; overscroll-behavior-x: contain; margin: 0 0 24px; padding: 0; border-bottom: 1px solid var(--line); }
+.project-subtabs button { flex: 0 0 auto; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 10px 2px 15px; color: var(--muted); font-weight: 400; box-shadow: none; }
+.project-subtabs button:hover { background: transparent; color: var(--green-900); }
+.project-subtabs button.active, .project-subtabs button[aria-selected="true"] { background: transparent; color: var(--green-900); border-bottom-color: var(--green-800); font-weight: 800; }
+@media (max-width: 780px) { .project-subtabs button { min-height: 48px; } }
