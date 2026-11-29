@@ -42,7 +42,7 @@ function refreshTransactionAliasLabels(){
    const select=pane.querySelector('[data-alias-supplier]'),selected=select.value;select.innerHTML=options(state.suppliers,selected,s=>s.name,'全部供應商');render();renderInventory();refreshTransactionAliasLabels();notify('');
   }catch(error){if(request===loadId)notify(error.message,true);}
  }
- function dialog(title){const d=document.createElement('dialog');d.className='alias-dialog';d.setAttribute('aria-label',title);d.innerHTML=`<header><h2>${esc(title)}</h2><button type="button" data-alias-close>關閉</button></header><div data-alias-body></div>`;document.body.append(d);d.addEventListener('close',()=>d.remove());d.querySelector('[data-alias-close]').onclick=()=>{if(!d.hasAttribute('aria-busy'))d.close();};d.addEventListener('cancel',e=>{if(d.hasAttribute('aria-busy'))e.preventDefault();});return d;}
+ function dialog(title){const d=document.createElement('dialog');d.className='alias-dialog';d.setAttribute('aria-label',title);d.innerHTML=`<header><h2>${esc(title)}</h2><button type="button" class="outline" data-alias-close>關閉</button></header><div data-alias-body></div>`;document.body.append(d);d.addEventListener('close',()=>d.remove());d.querySelector('[data-alias-close]').onclick=()=>{if(!d.hasAttribute('aria-busy'))d.close();};d.addEventListener('cancel',e=>{if(d.hasAttribute('aria-busy'))e.preventDefault();});return d;}
  const textField=(key,label,value='',max=120)=>`<label>${esc(label)}<input name="${key}" value="${esc(value)}" maxlength="${max}"></label>`;
  function syncItem(){
   const f=editor.querySelector('form'),term=f.elements.item_search.value.trim(),selected=f.elements.inventory_item_id.value;
