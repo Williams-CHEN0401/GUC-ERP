@@ -1174,6 +1174,15 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     if(!uuid(payload.project_id)||!uuid(payload.from_plan_id)||!uuid(payload.to_plan_id)||(payload.to_item_id&&!uuid(payload.to_item_id))||!Array.isArray(payload.codes)||!payload.codes.every((code:unknown)=>typeof code==="string"))throw Error("請重新核對要轉移的設備。");
     return rpc("transfer_construction_equipment_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{from_plan_id:payload.from_plan_id,to_plan_id:payload.to_plan_id,to_item_id:payload.to_item_id||null,codes:payload.codes}});
   }
+  if(operation==="sync_construction_roster_site"){
+    // 清冊同步到案場承攬系統：預覽（dry_run）與寫入共用同一函式；案場承攬權限與可同步的承攬項目由資料庫判斷。
+    if(!user || !hasConstructionPermission(user,'construction_plans','UPDATE'))throw Error("沒有管理設備清冊的權限。");
+    const mapping=payload.mapping??{};
+    const validMapping=mapping&&typeof mapping==="object"&&!Array.isArray(mapping)&&Object.keys(mapping).length<=200
+      &&Object.entries(mapping as Row).every(([type,service])=>type.length<=160&&(service===null||!!uuid(service)));
+    if(!uuid(payload.project_id)||typeof payload.dry_run!=="boolean"||!validMapping)throw Error("請重新核對同步設定。");
+    return rpc("sync_construction_roster_site_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{dry_run:payload.dry_run,mapping}});
+  }
   if(operation==="assign_construction_drawing_equipment"){
     if(!uuid(payload.asset_id)||!Number.isInteger(payload.row_version)||!(payload.codes===null||Array.isArray(payload.codes)&&payload.codes.every((code:unknown)=>typeof code==="string")))throw new Error("請重新讀取工程圖。");
     return rpc("assign_construction_drawing_equipment_v1",{p_actor_user_id:user!.id,p_asset_id:payload.asset_id,p_payload:{row_version:payload.row_version,codes:payload.codes}});

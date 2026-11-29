@@ -156,6 +156,24 @@ function validateRosterImport(rows,{plans,current,drawings=null}){
   return result;
 }
 
+/* ---------- 同步到案場承攬系統（預覽確認後寫入，伺服器判斷權限與既有設備） ---------- */
+const SITE_SYNC_ACTIONS={insert:'新增',fill:'補空白欄位',unchanged:'已同步',skipped:'略過'};
+const SITE_SYNC_FIELDS={device_name:'名稱',device_model:'型號',notes:'備註',device_type:'設備種類'};
+// 依設備類型建議承攬項目：沿用設備圖示的分類（攝影機→監控、喇叭→廣播、讀卡機→門禁…），只在此客戶有承攬的項目中挑選；
+// 同分類有多個承攬項目時，取名稱與設備類型有共同關鍵字者（例如「廣播喇叭」→「廣播系統」），仍無法判斷則留給使用者選擇。
+function siteSyncSuggestions(types,services,mapping){
+  const result={};
+  for(const {type} of types||[]){
+    if(Object.hasOwn(mapping,type))continue;
+    const key=equipmentIconKey(type);if(!key)continue;
+    const candidates=(services||[]).filter(s=>equipmentIconKey(`${s.code} ${s.name}`)===key);
+    const named=candidates.filter(s=>{const stem=String(s.name||'').replace(/系統$/,'');return Array.from({length:Math.max(0,stem.length-1)},(_,i)=>stem.slice(i,i+2)).some(pair=>type.includes(pair));});
+    const pick=candidates.length===1?candidates[0]:named.length===1?named[0]:null;
+    if(pick)result[type]=pick.id;
+  }
+  return result;
+}
+
 async function openConstructionRoster(projectId){
   const dialog=document.createElement('dialog');
   dialog.className='matrix-import-dialog project-roster roster-v2';
@@ -168,6 +186,8 @@ async function openConstructionRoster(projectId){
   dialog.showModal();
   const status=dialog.querySelector('output'),picker=dialog.querySelector('[data-roster-plan]'),body=dialog.querySelector('[data-roster-body]'),search=dialog.querySelector('[data-roster-search]');
   let plans=[],busy=false,editing=null,selected=new Set(),itemFilter='',typeFilter='',importRows=null,openPanels=new Set(),transferPlan='',transferItem='';
+  // 同步到案場承攬系統：mapping 記錄使用者（或系統建議）為各設備類型選的承攬項目，null 代表不同步。
+  const siteSync={data:null,mapping:{},loading:false,error:'',sequence:0};
   const plan=()=>plans.find(p=>p.id===picker.value);
   const versions=()=>Object.fromEntries(plans.map(p=>[p.id,p.row_version]));
   const visiblePoints=()=>{
@@ -230,6 +250,42 @@ async function openConstructionRoster(projectId){
       <div class="roster-table-scroll is-preview"><table class="roster-preview"><thead><tr><th>列</th><th>設備編號</th><th>設備名稱</th><th>施工主項目</th><th>子項目</th><th>工程圖</th><th>動作</th><th>檢查結果</th></tr></thead><tbody>${importRows.map(r=>`<tr class="${r.errors.length?'is-error':''}"><td>${r.line}</td><td>${esc(r.point?.code||'')}</td><td>${esc(r.point?.name||'')}</td><td>${esc(r.plan?.content||'')}</td><td>${esc(r.items.map(i=>i.title).join('、'))}</td><td>${esc((r.drawings||[]).map(d=>d.title||d.original_name).join('、'))}</td><td>${r.action}</td><td>${esc(r.errors.join('；')||'✓')}</td></tr>`).join('')}</tbody></table></div>
       <div class="construction-plan-actions"><button type="button" class="primary" data-roster-import-confirm ${errors||!importRows.some(r=>r.action!=='不變'||r.items.length||r.drawings?.length)?'disabled':''}>確認匯入</button><button type="button" class="outline" data-roster-import-cancel>取消</button></div>`;
   }
+  function sitePanel(){
+    return `<details class="roster-panel" data-panel="site-sync" ${openPanels.has('site-sync')?'open':''}><summary>同步到案場承攬系統</summary>
+      <p class="form-sync-hint">將本案全部施工主項目的設備（同編號視為同一台）同步到案場承攬系統的設備清單，免去重複建檔。案場承攬系統沒有的設備會新增為「已規劃」；已有的設備只補空白的名稱、型號與備註，不會覆寫案場承攬系統內已填寫的內容。IP、帳密、序號等細部資料請在案場承攬系統填寫。清冊刪除的設備不會刪除案場資料。</p>
+      <div data-site-sync>${siteSyncBody()}</div></details>`;
+  }
+  function siteSyncBody(){
+    if(siteSync.loading)return '<p role="status">正在比對案場承攬系統的設備…</p>';
+    if(siteSync.error)return `<p class="danger-text" role="alert">${esc(siteSync.error)}</p><div class="construction-plan-actions"><button type="button" class="outline" data-site-sync-load>重新比對</button></div>`;
+    const data=siteSync.data;
+    if(!data)return '<div class="construction-plan-actions"><button type="button" class="outline" data-site-sync-load>比對案場承攬系統</button></div>';
+    const services=data.services||[],summary=data.summary||{},byId=new Map(services.map(s=>[s.id,s]));
+    const option=(s,selected)=>`<option value="${esc(s.id)}" ${selected?'selected':''}>${esc(s.name)}${!s.can_create&&!s.can_update?'（沒有案場設備權限）':''}</option>`;
+    const types=(data.types||[]).map(t=>`<tr><th scope="row" data-label="設備類型">${esc(t.type||'未填類型')}</th><td data-label="台數">${t.count} 台</td><td data-label="同步到承攬項目"><select data-site-sync-type="${esc(t.type)}" aria-label="${esc(t.type||'未填類型')}同步到的承攬項目"${services.length?'':' disabled'}><option value="">不同步</option>${services.map(s=>option(s,siteSync.mapping[t.type]===s.id)).join('')}</select></td></tr>`).join('');
+    const phone=(data.types||[]).some(t=>equipmentIconKey(t.type)==='phone');
+    const rows=(data.rows||[]).map(r=>`<tr class="${r.action==='skipped'?'is-error':''}"><th scope="row" data-label="設備編號">${esc(r.code)}</th><td data-label="名稱">${esc(r.name||'')}</td><td data-label="類型／型號">${esc([r.type,r.model].filter(Boolean).join('／'))}</td><td data-label="建築物／區域">${esc(r.location||'')}</td><td data-label="承攬項目">${esc(byId.get(r.service_id)?.name||'')}</td><td data-label="動作">${SITE_SYNC_ACTIONS[r.action]||esc(r.action)}</td><td data-label="說明">${esc(r.action==='fill'?(r.fields||[]).map(f=>SITE_SYNC_FIELDS[f]||f).join('、'):r.reason||'')}</td></tr>`).join('');
+    const writable=(summary.insert||0)+(summary.fill||0);
+    return `<div class="roster-import-summary"><p><b>客戶</b>：${esc(data.customer?.name||'')}${services.length?'':'<br><b class="danger-text">此客戶沒有可同步的承攬項目（電話系統除外），請先在客戶資料設定承攬內容。</b>'}</p></div>
+      <div class="roster-table-scroll is-preview"><table class="roster-table roster-preview"><thead><tr><th>設備類型</th><th>台數</th><th>同步到承攬項目</th></tr></thead><tbody>${types||'<tr><td colspan="3">此案清冊尚未建立設備。</td></tr>'}</tbody></table></div>
+      ${phone?'<p class="form-sync-hint">電話類設備在案場承攬系統使用電話系統的分機資料，請在案場承攬系統的電話設備管理建立。</p>':''}
+      <p role="status">共 ${summary.total||0} 台：新增 ${summary.insert||0}、補空白欄位 ${summary.fill||0}、已同步 ${summary.unchanged||0}、略過 ${summary.skipped||0}。</p>
+      ${rows?`<div class="roster-table-scroll is-preview"><table class="roster-table roster-preview"><thead><tr><th>設備編號</th><th>名稱</th><th>類型／型號</th><th>建築物／區域</th><th>承攬項目</th><th>動作</th><th>說明</th></tr></thead><tbody>${rows}</tbody></table></div>`:''}
+      <div class="construction-plan-actions"><button type="button" class="primary" data-site-sync-confirm ${writable?'':'disabled'}>確認同步 ${writable} 台</button><button type="button" class="outline" data-site-sync-load>重新比對</button></div>`;
+  }
+  function renderSiteSync(){const host=body.querySelector('[data-site-sync]');if(host)host.innerHTML=siteSyncBody();}
+  async function loadSiteSync(){
+    const sequence=++siteSync.sequence;
+    siteSync.loading=true;siteSync.error='';renderSiteSync();
+    const preview=mapping=>apiRequest({operation:'sync_construction_roster_site',payload:{project_id:projectId,dry_run:true,mapping}}).then(r=>r.result);
+    try{
+      let data=await preview(siteSync.mapping);
+      const suggested=siteSyncSuggestions(data.types,data.services,siteSync.mapping);
+      if(Object.keys(suggested).length){siteSync.mapping={...siteSync.mapping,...suggested};data=await preview(siteSync.mapping);}
+      if(sequence===siteSync.sequence)siteSync.data=data;
+    }catch(error){if(sequence===siteSync.sequence){siteSync.data=null;siteSync.error=error.message;}}
+    finally{if(sequence===siteSync.sequence){siteSync.loading=false;renderSiteSync();}}
+  }
   function transferTargets(current){
     const targets=plans.filter(p=>p.can_manage),planId=targets.some(p=>p.id===transferPlan)?transferPlan:current.id,target=plans.find(p=>p.id===planId);
     if(!target?.items?.some(i=>i.id===transferItem))transferItem='';
@@ -256,7 +312,7 @@ async function openConstructionRoster(projectId){
     const current=plan();
     if(!current){body.textContent='請先新增施工規劃，再建立設備清冊。';return;}
     const editable=current.can_manage,points=visiblePoints(),total=current.drawing_points?.length||0;
-    body.innerHTML=itemChips(current)+typeChips(current)+(editable?`<div class="roster-tools">${singleForm(current)+batchForm(current)+importPanel()}</div>`:'')+selectionBar(current)+
+    body.innerHTML=itemChips(current)+typeChips(current)+(editable?`<div class="roster-tools">${singleForm(current)+batchForm(current)+importPanel()+sitePanel()}</div>`:'')+selectionBar(current)+
       `<p class="roster-total">設備共 <b>${total}</b> 筆${points.length!==total?`，符合篩選 ${points.length} 筆`:''}</p>
       <div class="roster-table-scroll"><table class="roster-table"><thead><tr>${editable?'<th><span class="visually-hidden">選取</span></th>':''}<th>圖示</th><th>設備編號</th><th>名稱</th><th>類型／型號</th><th>設置區域</th><th>建築物</th><th>施工子項目</th>${editable?'<th>操作</th>':''}</tr></thead>
       <tbody>${points.map(p=>{const rel=rosterRelations(current,p.code);return `<tr${selected.has(p.code)?' class="is-selected"':''}>${editable?`<td data-label="選取"><input type="checkbox" data-roster-pick="${esc(p.code)}" ${selected.has(p.code)?'checked':''} aria-label="選取 ${esc(p.code)}"></td>`:''}<td data-label="圖示"><img class="roster-icon" alt="" src="${esc(equipmentIconFor(p,null,current.content))}"></td><th scope="row" data-label="設備編號">${esc(p.code)}</th><td data-label="名稱">${esc(p.name||'')}${p.note?`<small>${esc(p.note)}</small>`:''}</td><td data-label="類型／型號">${esc([p.type,p.model].filter(Boolean).join('／'))}</td><td data-label="設置區域">${rosterCell(current,p,'location')}</td><td data-label="建築物">${rosterCell(current,p,'building')}</td><td data-label="施工子項目">${rel.items.length?rel.items.map(t=>`<span class="roster-chip">${esc(t)}</span>`).join(''):(current.items?.length?`<small>${planUsesAssignment(current)?'未指派子項目':'未指定（適用全部）'}</small>`:'')}</td>${editable?`<td data-label="操作"><div class="construction-plan-actions"><button type="button" class="outline" data-roster-edit="${esc(p.code)}">修改</button><button type="button" class="outline danger" data-roster-delete="${esc(p.code)}">刪除</button></div></td>`:''}</tr>`;}).join('')||`<tr><td colspan="9">${total?'沒有符合篩選的設備。':'尚未建立設備清冊。'}</td></tr>`}</tbody></table></div>`;
@@ -293,7 +349,9 @@ async function openConstructionRoster(projectId){
     if(busy)return;
     busy=true;body.inert=true;picker.disabled=true;status.textContent='處理中…';
     const keep=plan()?.id;let saved=false;
-    try{const message=await task();saved=true;await load(keep);await refreshConstructionProgressViews();status.textContent=message||done||'已儲存。';}
+    try{const message=await task();saved=true;await load(keep);await refreshConstructionProgressViews();status.textContent=message||done||'已儲存。';
+      // 清冊變更後重新比對案場承攬系統（面板開啟時），避免以舊預覽同步。
+      siteSync.data=null;if(openPanels.has('site-sync'))void loadSiteSync();}
     catch(error){status.textContent=saved?'已儲存，請重新開啟以讀取最新資料。':error.message;if(!saved)await load(keep).catch(()=>{});}
     finally{busy=false;body.inert=false;picker.disabled=false;}
   }
@@ -305,13 +363,15 @@ async function openConstructionRoster(projectId){
     try{return (await projectDrawingContext(projectId)).drawings||[];}catch{return null;}
   }
   search.oninput=()=>render();
-  dialog.addEventListener('toggle',event=>{const panel=event.target.closest?.('[data-panel]');if(panel)panel.open?openPanels.add(panel.dataset.panel):openPanels.delete(panel.dataset.panel);},true);
+  dialog.addEventListener('toggle',event=>{const panel=event.target.closest?.('[data-panel]');if(panel)panel.open?openPanels.add(panel.dataset.panel):openPanels.delete(panel.dataset.panel);
+    if(panel?.dataset.panel==='site-sync'&&panel.open&&!siteSync.data&&!siteSync.loading&&!siteSync.error)void loadSiteSync();},true);
   dialog.addEventListener('input',event=>{if(event.target.closest('[data-form="batch"]'))updateBatchPreview();});
   dialog.addEventListener('change',async event=>{
     const pick=event.target.closest('[data-roster-pick]');
     if(pick){pick.checked?selected.add(pick.dataset.rosterPick):selected.delete(pick.dataset.rosterPick);pick.closest('tr').classList.toggle('is-selected',pick.checked);body.querySelector('[data-selected-count]').textContent=selected.size;return;}
     if(event.target.matches('[data-transfer-plan]')){transferPlan=event.target.value;transferItem='';render();return;}
     if(event.target.matches('[data-transfer-item]')){transferItem=event.target.value;return;}
+    if(event.target.matches('[data-site-sync-type]')){siteSync.mapping={...siteSync.mapping,[event.target.dataset.siteSyncType]:event.target.value||null};void loadSiteSync();return;}
     if(event.target.closest('[data-form="batch"]'))updateBatchPreview();
     const file=event.target.closest('[data-roster-file]');
     if(file?.files[0]){
@@ -428,6 +488,16 @@ async function openConstructionRoster(projectId){
       return;
     }
     if(target.hasAttribute('data-roster-import-cancel')){importRows=null;render();return;}
+    if(target.hasAttribute('data-site-sync-load')){void loadSiteSync();return;}
+    if(target.hasAttribute('data-site-sync-confirm')&&siteSync.data&&!siteSync.loading){
+      const {summary,customer}=siteSync.data,mapping=siteSync.mapping;
+      if(!confirm(`同步到案場承攬系統（${customer?.name||''}）：新增 ${summary.insert} 台、補空白欄位 ${summary.fill} 台？\n案場承攬系統內已填寫的內容不會被覆寫。`))return;
+      void run(async()=>{
+        const r=(await apiRequest({operation:'sync_construction_roster_site',payload:{project_id:projectId,dry_run:false,mapping}})).result;
+        return `已同步到案場承攬系統：新增 ${r.summary.insert} 台、補空白欄位 ${r.summary.fill} 台${r.summary.skipped?`，略過 ${r.summary.skipped} 台`:''}。`;
+      });
+      return;
+    }
     if(target.hasAttribute('data-roster-import-confirm')&&importRows&&!importRows.some(r=>r.errors.length)){
       const rows=importRows;
       void run(async()=>{
@@ -460,7 +530,9 @@ async function openConstructionRoster(projectId){
           await apiRequest({operation:'assign_construction_drawing_equipment',payload:{asset_id:id,row_version:latest.row_version,codes:[...new Set([...(latest.drawing_codes||[]),...codes])]}});drawn++;
         }
         importRows=null;
-        return `匯入完成：更新 ${messages.length} 筆施工規劃清冊、${assigned} 個子項目指派${drawn?`、${drawn} 張工程圖指定設備`:''}。`;
+        // 匯入後直接開啟「同步到案場承攬系統」預覽，確認後即可省去在案場承攬系統再建一次設備。
+        openPanels.delete('import');openPanels.add('site-sync');
+        return `匯入完成：更新 ${messages.length} 筆施工規劃清冊、${assigned} 個子項目指派${drawn?`、${drawn} 張工程圖指定設備`:''}。請在下方確認是否同步到案場承攬系統。`;
       });
     }
   };

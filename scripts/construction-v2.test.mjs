@@ -145,3 +145,18 @@ test('roster import validates headers, duplicate codes, unknown plans and sub-it
   assert.match(bad[2].errors.join(),/重複/);assert.match(bad[3].errors.join(),/找不到施工主項目/);assert.match(bad[4].errors.join(),/找不到施工子項目/);
   assert.throws(()=>c.validateRosterImport([['名稱'],['x']],{plans,current:plans[0]}),/設備編號/);
 });
+test('roster site sync suggests the contracted service by equipment type, and leaves ambiguous or chosen types alone',()=>{
+  const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
+  const services=[{id:'mon',code:'surveillance',name:'監控系統'},{id:'bc',code:'custom_6286',name:'廣播系統'},{id:'av',code:'audio_system',name:'音響/會議系統'},{id:'acs',code:'basketball_coin_machine',name:'門禁系統'}];
+  const types=['網路攝影機','監視攝影機','廣播喇叭','擴音機','門禁讀卡機','電話','','對講設備'].map(type=>({type,count:1}));
+  const result=c.siteSyncSuggestions(types,services,{});
+  assert.equal(result['網路攝影機'],'mon');assert.equal(result['監視攝影機'],'mon');
+  assert.equal(result['廣播喇叭'],'bc','shared keyword picks 廣播系統 over 音響/會議系統');
+  assert.equal(result['擴音機'],undefined,'two audio services and no shared keyword: user decides');
+  assert.equal(result['門禁讀卡機'],'acs');
+  for(const type of ['電話','','對講設備'])assert.equal(Object.hasOwn(result,type),false,`no suggestion for ${type||'blank'}`);
+  // 只在客戶有承攬的項目中挑選；使用者已選（含「不同步」null）的類型不再覆蓋。
+  assert.equal(c.siteSyncSuggestions(types,services.filter(s=>s.id!=='mon'),{})['網路攝影機'],undefined);
+  assert.equal(Object.hasOwn(c.siteSyncSuggestions(types,services,{'廣播喇叭':null,'網路攝影機':'bc'}),'廣播喇叭'),false);
+  assert.equal(c.siteSyncSuggestions(types,services,{'網路攝影機':'bc'})['網路攝影機'],undefined);
+});
