@@ -276,6 +276,12 @@ test('work log shows the code at reporting time after a rename; roster batch set
   assert.equal(c.rosterApplyPlacement(points,['SPK01'],{floor:'1F'}).changed,0);assert.equal(c.rosterApplyPlacement(points,['CAM10'],{floor:'3F'}).points[0].building,'舊棟');
   assert.throws(()=>c.rosterApplyPlacement(points,['CAM10'],{}),/建築物或樓層/);
 });
+test('construction plan window has no drawings button; the planning list keeps it',()=>{
+  const ui=readFileSync(new URL('../construction-plan-ui.js',import.meta.url),'utf8');
+  const windowTemplate=ui.slice(ui.indexOf('<section class="span-2 construction-plan-section">'),ui.indexOf('construction-plan-list'));
+  assert(windowTemplate.length>0);assert(!windowTemplate.includes('projectDrawingsButton'),'plan window must not show the drawings button');
+  assert.match(ui,/constructionPlanButton\(project\)\}\$\{projectDrawingsButton\(project\.id,orderedPlans\)\}/,'planning list keeps the drawings button');
+});
 test('drawing window tabs keep their height when the dialog content overflows (upload tab must stay visible)',()=>{
   // 頁籤列可左右捲動時是捲動容器；在視窗表單格線中最小高度會被算成 0，須明確保留內容高度，否則「上傳工程圖」看不到。
   const css=readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8');
