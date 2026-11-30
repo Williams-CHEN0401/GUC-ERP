@@ -70,6 +70,7 @@
 .equipment-device-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(7.5rem, auto); align-items: center; gap: .5rem; padding: .4rem; border-bottom: 1px solid var(--line,#cbd2c5); }
 .equipment-device-row .construction-item-check { margin: 0; overflow-wrap: anywhere; }
 .equipment-device-row select { min-width: 0; }
+.equipment-recorded-code { margin-left: .35rem; color: #8a5a00; white-space: nowrap; }
 
 #drawingAnnotationViewer {margin-block:1rem;padding:1rem;border:1px solid var(--line,#cbd2c5);border-radius:8px}
 .drawing-canvas {position:relative;margin-block:.75rem}
@@ -208,6 +209,21 @@
 .riser-check.warn { background:#fdecea; color:#9b2c22; }
 .riser-check.pending { background:#fff4dc; color:#8a5a00; }
 .riser-check.unknown { background:#eceee6; color:#4f5a49; }
+.riser-check.ok { background:#e5f3e8; color:#1f6b38; }
+/* 調整版面：拖曳設備或群組（觸控時不捲動圖面）。 */
+.riser-layout-tools { align-items:center; flex-wrap:wrap; margin:6px 0; }
+.riser-canvas.editing { cursor:default; touch-action:none; outline:2px dashed #c76b12; outline-offset:-2px; }
+.riser-canvas.editing [data-riser-box] { cursor:move; }
+.riser-spec-table input, .riser-spec-table select { width:7.5em; min-width:0; }
+.riser-spec-table td[data-label="備註"] input { width:12em; }
+@media(min-width:651px){
+  /* 桌機：數值欄較窄，名稱欄保留寬度，編號不折行。 */
+  .riser-spec-table th[scope="row"] { white-space:nowrap; }
+  .riser-spec-table td[data-label="名稱／類型"] { min-width:10em; }
+  .riser-spec-table input[type="number"] { width:5.5em; }
+  .riser-spec-table td[data-label="備註"] input { width:9em; }
+}
+.roster-editor select[multiple] { min-height:6.5em; }
 .roster-site-picker .roster-picker-footer { flex:0 0 auto; justify-content:flex-end; margin:0; padding:10px 24px; border-top:1px solid var(--line,#cbd2c5); background:#fbfcf8; }
 .roster-head { flex:0 0 auto; display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:20px 24px 16px; background:#f4f3ea; border-bottom:1px solid var(--line,#cbd2c5); }
 .roster-head h2 { margin:0; font:600 25px/1.4 var(--interface-display,inherit); letter-spacing:.025em; }

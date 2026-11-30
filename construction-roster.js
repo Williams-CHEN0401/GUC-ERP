@@ -17,6 +17,20 @@ function rosterNameKey(value){
 }
 const ROSTER_TEMPLATE_HEADERS=['設備編號','設備名稱','設備類型','設備型號','設置區域','所屬建築物','所屬樓層','對應施工主項目','對應施工子項目','對應工程圖','備註'];
 
+// 批次設定建築物／樓層：只更新選取的設備，空白欄位不變更；回傳新的清冊與實際變更台數。
+function rosterApplyPlacement(points,codes,{building='',floor=''}={}){
+  building=String(building||'').trim();floor=String(floor||'').trim().toUpperCase();
+  if(!building&&!floor)throw Error('請填寫要設定的建築物或樓層。');
+  if(building.length>160||floor.length>40||/[\u0000-\u001f\u007f]/.test(building+floor))throw Error('建築物最多 160 字、樓層最多 40 字，且不可含控制字元。');
+  const chosen=new Set([...codes].map(code=>String(code).toLowerCase()));let changed=0;
+  const next=points.map(p=>{
+    if(!chosen.has(String(p.code).toLowerCase()))return p;
+    const point={...p};if(building)point.building=building;if(floor)point.floor=floor;
+    if((point.building||'')!==(p.building||'')||(point.floor||'')!==(p.floor||''))changed++;
+    return point;
+  });
+  return {points:next,changed,building,floor};
+}
 function rosterPointFrom(values,existing={}){
   const point={...existing};
   for(const [key,label,limit] of ROSTER_FIELDS){
@@ -356,6 +370,11 @@ async function openConstructionRoster(projectId){
       ${(current.items||[]).length?`<div class="roster-action-group"><h3>指派到施工子項目</h3>
         <div class="roster-action-row"><label>施工子項目<select data-assign-item>${current.items.map(i=>`<option value="${esc(i.id)}" ${i.id===itemFilter?'selected':''}>${esc(i.title)}</option>`).join('')}</select></label></div>
         <div class="roster-action-row"><button type="button" class="primary" data-assign-add>指派選取設備</button><button type="button" class="outline" data-assign-remove>移出選取設備</button><button type="button" class="outline" data-assign-all>改為適用全部設備</button></div></div>`:''}
+      <div class="roster-action-group"><h3>設定建築物／樓層</h3>
+        <div class="roster-action-row"><label>所屬建築物<input data-place-building maxlength="160" list="rosterBuildingOptions" placeholder="空白為不變更"></label><label>所屬樓層<input data-place-floor maxlength="40" placeholder="例如 2F，空白為不變更"></label></div>
+        <datalist id="rosterBuildingOptions">${[...new Set(plans.flatMap(p=>(p.drawing_points||[]).map(pt=>pt.building).filter(Boolean)))].sort().map(b=>`<option value="${esc(b)}">`).join('')}</datalist>
+        <div class="roster-action-row"><button type="button" class="primary" data-place-apply>套用到選取設備</button></div>
+        <p class="form-sync-hint">一次設定選取設備的建築物或樓層（空白欄位不變更），並同步此案各施工規劃的同一台設備；昇位圖依此分建築物與樓層。</p></div>
       <div class="roster-action-group"><h3>轉移設備</h3>
         <div class="roster-action-row"><label>目標主項目<select data-transfer-plan>${targets.map(p=>`<option value="${esc(p.id)}" ${p.id===planId?'selected':''}>${esc(p.content)}${p.id===current.id?'（目前）':''}</option>`).join('')}</select></label>
           <label>目標子項目<select data-transfer-item><option value="">${planId===current.id?'請選擇子項目':'不指派子項目'}</option>${(target?.items||[]).map(i=>`<option value="${esc(i.id)}" ${i.id===transferItem?'selected':''}>${esc(i.title)}</option>`).join('')}</select></label></div>
@@ -529,6 +548,17 @@ async function openConstructionRoster(projectId){
         const count=saved?.equipment_codes?.length??codes?.length;
         return codes?`「${item.title}」已指派 ${count} 台設備${count>codes.length?`（含 ${count-codes.length} 台已有施工紀錄的設備，自動保留）`:''}。`:`「${item.title}」已改為適用全部設備。`;
       });
+      return;
+    }
+    if(target.hasAttribute('data-place-apply')){
+      if(!selected.size){status.textContent='請先勾選設備，或使用「依編號區間選取」。';return;}
+      let result;
+      try{result=rosterApplyPlacement(current.drawing_points,selected,{building:body.querySelector('[data-place-building]').value,floor:body.querySelector('[data-place-floor]').value});}
+      catch(error){status.textContent=error.message;return;}
+      if(!result.changed){status.textContent='選取的設備已是這個建築物／樓層，沒有需要更新的設備。';return;}
+      const label=[result.building&&`建築物「${result.building}」`,result.floor&&`樓層「${result.floor}」`].filter(Boolean).join('、');
+      if(!confirm(`將 ${result.changed} 台設備設定為${label}？\n此案其他施工規劃的同一台設備會一併更新。`))return;
+      void run(async()=>{const r=await saveRoster(current,result.points);selected.clear();return `已將 ${result.changed} 台設備設定為${label}，同步更新 ${r.result.plan_count} 筆規劃。`;});
       return;
     }
     if(target.hasAttribute('data-transfer-run')){

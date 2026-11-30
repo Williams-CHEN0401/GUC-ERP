@@ -1,11 +1,18 @@
-// 弱電工程昇位圖與線路清冊（概念驗證）。
-// 資料來源只有兩個：施工規劃清冊（設備與配線節點，以設備識別碼 id 關聯）與 construction_cable_links（線路）。
-// 圖面以建築物 → 樓層為主要結構：配線節點在左、終端設備群組在右；同節點、同類型的終端設備合併為「CAM10～CAM20 × 11」，可展開。
+// 弱電工程昇位圖、系統拓樸、線路清冊、設備規格與圖面版本。
+// 資料來源：施工規劃清冊（設備與配線節點，以設備識別碼 id 關聯）、construction_cable_links（線路，含光纖芯數與施工子項目）、
+// construction_equipment_specs（耗電、PoE 預算、連接埠、機櫃容量）、construction_riser_layouts（手動調整的版面位移）、
+// construction_riser_versions（圖面版本快照，核定後不可修改）。設備只存在清冊，規格以設備識別碼關聯，不另建設備資料。
+// 昇位圖以建築物 → 樓層為主要結構：配線節點在左、終端設備群組在右；同節點、同類型的終端設備合併為「CAM10～CAM20 × 11」，可展開。
+// 系統拓樸依線路上下游分層（核心 → 配線 → 終端），並標示連接埠。
 // 系統產生的圖面為規劃與製圖輔助，正式施工圖、竣工圖及須專業簽證的圖說仍須依規定審查。
 const CABLE_TYPES=['網路線','光纖','控制線','訊號線','電源線','同軸線','其他'];
 const CABLE_COLORS={'網路線':'#2f6fd6','光纖':'#c76b12','控制線':'#7a4fc2','訊號線':'#178a6b','電源線':'#c0392b','同軸線':'#5b6b74'};
 const CABLE_STATUS={pending:'未施工',in_progress:'施工中',completed:'已完成'};
 const UNKNOWN_FLOOR='未指定樓層',UNKNOWN_BUILDING='未指定建築物';
+// 設備規格欄位：[欄位, 名稱, 最小值, 最大值, 是否整數]（與資料庫檢查條件一致）。
+const RISER_SPEC_FIELDS=[['power_watts','耗電（W）',0,10000,false],['poe_budget_watts','PoE 預算（W）',0,100000,false],['port_count','連接埠數',1,1000,true],['rack_units','機櫃容量（U）',1,100,true],['height_units','設備高度（U）',1,100,true]];
+const RISER_SVG_LIMIT=1_500_000,RISER_SNAP=8,RISER_PAPERS=[['A4','A4 橫式'],['A3','A3 橫式'],['A2','A2 橫式']];
+const RISER_VIEWS={riser:'弱電工程昇位圖',topology:'系統拓樸圖'};
 
 // SVG／PNG 下載（以正確的檔案類型）；Excel 沿用共用匯出。
 function riserDownload(blob,name){const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
@@ -34,8 +41,33 @@ function riserGroupLabel(codes){
   const sorted=[...codes].sort(naturalCompare);
   return sorted.length===1?sorted[0]:`${sorted[0]}～${sorted.at(-1)} × ${sorted.length}`;
 }
-// 版面計算：回傳節點、群組、線路的座標與正交折線。filters：building、floor、system；expanded：展開的群組鍵。
-function riserLayout(devices,links,{building='',floor='',system='',expanded=new Set()}={}){
+// 線路標籤：線材、規格、光纖芯數；多條線路不同時標示「多種」。
+function riserCableLabel(list){
+  const uniq=key=>[...new Set(list.map(l=>l[key]||''))],type=uniq('cable_type'),spec=uniq('cable_spec'),cores=uniq('fiber_cores');
+  return [type.length===1?type[0]||'線材待設定':'多種線材',spec.length===1?spec[0]||'規格待設定':spec.some(Boolean)?'多種規格':'規格待設定',cores.length===1&&cores[0]?`${cores[0]} 芯`:''].filter(Boolean).join(' ');
+}
+function riserLinkStatus(list){return list.every(l=>l.status==='completed')?'completed':list.some(l=>l.status!=='pending')?'in_progress':'pending';}
+// 依類型、樓層與編號區間挑選設備（批次設定配線與規格共用）。
+function riserPickDevices(list,{type='',floor='',from='',to=''}={}){
+  let out=list.filter(d=>(!type||(d.type||'未填類型')===type)&&(!floor||d.floorLabel===floor));
+  if(from||to){const range=new Set(equipmentCodeRange(out.map(d=>d.code),from||to,to||from));out=out.filter(d=>range.has(d.code));}
+  return out.sort((a,b)=>naturalCompare(a.code,b.code));
+}
+// 手動版面：各元件（設備節點、群組）的位移，於線路計算前套用，線路隨之重畫。昇位圖與系統拓樸各自保存（拓樸以 topo: 為前綴）。
+function riserApplyOverrides(boxes,overrides,prefix=''){
+  for(const box of boxes.values()){
+    const o=overrides?.[prefix+box.id];if(!o)continue;
+    box.x=Math.max(0,box.x+Number(o.dx||0));box.y=Math.max(60,box.y+Number(o.dy||0));box.moved=true;
+  }
+}
+function riserBounds(boxes,width,height){let w=width,h=height;for(const b of boxes.values()){w=Math.max(w,b.x+b.w+60);h=Math.max(h,b.y+b.h+120);}return [Math.ceil(w),Math.ceil(h)];}
+function riserSnap(value){return Math.round(value/RISER_SNAP)*RISER_SNAP;}
+// 儲存前整理版面：移除未移動與過長（資料庫上限 600 字）的鍵。
+function riserCleanOverrides(overrides){
+  return Object.fromEntries(Object.entries(overrides||{}).filter(([key,o])=>key.length<=600&&(Number(o?.dx)||Number(o?.dy))).map(([key,o])=>[key,{dx:Number(o.dx)||0,dy:Number(o.dy)||0}]));
+}
+// 昇位圖版面：回傳節點、群組、線路的座標與正交折線。filters：building、floor、system；expanded：展開的群組鍵；overrides：手動位移。
+function riserLayout(devices,links,{building='',floor='',system='',expanded=new Set(),overrides={}}={}){
   const visibleLinks=links.filter(l=>devices.has(l.from_equipment_id)&&devices.has(l.to_equipment_id)&&(!system||l.system===system));
   const nodeIds=riserNodeIds(devices,visibleLinks),COL=600,NODE_W=180,NODE_H=50,GROUP_W=230,ROW=64,TOP=96,PAD=24;
   const inScope=d=>(!building||d.buildingLabel===building)&&(!floor||d.floorLabel===floor);
@@ -78,14 +110,13 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
     });
     y+=h;
   }
+  riserApplyOverrides(boxes,overrides);
   // 線路：終端群組 → 節點（同樓層水平，跨樓層經節點右側通道）；節點 ↔ 節點（左側骨幹通道，跨建築物經上方通道）。
   const edges=[],lane=new Map();
   for(const g of groups.values()){
     const from=boxes.get(g.key),to=boxes.get(g.target);if(!from||!to)continue;
     const sy=from.y+NODE_H/2,ty=to.y+to.h/2,sx=from.x,tx=to.x+to.w,mid=tx+Math.max(24,(sx-tx)/2);
-    const status=g.links.every(l=>l.status==='completed')?'completed':g.links.some(l=>l.status!=='pending')?'in_progress':'pending';
-    const spec=[...new Set(g.links.map(l=>l.cable_spec||''))];
-    edges.push({id:'g:'+g.key,kind:'branch',links:g.links,color:cableColor(g.cable),status,label:[g.cable||'線材待設定',spec.length===1&&spec[0]?spec[0]:spec.some(Boolean)?'多種規格':'規格待設定'].join(' '),
+    edges.push({id:'g:'+g.key,kind:'branch',links:g.links,color:cableColor(g.cable),status:riserLinkStatus(g.links),label:riserCableLabel(g.links),
       points:Math.abs(sy-ty)<1?[[sx,sy],[tx,ty]]:[[sx,sy],[mid,sy],[mid,ty],[tx,ty]],from:g.key,to:g.target});
   }
   for(const link of visibleLinks){
@@ -95,10 +126,74 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
     const laneA=a.x-14-k*7;let points;
     if(Math.floor((b.x-60)/COL)===col)points=[[a.x,ay],[laneA,ay],[laneA,by],[b.x,by]];
     else{const top=TOP-24-k*7,laneB=b.x-14-k*7;points=[[a.x,ay],[laneA,ay],[laneA,top],[laneB,top],[laneB,by],[b.x,by]];}
-    edges.push({id:'l:'+link.id,kind:'trunk',links:[link],color:cableColor(link.cable_type),status:link.status,label:[link.cable_type||'線材待設定',link.cable_spec||'規格待設定'].join(' '),points,from:link.from_equipment_id,to:link.to_equipment_id});
+    edges.push({id:'l:'+link.id,kind:'trunk',links:[link],color:cableColor(link.cable_type),status:link.status,label:riserCableLabel([link]),points,from:link.from_equipment_id,to:link.to_equipment_id});
   }
-  const width=Math.max(1,buildings.length)*COL+60,height=y+120;
-  return {width,height,buildings,bands,boxes,edges,groups,nodes,unlinked,links:visibleLinks,TOP,COL};
+  const [width,height]=riserBounds(boxes,Math.max(1,buildings.length)*COL+60,y+120);
+  return {kind:'riser',width,height,buildings,bands,boxes,edges,groups,nodes,unlinked,links:visibleLinks,TOP,COL};
+}
+// 系統拓樸：依線路上下游分層（無上游的節點為核心層），終端設備群組排在所連節點下方；線路兩端標示連接埠。
+function riserTopology(devices,links,{system='',expanded=new Set(),overrides={}}={}){
+  const visibleLinks=links.filter(l=>devices.has(l.from_equipment_id)&&devices.has(l.to_equipment_id)&&(!system||l.system===system));
+  const nodeIds=riserNodeIds(devices,visibleLinks),NODE_W=180,NODE_H=50,GROUP_W=230,SLOT=250,TOP=96,GAP=96,byCode=(a,b)=>naturalCompare(a.code,b.code);
+  const linked=new Set(visibleLinks.flatMap(l=>[l.from_equipment_id,l.to_equipment_id]));
+  const nodes=[...nodeIds].map(id=>devices.get(id)).filter(d=>d&&linked.has(d.id)).sort(byCode),nodeSet=new Set(nodes.map(n=>n.id));
+  // 上游節點：第一條由此節點連到其他節點的線路（其餘線路仍會畫出）。
+  const parent=new Map();
+  for(const l of visibleLinks)if(nodeSet.has(l.from_equipment_id)&&nodeSet.has(l.to_equipment_id)&&!parent.has(l.from_equipment_id))parent.set(l.from_equipment_id,l.to_equipment_id);
+  const groups=new Map(),unlinked=[];
+  for(const d of devices.values()){
+    if(nodeSet.has(d.id))continue;
+    const own=visibleLinks.filter(l=>l.from_equipment_id===d.id||l.to_equipment_id===d.id);
+    if(!own.length){if(!system)unlinked.push(d);continue;}
+    const link=own[0],target=link.from_equipment_id===d.id?link.to_equipment_id:link.from_equipment_id;
+    const key=JSON.stringify([target,d.type||'',link.cable_type||'']);
+    const g=groups.get(key)||{key,target,type:d.type||'',cable:link.cable_type||'',devices:[],links:[]};
+    g.devices.push(d);g.links.push(...own);groups.set(key,g);
+  }
+  for(const g of groups.values())g.devices.sort(byCode);
+  const childNodes=new Map(),childGroups=new Map();
+  for(const n of nodes){const p=parent.get(n.id);if(p)childNodes.set(p,[...(childNodes.get(p)||[]),n.id]);}
+  for(const g of [...groups.values()].sort((a,b)=>byCode(a.devices[0],b.devices[0])))childGroups.set(g.target,[...(childGroups.get(g.target)||[]),g.key]);
+  // 由核心層往下排：葉節點依序佔一格，上層節點置於子節點中間。
+  const level=new Map(),slot=new Map(),seen=new Set();let next=0;
+  const place=(id,depth)=>{
+    seen.add(id);level.set(id,depth);
+    const kids=[...(childNodes.get(id)||[]),...(childGroups.get(id)||[])].filter(k=>!seen.has(k));
+    if(!kids.length){slot.set(id,next++);return;}
+    for(const k of kids)if(!seen.has(k))place(k,depth+1);
+    const placed=kids.filter(k=>slot.has(k));slot.set(id,placed.length?(slot.get(placed[0])+slot.get(placed.at(-1)))/2:next++);
+  };
+  for(const n of nodes)if(!parent.has(n.id)&&!seen.has(n.id))place(n.id,0);
+  for(const n of nodes)if(!seen.has(n.id))place(n.id,0);
+  for(const g of groups.values())if(!seen.has(g.key))place(g.key,0);
+  const sizeOf=id=>{const g=groups.get(id);if(!g)return [NODE_W,NODE_H,false];const open=expanded.has(id);return [GROUP_W,open?g.devices.length*22+30:NODE_H,open];};
+  const depthMax=Math.max(0,...level.values()),rowH=Array.from({length:depthMax+1},()=>NODE_H);
+  for(const [id,d] of level)rowH[d]=Math.max(rowH[d],sizeOf(id)[1]);
+  const bands=[],rowY=[];let y=TOP;
+  if(level.size)for(let d=0;d<=depthMax;d++){rowY[d]=y+24;const h=rowH[d]+GAP;bands.push({floor:d===0?'核心層':`第 ${d+1} 層`,y,h});y+=h;}
+  const boxes=new Map();
+  for(const [id,d] of level){
+    const [w,h,open]=sizeOf(id),x=60+slot.get(id)*SLOT+(SLOT-w)/2,g=groups.get(id);
+    boxes.set(id,g?{kind:'group',id,x,y:rowY[d],w,h,group:g,open}:{kind:'node',id,x,y:rowY[d],w,h,device:devices.get(id)});
+  }
+  if(unlinked.length){unlinked.sort(byCode);bands.push({floor:'尚未連線',y,h:NODE_H+GAP});boxes.set('unlinked:topology',{kind:'unlinked',id:'unlinked:topology',label:'尚未連線',x:60,y:y+24,w:GROUP_W,h:NODE_H,devices:unlinked});y+=NODE_H+GAP;}
+  riserApplyOverrides(boxes,overrides,'topo:');
+  const ports=list=>{const p=[...new Set(list.filter(Boolean))].sort(naturalCompare);return p.length<=1?p[0]||'':`${p[0]}～${p.at(-1)}`;};
+  const path=(a,b)=>{const cx=a.x+a.w/2,cy=a.y,px=b.x+b.w/2,py=b.y+b.h,mid=Math.round(py+(cy-py)/2);return Math.abs(cx-px)<1?[[cx,cy],[cx,mid],[px,py]]:[[cx,cy],[cx,mid],[px,mid],[px,py]];};
+  const edges=[];
+  for(const g of groups.values()){
+    const a=boxes.get(g.key),b=boxes.get(g.target);if(!a||!b)continue;const points=path(a,b),[px,py]=points.at(-1),[cx,cy]=points[0];
+    edges.push({id:'g:'+g.key,kind:'branch',links:g.links,color:cableColor(g.cable),status:riserLinkStatus(g.links),label:riserCableLabel(g.links),points,from:g.key,to:g.target,
+      ports:[{x:px+6,y:py+14,text:ports(g.links.map(l=>l.to_port))},{x:cx+6,y:cy-8,text:ports(g.links.map(l=>l.from_port))}].filter(p=>p.text)});
+  }
+  for(const link of visibleLinks){
+    if(!nodeSet.has(link.from_equipment_id)||!nodeSet.has(link.to_equipment_id))continue;
+    const a=boxes.get(link.from_equipment_id),b=boxes.get(link.to_equipment_id);if(!a||!b)continue;const points=path(a,b),[px,py]=points.at(-1),[cx,cy]=points[0];
+    edges.push({id:'l:'+link.id,kind:'trunk',links:[link],color:cableColor(link.cable_type),status:link.status,label:riserCableLabel([link]),points,from:link.from_equipment_id,to:link.to_equipment_id,
+      ports:[{x:px+6,y:py+14,text:link.to_port||''},{x:cx+6,y:cy-8,text:link.from_port||''}].filter(p=>p.text)});
+  }
+  const [width,height]=riserBounds(boxes,Math.max(1,next)*SLOT+120,y+120);
+  return {kind:'topology',width,height,buildings:[],bands,boxes,edges,groups,nodes,unlinked:new Map(unlinked.length?[['topology',unlinked]]:[]),links:visibleLinks,TOP,COL:SLOT};
 }
 // 上游／下游：線路方向為「終端 → 節點 → 上層節點」，to 為上游。
 function riserRelated(links,id){
@@ -107,9 +202,12 @@ function riserRelated(links,id){
   walk(id,(l,cur)=>l.to_equipment_id===cur?[l.from_equipment_id]:[],down);
   return {up,down};
 }
+const riserNumber=value=>value===null||value===undefined||value===''?null:Number(value);
+const riserFormat=value=>Number(value).toLocaleString('zh-TW',{maximumFractionDigits:2});
 // 工程檢核（依資料可判定的項目；資料不足時標示「無法判定」或「待確認」，不視為已確認的設計）。
-function riserChecks(devices,links){
-  const out=[],nodes=riserNodeIds(devices,links),linked=new Set(links.flatMap(l=>[l.from_equipment_id,l.to_equipment_id]));
+// specs：Map(設備識別碼 → 規格)。PoE 以交換器直接連接、非光纖與電源線的終端設備耗電合計；機櫃以安裝於該機櫃的設備高度合計。
+function riserChecks(devices,links,specs=new Map()){
+  const out=[],nodes=riserNodeIds(devices,links),linked=new Set(links.flatMap(l=>[l.from_equipment_id,l.to_equipment_id])),spec=id=>specs.get(id)||{},code=id=>devices.get(id)?.code||'?';
   const loose=[...devices.values()].filter(d=>!nodes.has(d.id)&&!linked.has(d.id)).map(d=>d.code).sort(naturalCompare);
   if(loose.length)out.push({level:'warn',title:'設備尚未指定配線目的地',detail:`${loose.length} 台：${loose.slice(0,12).join('、')}${loose.length>12?' 等':''}`});
   const noSpec=links.filter(l=>!l.cable_type||!l.cable_spec);if(noSpec.length)out.push({level:'pending',title:'線材類型或規格待設定',detail:`${noSpec.length} 條線路`});
@@ -121,88 +219,178 @@ function riserChecks(devices,links){
   const cross=links.filter(l=>devices.get(l.from_equipment_id)?.buildingLabel!==devices.get(l.to_equipment_id)?.buildingLabel);
   if(cross.length)out.push({level:'pending',title:'跨建築物線路（待確認）',detail:`${cross.length} 條，請確認骨幹路徑、引進管路與線材等級。`});
   const nofloor=[...devices.values()].filter(d=>d.floorLabel===UNKNOWN_FLOOR);if(nofloor.length)out.push({level:'pending',title:'樓層未設定',detail:`${nofloor.length} 台設備無法放入樓層，請填寫「所屬樓層」或設置區域（例如 2F）。`});
-  out.push({level:'unknown',title:'PoE 供電、機櫃容量、光纖芯數',detail:'無法判定：清冊尚未記錄設備功耗、機櫃 U 數與光纖芯數。'});
-  return out;
+  // PoE 供電預算。
+  const poe=[...devices.values()].filter(d=>riserNumber(spec(d.id).poe_budget_watts)>0).sort((a,b)=>naturalCompare(a.code,b.code)),poeOk=[];
+  if(!poe.length)out.push({level:'unknown',title:'PoE 供電預算',detail:'無法判定：尚未在「設備規格」填寫交換器的 PoE 供電預算（W）。'});
+  for(const sw of poe){
+    const down=[...new Map(links.filter(l=>l.to_equipment_id===sw.id&&!['光纖','電源線'].includes(l.cable_type)&&!nodes.has(l.from_equipment_id)).map(l=>[l.from_equipment_id,devices.get(l.from_equipment_id)]).filter(([,d])=>d)).values()];
+    const total=down.reduce((n,d)=>n+(riserNumber(spec(d.id).power_watts)||0),0),budget=riserNumber(spec(sw.id).poe_budget_watts),missing=down.filter(d=>riserNumber(spec(d.id).power_watts)===null).length;
+    if(total>budget)out.push({level:'warn',title:`PoE 供電超出預算：${sw.code}`,detail:`下游 ${down.length} 台設備耗電合計 ${riserFormat(total)} W，超過 PoE 預算 ${riserFormat(budget)} W，請調整配線或改用較大預算的交換器。`});
+    else if(missing)out.push({level:'pending',title:`PoE 供電待確認：${sw.code}`,detail:`已填耗電合計 ${riserFormat(total)} W／預算 ${riserFormat(budget)} W；${missing} 台下游設備未填耗電。`});
+    else poeOk.push(`${sw.code} ${riserFormat(total)}／${riserFormat(budget)} W`);
+  }
+  if(poeOk.length)out.push({level:'ok',title:'PoE 供電預算',detail:poeOk.join('、')});
+  // 連接埠數量：連接到此設備的線路數量（含上聯）不可超過連接埠數。
+  const portDevices=[...devices.values()].filter(d=>riserNumber(spec(d.id).port_count)>0).sort((a,b)=>naturalCompare(a.code,b.code)),portOk=[];
+  if(!portDevices.length)out.push({level:'unknown',title:'連接埠數量',detail:'無法判定：尚未在「設備規格」填寫交換器或配線架的連接埠數。'});
+  for(const d of portDevices){
+    const used=links.filter(l=>l.from_equipment_id===d.id||l.to_equipment_id===d.id).reduce((n,l)=>n+Number(l.quantity||1),0),total=riserNumber(spec(d.id).port_count);
+    if(used>total)out.push({level:'warn',title:`連接埠不足：${d.code}`,detail:`已配置 ${used} 條線路，超過連接埠數 ${total}。`});else portOk.push(`${d.code} ${used}／${total}`);
+  }
+  if(portOk.length)out.push({level:'ok',title:'連接埠數量',detail:portOk.join('、')});
+  // 機櫃容量（U）。
+  const racks=[...devices.values()].filter(d=>riserNumber(spec(d.id).rack_units)>0).sort((a,b)=>naturalCompare(a.code,b.code)),rackOk=[],mounted=[...specs.values()].filter(s=>s.rack_equipment_id&&devices.has(s.equipment_id));
+  if(!racks.length)out.push({level:'unknown',title:'機櫃容量',detail:'無法判定：尚未在「設備規格」填寫機櫃容量（U）。'});
+  for(const rack of racks){
+    const inside=mounted.filter(s=>s.rack_equipment_id===rack.id),used=inside.reduce((n,s)=>n+(riserNumber(s.height_units)||0),0),total=riserNumber(spec(rack.id).rack_units),missing=inside.filter(s=>riserNumber(s.height_units)===null).length;
+    if(used>total)out.push({level:'warn',title:`機櫃容量不足：${rack.code}`,detail:`安裝 ${inside.length} 台設備共 ${used}U，超過機櫃容量 ${total}U。`});
+    else if(missing)out.push({level:'pending',title:`機櫃容量待確認：${rack.code}`,detail:`已用 ${used}U／${total}U；${missing} 台設備未填設備高度。`});
+    else rackOk.push(`${rack.code} ${used}／${total}U`);
+  }
+  const noRackSize=[...new Set(mounted.map(s=>s.rack_equipment_id).filter(id=>devices.has(id)&&!(riserNumber(spec(id).rack_units)>0)))];
+  if(noRackSize.length)out.push({level:'pending',title:'機櫃容量未填',detail:`${noRackSize.map(code).sort(naturalCompare).join('、')} 已安裝設備但未填機櫃容量（U）。`});
+  if(rackOk.length)out.push({level:'ok',title:'機櫃容量',detail:rackOk.join('、')});
+  // 光纖芯數。
+  const fiber=links.filter(l=>l.cable_type==='光纖'),noCores=fiber.filter(l=>!l.fiber_cores),odd=fiber.filter(l=>l.fiber_cores&&l.fiber_cores%2===1);
+  const label=l=>l.cable_no||`${code(l.from_equipment_id)}→${code(l.to_equipment_id)}`;
+  if(noCores.length)out.push({level:'pending',title:'光纖芯數待設定',detail:`${noCores.length} 條光纖線路：${noCores.slice(0,10).map(label).join('、')}${noCores.length>10?' 等':''}`});
+  if(odd.length)out.push({level:'pending',title:'光纖芯數為奇數（待確認）',detail:`${odd.map(l=>`${label(l)} ${l.fiber_cores} 芯`).slice(0,10).join('、')}：光纖一般成對收發使用，請確認芯數。`});
+  if(fiber.length&&!noCores.length&&!odd.length)out.push({level:'ok',title:'光纖芯數',detail:`${fiber.length} 條光纖已設定芯數，合計 ${fiber.reduce((n,l)=>n+Number(l.fiber_cores)*Number(l.quantity||1),0)} 芯。`});
+  const order={warn:0,pending:1,unknown:2,ok:3};
+  return out.map((c,i)=>[c,i]).sort((a,b)=>order[a[0].level]-order[b[0].level]||a[1]-b[1]).map(([c])=>c);
 }
-function riserSvg(layout,{title='',selected=null,related=null,icons={}}={}){
+// 設備規格檢查（與資料庫條件一致），空白表示未填。
+function riserSpecProblem(row){
+  for(const [field,label,min,max,integer] of RISER_SPEC_FIELDS){
+    const value=row?.[field];if(value===''||value===null||value===undefined)continue;const n=Number(value);
+    if(!Number.isFinite(n)||n<min||n>max||integer&&!Number.isInteger(n))return `${label}須為 ${min} 至 ${max}${integer?' 的整數':''}。`;
+  }
+  if(String(row?.note||'').length>500)return '規格備註最多 500 字。';
+  return '';
+}
+// 資料指紋：設備、線路、規格與版面版本相同時一致，用於標示圖面版本是否與目前資料不同（非安全用途）。
+function riserHash(text){
+  let h1=0xdeadbeef,h2=0x41c6ce57;
+  for(let i=0;i<text.length;i++){const ch=text.charCodeAt(i);h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677);}
+  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+  return (h2>>>0).toString(16).padStart(8,'0')+(h1>>>0).toString(16).padStart(8,'0');
+}
+function riserFingerprint(devices,links,specs,layoutVersion){
+  const byFirst=(a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0;
+  return riserHash(JSON.stringify([[...devices.values()].map(d=>[d.id,d.code,d.name||'',d.type||'',d.model||'',d.buildingLabel,d.floorLabel,d.location||'']).sort(byFirst),
+    links.map(l=>[l.id,l.row_version]).sort(byFirst),[...specs.values()].map(s=>[s.equipment_id,s.row_version]).sort(byFirst),layoutVersion??0]));
+}
+// SVG：icons 為「圖示網址 → data URL」時，圖示只內嵌一次（defs），其餘以 use 引用，控制圖面大小。
+function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,related=null,icons={}}={}){
   const {width,height,bands,boxes,edges,buildings,COL}=layout,now=new Date().toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false});
-  const dim=id=>selected&&related&&!(id===selected||related.up.has(id)||related.down.has(id));
-  const icon=(d,x,y)=>`<image href="${esc(icons[equipmentIconUrl(equipmentIconKey(d?.type))]||equipmentIconUrl(equipmentIconKey(d?.type)))}" x="${x}" y="${y}" width="30" height="30"/>`;
+  const dim=id=>selected&&related&&!(id===selected||related.up.has(id)||related.down.has(id)),used=new Map();
+  const icon=(d,x,y)=>{
+    const url=equipmentIconUrl(equipmentIconKey(d?.type));
+    if(icons[url]){if(!used.has(url))used.set(url,'riser-icon-'+used.size);const id=used.get(url);return `<use href="#${id}" xlink:href="#${id}" x="${x}" y="${y}"/>`;}
+    return `<image href="${esc(url)}" x="${x}" y="${y}" width="30" height="30"/>`;
+  };
   const legendTypes=[...new Set(edges.map(e=>e.links[0]?.cable_type||''))].filter(Boolean);
   const parts=[`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="'Noto Sans TC',sans-serif" font-size="13" class="riser-svg">`,
     `<rect width="${width}" height="${height}" fill="#fffefa"/>`,
-    `<text x="24" y="30" font-size="20" font-weight="700" fill="#303b34">${esc(title)}｜弱電工程昇位圖（概念驗證）</text>`,
+    `<text x="24" y="30" font-size="20" font-weight="700" fill="#303b34">${esc(title)}｜${esc(heading)}</text>`,
     `<text x="24" y="52" fill="#66715b">產生時間 ${esc(now)}｜設備 ${layout.nodes.length} 個節點、${[...layout.groups.values()].reduce((n,g)=>n+g.devices.length,0)} 台終端｜線路 ${layout.links.length} 條｜系統產生之規劃輔助圖，非正式施工圖或竣工圖</text>`];
   buildings.forEach((b,i)=>parts.push(`<text x="${i*COL+90}" y="${layout.TOP-8}" font-weight="700" fill="#4b6047">${esc(b)}</text>`));
   for(const band of bands)parts.push(`<rect x="0" y="${band.y}" width="${width}" height="${band.h}" fill="${bands.indexOf(band)%2?'#f7f6ef':'#fbfaf5'}"/><line x1="0" x2="${width}" y1="${band.y+band.h}" y2="${band.y+band.h}" stroke="#c8ccbc" stroke-dasharray="6 5"/><text x="14" y="${band.y+30}" font-size="22" font-weight="700" fill="#303b34">${esc(band.floor)}</text>`);
   for(const e of edges){
     const op=dim(e.from)&&dim(e.to)?0.18:1,pts=e.points.map(p=>p.join(',')).join(' '),[lx,ly]=e.points[Math.floor(e.points.length/2)-1]||e.points[0];
-    parts.push(`<g data-riser-edge="${esc(e.id)}" opacity="${op}"><polyline points="${pts}" fill="none" stroke="transparent" stroke-width="14"/><polyline points="${pts}" fill="none" stroke="${e.color}" stroke-width="${e.kind==='trunk'?3.5:2.5}" ${e.status==='pending'?'stroke-dasharray="7 5"':''}/><text x="${lx+6}" y="${ly-6}" font-size="11" fill="${e.color}">${esc(e.label)}</text></g>`);
+    parts.push(`<g data-riser-edge="${esc(e.id)}" opacity="${op}"><polyline points="${pts}" fill="none" stroke="transparent" stroke-width="14"/><polyline points="${pts}" fill="none" stroke="${e.color}" stroke-width="${e.kind==='trunk'?3.5:2.5}" ${e.status==='pending'?'stroke-dasharray="7 5"':''}/><text x="${lx+6}" y="${ly-6}" font-size="11" fill="${e.color}">${esc(e.label)}</text>${(e.ports||[]).map(p=>`<text x="${p.x}" y="${p.y}" font-size="10" fill="#4f5a49">${esc(p.text)}</text>`).join('')}</g>`);
   }
   for(const box of boxes.values()){
     const op=box.kind==='group'?(box.group.devices.every(d=>dim(d.id))?0.25:1):box.kind==='node'&&dim(box.id)?0.25:1;
-    if(box.kind==='node'){const d=box.device;parts.push(`<g data-riser-device="${esc(d.id)}" opacity="${op}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="6" fill="#eef0e8" stroke="${selected===d.id?'#c76b12':'#5b6b74'}" stroke-width="${selected===d.id?3:1.5}"/>${icon(d,box.x+8,box.y+10)}<text x="${box.x+46}" y="${box.y+21}" font-weight="700" fill="#303b34">${esc(d.code)}</text><text x="${box.x+46}" y="${box.y+39}" font-size="11" fill="#66715b">${esc((d.name||d.type||'').slice(0,14))}</text></g>`);}
-    else if(box.kind==='group'){const g=box.group,d=g.devices[0];parts.push(`<g data-riser-group="${esc(g.key)}" opacity="${op}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="8" fill="#eaf2fd" stroke="${g.devices.some(x=>x.id===selected)?'#c76b12':'#2f6fd6'}" stroke-width="1.5"/>${icon(d,box.x+8,box.y+10)}<text x="${box.x+46}" y="${box.y+21}" font-weight="700" fill="#1f4f9a">${esc(riserGroupLabel(g.devices.map(x=>x.code)))}</text><text x="${box.x+46}" y="${box.y+39}" font-size="11" fill="#4b5d73">${esc(g.type||'終端設備')}｜${box.open?'點選收合':'點選展開'}</text>`);
+    if(box.kind==='node'){const d=box.device;parts.push(`<g data-riser-device="${esc(d.id)}" data-riser-box="${esc(box.id)}" opacity="${op}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="6" fill="#eef0e8" stroke="${selected===d.id?'#c76b12':'#5b6b74'}" stroke-width="${selected===d.id?3:1.5}"/>${icon(d,box.x+8,box.y+10)}<text x="${box.x+46}" y="${box.y+21}" font-weight="700" fill="#303b34">${esc(d.code)}</text><text x="${box.x+46}" y="${box.y+39}" font-size="11" fill="#66715b">${esc((d.name||d.type||'').slice(0,14))}</text></g>`);}
+    else if(box.kind==='group'){const g=box.group,d=g.devices[0];parts.push(`<g data-riser-group="${esc(g.key)}" data-riser-box="${esc(box.id)}" opacity="${op}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="8" fill="#eaf2fd" stroke="${g.devices.some(x=>x.id===selected)?'#c76b12':'#2f6fd6'}" stroke-width="1.5"/>${icon(d,box.x+8,box.y+10)}<text x="${box.x+46}" y="${box.y+21}" font-weight="700" fill="#1f4f9a">${esc(riserGroupLabel(g.devices.map(x=>x.code)))}</text><text x="${box.x+46}" y="${box.y+39}" font-size="11" fill="#4b5d73">${esc(g.type||'終端設備')}｜${box.open?'點選收合':'點選展開'}</text>`);
       if(box.open)[...g.devices].sort((p,q)=>naturalCompare(p.code,q.code)).forEach((x,i)=>parts.push(`<text data-riser-device="${esc(x.id)}" x="${box.x+52}" y="${box.y+64+i*22}" font-size="12" fill="${x.id===selected?'#c76b12':'#303b34'}">${esc(x.code)} ${esc((x.name&&x.name!==x.code?x.name:x.location||'').slice(0,16))}</text>`));
       parts.push('</g>');}
-    else parts.push(`<g data-riser-unlinked="${esc(box.id)}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="8" fill="#fff6e6" stroke="#c76b12" stroke-dasharray="5 4"/><text x="${box.x+12}" y="${box.y+21}" font-weight="700" fill="#8a4a0c">尚未指定配線目的地 × ${box.devices.length}</text><text x="${box.x+12}" y="${box.y+39}" font-size="11" fill="#8a4a0c">${esc(riserGroupLabel(box.devices.map(d=>d.code)).split(' × ')[0])}</text></g>`);
+    else parts.push(`<g data-riser-unlinked="${esc(box.id)}" data-riser-box="${esc(box.id)}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="8" fill="#fff6e6" stroke="#c76b12" stroke-dasharray="5 4"/><text x="${box.x+12}" y="${box.y+21}" font-weight="700" fill="#8a4a0c">${esc(box.label||'尚未指定配線目的地')} × ${box.devices.length}</text><text x="${box.x+12}" y="${box.y+39}" font-size="11" fill="#8a4a0c">${esc(riserGroupLabel(box.devices.map(d=>d.code)).split(' × ')[0])}</text></g>`);
   }
   const ly=height-92;parts.push(`<g transform="translate(24 ${ly})"><text font-weight="700" fill="#303b34">圖例</text>`);
   let lx=0;for(const t of legendTypes.length?legendTypes:['網路線','光纖']){parts.push(`<line x1="${lx}" x2="${lx+34}" y1="20" y2="20" stroke="${cableColor(t)}" stroke-width="3"/><text x="${lx+40}" y="24" font-size="12">${esc(t)}</text>`);lx+=110;}
   parts.push(`<line x1="${lx}" x2="${lx+34}" y1="20" y2="20" stroke="#5b6b74" stroke-width="2.5" stroke-dasharray="7 5"/><text x="${lx+40}" y="24" font-size="12">未施工（虛線）</text>`);
   parts.push(`<rect x="0" y="36" width="30" height="20" rx="4" fill="#eef0e8" stroke="#5b6b74"/><text x="36" y="51" font-size="12">配線節點（機房／機櫃／交換器）</text><rect x="260" y="36" width="30" height="20" rx="4" fill="#eaf2fd" stroke="#2f6fd6"/><text x="296" y="51" font-size="12">終端設備群組</text><rect x="420" y="36" width="30" height="20" rx="4" fill="#fff6e6" stroke="#c76b12" stroke-dasharray="5 4"/><text x="456" y="51" font-size="12">尚未指定配線目的地</text></g>`);
+  if(used.size)parts.splice(1,0,`<defs>${[...used].map(([url,id])=>`<image id="${id}" href="${esc(icons[url])}" xlink:href="${esc(icons[url])}" width="30" height="30"/>`).join('')}</defs>`);
   parts.push('</svg>');return parts.join('');
 }
 
 async function openConstructionRiser(projectId){
   const dialog=document.createElement('dialog');dialog.className='matrix-import-dialog roster-v2 riser-dialog';dialog.setAttribute('aria-label','弱電工程昇位圖與線路');
-  dialog.innerHTML=`<header class="roster-head"><div><h2>弱電工程昇位圖與線路</h2><p>由施工規劃清冊（設備與配線節點）與線路關聯自動產生；修改設備編號、樓層或配線後重新產生即反映。</p></div><button type="button" class="roster-close" data-riser-close aria-label="關閉">×</button></header>
-    <div class="roster-scroll"><div class="roster-item-chips" role="tablist"><button type="button" class="outline" data-riser-tab="diagram" aria-pressed="true">昇位圖</button><button type="button" class="outline" data-riser-tab="links" aria-pressed="false">線路清冊與配線設定</button><button type="button" class="outline" data-riser-tab="checks" aria-pressed="false">工程檢核</button></div>
+  const tabs=[['diagram','昇位圖'],['topology','系統拓樸'],['links','線路清冊與配線設定'],['specs','設備規格'],['checks','工程檢核'],['versions','圖面版本']];
+  dialog.innerHTML=`<header class="roster-head"><div><h2>弱電工程昇位圖與線路</h2><p>由施工規劃清冊（設備與配線節點）、線路與設備規格自動產生；修改設備編號、樓層、配線或規格後重新產生即反映。</p></div><button type="button" class="roster-close" data-riser-close aria-label="關閉">×</button></header>
+    <div class="roster-scroll"><div class="roster-item-chips" role="tablist">${tabs.map(([key,label],i)=>`<button type="button" class="outline" data-riser-tab="${key}" aria-pressed="${i===0}">${label}</button>`).join('')}</div>
     <div data-riser-body></div></div><output class="roster-status" role="status" aria-live="polite"></output>`;
   document.body.append(dialog);dialog.showModal();
   const body=dialog.querySelector('[data-riser-body]'),status=dialog.querySelector('output');
-  let plans=[],devices=new Map(),links=[],canManage=false,tab='diagram',filters={building:'',floor:'',system:''},expanded=new Set(),selected=null,selectedEdge=null,zoom=1,busy=false,editingLink=null;
+  let plans=[],devices=new Map(),links=[],specs=new Map(),layoutState={overrides:{},row_version:null},versions=[],canManage=false,tab='diagram',filters={building:'',floor:'',system:''},expanded=new Set(),
+    selected=null,selectedEdge=null,zoom=1,busy=false,editingLink=null,editLayout=false,pending={},specDraft=new Map(),specFilter={type:'',floor:'',search:'',nodes:false},iconCache=null,suppressClick=false;
   const project=byId(state.projects,projectId);
   async function load(){
-    const [data,cables]=await Promise.all([apiRequest({method:'GET',scope:'construction_plans',projectId}),apiRequest({method:'GET',scope:'construction_cables',projectId})]);
+    const [data,riser]=await Promise.all([apiRequest({method:'GET',scope:'construction_plans',projectId}),apiRequest({method:'GET',scope:'construction_riser',projectId})]);
     if(!dialog.open)return;mergeConstructionContext(data);
-    plans=(data.construction_plans||[]).filter(p=>p.project_id===projectId);devices=riserDevices(plans);links=cables.links||[];canManage=Boolean(cables.can_manage);render();
+    plans=(data.construction_plans||[]).filter(p=>p.project_id===projectId);devices=riserDevices(plans);links=riser.links||[];
+    specs=new Map((riser.specs||[]).map(s=>[s.equipment_id,s]));layoutState={overrides:riser.layout?.overrides||{},row_version:riser.layout?.row_version??null};
+    versions=riser.versions||[];canManage=Boolean(riser.can_manage);render();
   }
   const code=id=>devices.get(id)?.code||'（已移除的設備）';
   const options=(list,value,empty)=>`${empty?`<option value="">${esc(empty)}</option>`:''}${list.map(([v,t])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(t)}</option>`).join('')}`;
   const deviceOptions=(value,filter=()=>true,empty='請選擇設備')=>options([...devices.values()].filter(filter).sort((a,b)=>naturalCompare(a.code,b.code)).map(d=>[d.id,`${d.code}${d.name&&d.name!==d.code?' '+d.name:''}（${d.floorLabel}）`]),value,empty);
+  const floorList=()=>[...new Set([...devices.values()].map(d=>d.floorLabel))].sort((x,y)=>floorRank(y)-floorRank(x));
+  const typeList=()=>[...new Set([...devices.values()].map(d=>d.type||'未填類型'))].sort();
+  // 施工子項目（線路可關聯配管、配線、測試等子項目）：取自此案施工規劃。
+  const planItems=()=>plans.flatMap(p=>(p.items||[]).map(i=>({id:i.id,label:`${p.content}／${i.title}`})));
+  const itemLabel=id=>planItems().find(i=>i.id===id)?.label||'（已移除的子項目）';
+  const itemSelect=(selectedIds=[])=>`<select name="construction_item_ids" multiple size="4">${planItems().map(i=>`<option value="${esc(i.id)}" ${selectedIds.includes(i.id)?'selected':''}>${esc(i.label)}</option>`).join('')}</select>`;
+  const rackDevices=()=>[...devices.values()].filter(d=>equipmentIconKey(d.type)==='rack'||riserNumber(specs.get(d.id)?.rack_units)>0).sort((a,b)=>naturalCompare(a.code,b.code));
+  const isView=()=>tab==='diagram'||tab==='topology',viewKey=()=>tab==='topology'?'topology':'riser',prefix=()=>tab==='topology'?'topo:':'';
+  const buildLayout=(view,overrides)=>view==='topology'?riserTopology(devices,links,{system:filters.system,expanded,overrides}):riserLayout(devices,links,{...filters,expanded,overrides});
+  const fingerprint=()=>riserFingerprint(devices,links,specs,layoutState.row_version);
+  const time=value=>value?new Date(value).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'';
   function diagram(){
-    const layout=riserLayout(devices,links,{...filters,expanded}),related=selected?riserRelated(layout.links,selected):null;
-    const buildings=[...new Set([...devices.values()].map(d=>d.buildingLabel))].sort(naturalCompare),floors=[...new Set([...devices.values()].map(d=>d.floorLabel))].sort((x,y)=>floorRank(y)-floorRank(x)),systems=[...new Set(links.map(l=>l.system).filter(Boolean))].sort();
-    const svg=riserSvg(layout,{title:project?.name||'',selected,related});
-    return `<div class="drawing-filter-bar riser-toolbar"><label>建築物<select data-riser-filter="building">${options(buildings.map(b=>[b,b]),filters.building,'全部建築物')}</select></label>
-      <label>樓層<select data-riser-filter="floor">${options(floors.map(f=>[f,f]),filters.floor,'全部樓層')}</select></label><label>所屬系統<select data-riser-filter="system">${options(systems.map(s=>[s,s]),filters.system,'全部系統')}</select></label>
+    const view=viewKey(),layout=buildLayout(view,editLayout?pending:layoutState.overrides),related=selected?riserRelated(layout.links,selected):null;
+    const buildings=[...new Set([...devices.values()].map(d=>d.buildingLabel))].sort(naturalCompare),systems=[...new Set(links.map(l=>l.system).filter(Boolean))].sort();
+    const svg=riserSvg(layout,{title:project?.name||'',heading:RISER_VIEWS[view],selected,related});
+    const moved=Object.keys(layoutState.overrides).some(k=>view==='topology'?k.startsWith('topo:'):!k.startsWith('topo:'));
+    const layoutTools=!canManage?'':editLayout?`<div class="construction-plan-actions riser-layout-tools"><span class="form-sync-hint">拖曳設備或群組調整位置（對齊 ${RISER_SNAP} 單位格線），線路會隨之重畫；完成後按「儲存版面」。</span><button type="button" class="primary" data-riser-layout="save">儲存版面</button><button type="button" class="outline" data-riser-layout="reset">還原自動排列</button><button type="button" class="outline" data-riser-layout="cancel">取消</button></div>`
+      :`<div class="construction-plan-actions riser-layout-tools"><button type="button" class="outline" data-riser-layout="edit">調整版面</button>${moved?'<span class="form-sync-hint">已套用手動調整的版面。</span>':''}</div>`;
+    return `<div class="drawing-filter-bar riser-toolbar">${view==='riser'?`<label>建築物<select data-riser-filter="building">${options(buildings.map(b=>[b,b]),filters.building,'全部建築物')}</select></label>
+      <label>樓層<select data-riser-filter="floor">${options(floorList().map(f=>[f,f]),filters.floor,'全部樓層')}</select></label>`:''}<label>所屬系統<select data-riser-filter="system">${options(systems.map(s=>[s,s]),filters.system,'全部系統')}</select></label>
       <label>搜尋設備<input type="search" data-riser-search placeholder="設備編號或名稱" list="riserDeviceList"></label><datalist id="riserDeviceList">${[...devices.values()].map(d=>`<option value="${esc(d.code)}">`).join('')}</datalist>
       <div class="construction-plan-actions"><button type="button" class="outline" data-riser-zoom="out" aria-label="縮小">－</button><button type="button" class="outline" data-riser-zoom="fit">適應視窗</button><button type="button" class="outline" data-riser-zoom="in" aria-label="放大">＋</button><button type="button" class="outline" data-riser-full>全螢幕</button></div>
-      <details class="riser-output" ${window.matchMedia?.('(max-width: 650px)').matches?'':'open'}><summary>圖面尺寸與輸出</summary><div class="construction-plan-actions"><label>圖面尺寸<select data-riser-paper>${options([['A4','A4 橫式'],['A3','A3 橫式'],['A2','A2 橫式']],'A3')}</select></label><button type="button" class="outline" data-riser-export="svg">下載 SVG</button><button type="button" class="outline" data-riser-export="png">下載 PNG</button><button type="button" class="outline" data-riser-export="print">列印／PDF</button></div></details></div>
-      ${layout.boxes.size?`<div class="riser-canvas" data-riser-canvas tabindex="0" aria-label="昇位圖，可拖曳平移">${svg}</div>`:'<p class="form-sync-hint">尚無可繪製的設備。請在施工規劃清冊建立設備與配線節點（例如網路機櫃、PoE 交換器），並在「線路清冊與配線設定」設定配線目的地。</p>'}
+      <details class="riser-output" ${window.matchMedia?.('(max-width: 650px)').matches?'':'open'}><summary>圖面尺寸與輸出</summary><div class="construction-plan-actions"><label>圖面尺寸<select data-riser-paper>${options(RISER_PAPERS,'A3')}</select></label><button type="button" class="outline" data-riser-export="svg">下載 SVG</button><button type="button" class="outline" data-riser-export="png">下載 PNG</button><button type="button" class="outline" data-riser-export="print">列印／PDF</button></div></details></div>
+      ${layoutTools}
+      ${layout.boxes.size?`<div class="riser-canvas${editLayout?' editing':''}" data-riser-canvas tabindex="0" aria-label="${esc(RISER_VIEWS[view])}，可拖曳平移">${svg}</div>`:'<p class="form-sync-hint">尚無可繪製的設備。請在施工規劃清冊建立設備與配線節點（例如網路機櫃、PoE 交換器），並在「線路清冊與配線設定」設定配線目的地。</p>'}
       <div class="riser-info" data-riser-info>${infoPanel(layout)}</div>`;
+  }
+  function specText(id){
+    const s=specs.get(id);if(!s)return '';
+    const parts=[s.power_watts!=null&&`耗電 ${riserFormat(s.power_watts)} W`,s.poe_budget_watts!=null&&`PoE 預算 ${riserFormat(s.poe_budget_watts)} W`,s.port_count!=null&&`連接埠 ${s.port_count}`,
+      s.rack_units!=null&&`機櫃容量 ${s.rack_units}U`,s.height_units!=null&&`高度 ${s.height_units}U`,s.rack_equipment_id&&`安裝於 ${code(s.rack_equipment_id)}`].filter(Boolean);
+    return parts.length?`<p>設備規格：${esc(parts.join('｜'))}</p>`:'';
   }
   function infoPanel(layout){
     if(selectedEdge){const e=layout.edges.find(x=>x.id===selectedEdge);if(!e)return '';
-      return `<h3>線路資訊</h3><table class="roster-table roster-preview"><thead><tr><th>線路編號</th><th>起點</th><th>終點</th><th>線材／規格</th><th>數量</th><th>預估／實際長度</th><th>狀態</th></tr></thead><tbody>${e.links.map(l=>`<tr><th scope="row" data-label="線路編號">${esc(l.cable_no||'—')}</th><td data-label="起點">${esc(code(l.from_equipment_id))}${l.from_port?' '+esc(l.from_port):''}</td><td data-label="終點">${esc(code(l.to_equipment_id))}${l.to_port?' '+esc(l.to_port):''}</td><td data-label="線材／規格">${esc(l.cable_type||'待設定')}／${esc(l.cable_spec||'待設定')}</td><td data-label="數量">${l.quantity}</td><td data-label="長度">${l.estimated_length??'待設定'}／${l.actual_length??'—'}</td><td data-label="狀態">${CABLE_STATUS[l.status]}</td></tr>`).join('')}</tbody></table>`;}
-    if(!selected)return '<p class="form-sync-hint">點選設備可查看資料與上下游線路（會以高亮顯示）；點選線路可查看起點、終點與施工狀態；點選設備群組可展開個別設備。</p>';
+      return `<h3>線路資訊</h3><table class="roster-table roster-preview"><thead><tr><th>線路編號</th><th>起點</th><th>終點</th><th>線材／規格</th><th>數量</th><th>預估／實際長度</th><th>施工子項目</th><th>狀態</th></tr></thead><tbody>${e.links.map(l=>`<tr><th scope="row" data-label="線路編號">${esc(l.cable_no||'—')}</th><td data-label="起點">${esc(code(l.from_equipment_id))}${l.from_port?' '+esc(l.from_port):''}</td><td data-label="終點">${esc(code(l.to_equipment_id))}${l.to_port?' '+esc(l.to_port):''}</td><td data-label="線材／規格">${esc(l.cable_type||'待設定')}／${esc(l.cable_spec||'待設定')}${l.fiber_cores?`／${l.fiber_cores} 芯`:''}</td><td data-label="數量">${l.quantity}</td><td data-label="長度">${l.estimated_length??'待設定'}／${l.actual_length??'—'}</td><td data-label="施工子項目">${esc((l.construction_item_ids||[]).map(itemLabel).join('、')||'—')}</td><td data-label="狀態">${CABLE_STATUS[l.status]}</td></tr>`).join('')}</tbody></table>`;}
+    if(!selected)return `<p class="form-sync-hint">點選設備可查看資料與上下游線路（會以高亮顯示）；點選線路可查看起點、終點與施工狀態；點選設備群組可展開個別設備。${canManage?'按「調整版面」可拖曳設備位置並保存。':''}</p>`;
     const d=devices.get(selected);if(!d)return '';const rel=riserRelated(layout.links,selected),own=links.filter(l=>l.from_equipment_id===d.id||l.to_equipment_id===d.id);
-    return `<h3>${esc(d.code)} ${esc(d.name&&d.name!==d.code?d.name:'')}</h3><p>${esc([d.type,d.model].filter(Boolean).join('／')||'未填類型')}｜${esc(d.buildingLabel)} ${esc(d.floorLabel)}${d.location&&d.location!==d.floorLabel?' '+esc(d.location):''}｜施工主項目：${esc([...new Set(d.plans)].join('、'))}</p>
+    return `<h3>${esc(d.code)} ${esc(d.name&&d.name!==d.code?d.name:'')}</h3><p>${esc([d.type,d.model].filter(Boolean).join('／')||'未填類型')}｜${esc(d.buildingLabel)} ${esc(d.floorLabel)}${d.location&&d.location!==d.floorLabel?' '+esc(d.location):''}｜施工主項目：${esc([...new Set(d.plans)].join('、'))}</p>${specText(d.id)}
       <p>上游：${esc([...rel.up].map(code).join(' → ')||'無')}｜下游：${rel.down.size?esc([...rel.down].map(code).sort(naturalCompare).slice(0,20).join('、'))+(rel.down.size>20?` 等 ${rel.down.size} 台`:''):'無'}</p>
       <p>直接連接的線路 ${own.length} 條${own.length?'：'+own.map(l=>`${esc(l.cable_no||'未編號')}（${esc(l.cable_type||'線材待設定')}，${CABLE_STATUS[l.status]}）`).slice(0,8).join('、'):''}</p>`;
   }
   function linksTab(){
-    const nodes=riserNodeIds(devices,links),isNode=d=>nodes.has(d.id),types=[...new Set([...devices.values()].map(d=>d.type||'未填類型'))].sort();
-    const rows=links.map(l=>`<tr><th scope="row" data-label="線路編號">${esc(l.cable_no||'—')}</th><td data-label="系統">${esc(l.system||'—')}</td><td data-label="起點">${esc(code(l.from_equipment_id))}${l.from_port?`<small>${esc(l.from_port)}</small>`:''}</td><td data-label="終點">${esc(code(l.to_equipment_id))}${l.to_port?`<small>${esc(l.to_port)}</small>`:''}</td><td data-label="經過節點">${esc((l.via_equipment_ids||[]).map(code).join('、')||'—')}</td><td data-label="線材／規格">${esc(l.cable_type||'待設定')}<small>${esc(l.cable_spec||'規格待設定')}</small></td><td data-label="數量">${l.quantity}</td><td data-label="長度（預估／實際）">${l.estimated_length??'待設定'}／${l.actual_length??'—'}</td><td data-label="狀態">${CABLE_STATUS[l.status]}</td>${canManage?`<td data-label="操作"><div class="construction-plan-actions"><button type="button" class="outline" data-link-edit="${esc(l.id)}">修改</button><button type="button" class="outline danger" data-link-delete="${esc(l.id)}">刪除</button></div></td>`:''}</tr>`).join('');
-    const l=editingLink?links.find(x=>x.id===editingLink):null;
+    const nodes=riserNodeIds(devices,links),isNode=d=>nodes.has(d.id),items=planItems();
+    const rows=links.map(l=>`<tr><th scope="row" data-label="線路編號">${esc(l.cable_no||'—')}</th><td data-label="系統">${esc(l.system||'—')}</td><td data-label="起點">${esc(code(l.from_equipment_id))}${l.from_port?`<small>${esc(l.from_port)}</small>`:''}</td><td data-label="終點">${esc(code(l.to_equipment_id))}${l.to_port?`<small>${esc(l.to_port)}</small>`:''}</td><td data-label="經過節點">${esc((l.via_equipment_ids||[]).map(code).join('、')||'—')}</td><td data-label="線材／規格">${esc(l.cable_type||'待設定')}<small>${esc(l.cable_spec||'規格待設定')}${l.fiber_cores?`｜${l.fiber_cores} 芯`:''}</small></td><td data-label="數量">${l.quantity}</td><td data-label="長度（預估／實際）">${l.estimated_length??'待設定'}／${l.actual_length??'—'}</td><td data-label="施工子項目">${esc((l.construction_item_ids||[]).map(itemLabel).join('、')||'—')}</td><td data-label="狀態">${CABLE_STATUS[l.status]}</td>${canManage?`<td data-label="操作"><div class="construction-plan-actions"><button type="button" class="outline" data-link-edit="${esc(l.id)}">修改</button><button type="button" class="outline danger" data-link-delete="${esc(l.id)}">刪除</button></div></td>`:''}</tr>`).join('');
+    const l=editingLink?links.find(x=>x.id===editingLink):null,itemsHint=items.length?'':'<small>此案施工規劃尚無子項目。</small>';
     return `${canManage?`<details class="roster-panel" open><summary>批次設定配線目的地</summary><form class="roster-editor" data-link-form="batch">
-        <label>設備類型<select name="type">${options(types.map(t=>[t,t]),'','全部類型')}</select></label><label>所屬樓層<select name="floor">${options([...new Set([...devices.values()].map(d=>d.floorLabel))].sort((x,y)=>floorRank(y)-floorRank(x)).map(f=>[f,f]),'','全部樓層')}</select></label>
+        <label>設備類型<select name="type">${options(typeList().map(t=>[t,t]),'','全部類型')}</select></label><label>所屬樓層<select name="floor">${options(floorList().map(f=>[f,f]),'','全部樓層')}</select></label>
         <label>起始編號<input name="from" maxlength="80" placeholder="例如 CAM10"></label><label>結束編號<input name="to" maxlength="80" placeholder="例如 CAM20"></label>
         <label>配線目的地（節點）<select name="target" required>${deviceOptions('',isNode,'請選擇機櫃、交換器等節點')}</select></label><label>經過節點（選填）<select name="via">${deviceOptions('',isNode,'不指定')}</select></label>
         <label>線材類型<select name="cable_type">${options(CABLE_TYPES.map(t=>[t,t]),'網路線','待設定')}</select></label><label>線材規格<input name="cable_spec" maxlength="120" placeholder="例如 CAT.6，空白為待設定"></label>
         <label>所屬系統<input name="system" maxlength="80" placeholder="例如 監視系統"></label><label>線路編號前綴（選填）<input name="prefix" maxlength="60" placeholder="例如 C2-"></label>
-        <label>連接埠前綴（選填）<input name="port" maxlength="20" placeholder="例如 P，依序 P1、P2…"></label><label class="construction-item-check span-all"><input type="checkbox" name="skip_linked" checked>略過已有線路的設備</label>
+        <label>連接埠前綴（選填）<input name="port" maxlength="20" placeholder="例如 P，依序 P1、P2…"></label><label>光纖芯數（選填）<input name="fiber_cores" type="number" min="1" max="1000" step="1"></label>
+        <label class="span-all">施工子項目（選填，可複選）${itemSelect()}${itemsHint}</label><label class="construction-item-check span-all"><input type="checkbox" name="skip_linked" checked>略過已有線路的設備</label>
         <output class="span-all" data-batch-count></output><div class="construction-plan-actions span-all"><button class="primary">建立線路</button></div></form>
         <p class="form-sync-hint">例如：類型「網路攝影機」、樓層 2F、編號 CAM10～CAM20，目的地 SW-02、經過 RACK-02、網路線 CAT.6，會建立 11 條線路。未填的規格、長度與連接埠會標示「待設定」，不會自動產生。</p></details>
       <details class="roster-panel" ${l?'open':''}><summary>${l?'修改線路':'新增單條線路（例如樓層交換器至核心交換器）'}</summary><form class="roster-editor" data-link-form="single">
@@ -210,56 +398,119 @@ async function openConstructionRiser(projectId){
         <label>終點設備<select name="to_equipment_id" required>${deviceOptions(l?.to_equipment_id||'')}</select></label><label>終點連接埠<input name="to_port" maxlength="80" value="${esc(l?.to_port||'')}"></label>
         <label>線材類型<select name="cable_type">${options(CABLE_TYPES.map(t=>[t,t]),l?.cable_type||'','待設定')}</select></label><label>線材規格<input name="cable_spec" maxlength="120" value="${esc(l?.cable_spec||'')}"></label>
         <label>線路編號<input name="cable_no" maxlength="80" value="${esc(l?.cable_no||'')}"></label><label>所屬系統<input name="system" maxlength="80" value="${esc(l?.system||'')}"></label>
-        <label>數量<input name="quantity" type="number" min="1" max="1000" value="${l?.quantity||1}"></label><label>預估長度（公尺）<input name="estimated_length" type="number" min="0" step="0.1" value="${l?.estimated_length??''}"></label>
-        <label>實際長度（公尺）<input name="actual_length" type="number" min="0" step="0.1" value="${l?.actual_length??''}"></label><label>施工狀態<select name="status">${options(Object.entries(CABLE_STATUS),l?.status||'pending')}</select></label>
+        <label>數量<input name="quantity" type="number" min="1" max="1000" value="${l?.quantity||1}"></label><label>光纖芯數（光纖填寫）<input name="fiber_cores" type="number" min="1" max="1000" step="1" value="${l?.fiber_cores??''}"></label>
+        <label>預估長度（公尺）<input name="estimated_length" type="number" min="0" step="0.1" value="${l?.estimated_length??''}"></label><label>實際長度（公尺）<input name="actual_length" type="number" min="0" step="0.1" value="${l?.actual_length??''}"></label>
+        <label>施工狀態<select name="status">${options(Object.entries(CABLE_STATUS),l?.status||'pending')}</select></label><label class="span-all">施工子項目（可複選，例如配管、配線、測試）${itemSelect(l?.construction_item_ids||[])}${itemsHint}</label>
         <label class="span-all">備註<input name="note" maxlength="1000" value="${esc(l?.note||'')}"></label>
         <div class="construction-plan-actions span-all"><button class="primary">${l?'儲存修改':'新增線路'}</button>${l?'<button type="button" class="outline" data-link-cancel>取消修改</button>':''}</div></form></details>`:'<p class="form-sync-hint">目前為檢視權限，可查看線路與匯出。</p>'}
       <div class="construction-plan-actions"><button type="button" class="outline" data-riser-export="xlsx">匯出 Excel 線路清冊</button></div>
       <p class="roster-total">線路共 <b>${links.length}</b> 條</p>
-      <div class="roster-table-scroll"><table class="roster-table"><thead><tr><th>線路編號</th><th>系統</th><th>起點</th><th>終點</th><th>經過節點</th><th>線材／規格</th><th>數量</th><th>長度（預估／實際）</th><th>狀態</th>${canManage?'<th>操作</th>':''}</tr></thead><tbody>${rows||`<tr><td colspan="10">尚未建立線路。</td></tr>`}</tbody></table></div>`;
+      <div class="roster-table-scroll"><table class="roster-table"><thead><tr><th>線路編號</th><th>系統</th><th>起點</th><th>終點</th><th>經過節點</th><th>線材／規格</th><th>數量</th><th>長度（預估／實際）</th><th>施工子項目</th><th>狀態</th>${canManage?'<th>操作</th>':''}</tr></thead><tbody>${rows||`<tr><td colspan="11">尚未建立線路。</td></tr>`}</tbody></table></div>`;
+  }
+  // 設備規格：未儲存的修改暫存在 specDraft（設備識別碼 → 欄位修改）。
+  const specValue=(id,field)=>{const draft=specDraft.get(id);if(draft&&field in draft)return draft[field];const v=specs.get(id)?.[field];return v===null||v===undefined?'':String(v);};
+  function specRows(){
+    const nodes=riserNodeIds(devices,links),keyword=specFilter.search.trim().toLowerCase();
+    return [...devices.values()].filter(d=>(!specFilter.type||(d.type||'未填類型')===specFilter.type)&&(!specFilter.floor||d.floorLabel===specFilter.floor)&&(!specFilter.nodes||nodes.has(d.id))
+      &&(!keyword||[d.code,d.name,d.type,d.model].some(v=>String(v||'').toLowerCase().includes(keyword)))).sort((a,b)=>naturalCompare(a.code,b.code));
+  }
+  function specsTab(){
+    const rows=specRows(),shown=rows.slice(0,300),racks=rackDevices(),fields=RISER_SPEC_FIELDS;
+    const cell=(d,[field,label,min,max,integer])=>canManage?`<input type="number" min="${min}" max="${max}" step="${integer?1:0.1}" inputmode="decimal" data-spec-id="${esc(d.id)}" data-spec-field="${field}" value="${esc(specValue(d.id,field))}" aria-label="${esc(d.code)} ${esc(label)}">`:esc(specValue(d.id,field)||'—');
+    const rack=d=>canManage?`<select data-spec-id="${esc(d.id)}" data-spec-field="rack_equipment_id" aria-label="${esc(d.code)} 安裝機櫃">${options(racks.filter(r=>r.id!==d.id).map(r=>[r.id,r.code]),specValue(d.id,'rack_equipment_id'),'未指定')}</select>`:esc(specValue(d.id,'rack_equipment_id')?code(specValue(d.id,'rack_equipment_id')):'—');
+    const note=d=>canManage?`<input maxlength="500" data-spec-id="${esc(d.id)}" data-spec-field="note" value="${esc(specValue(d.id,'note'))}" aria-label="${esc(d.code)} 規格備註">`:esc(specValue(d.id,'note')||'—');
+    return `<p class="form-sync-hint">設備規格以清冊設備識別碼關聯（不另建設備資料），用於工程檢核：PoE 供電（交換器預算與下游設備耗電）、連接埠數量、機櫃容量（U）。空白表示未填，檢核會標示「待確認」或「無法判定」。</p>
+      ${canManage?`<details class="roster-panel"><summary>批次設定規格</summary><form class="roster-editor" data-spec-form="batch">
+        <label>設備類型<select name="type">${options(typeList().map(t=>[t,t]),'','全部類型')}</select></label><label>所屬樓層<select name="floor">${options(floorList().map(f=>[f,f]),'','全部樓層')}</select></label>
+        <label>起始編號<input name="from" maxlength="80" placeholder="例如 CAM10"></label><label>結束編號<input name="to" maxlength="80" placeholder="例如 CAM20"></label>
+        ${fields.map(([field,label,min,max,integer])=>`<label>${esc(label)}<input name="${field}" type="number" min="${min}" max="${max}" step="${integer?1:0.1}" placeholder="空白為不變更"></label>`).join('')}
+        <label>安裝於機櫃<select name="rack_equipment_id"><option value="__keep">不變更</option><option value="">清除</option>${racks.map(r=>`<option value="${esc(r.id)}">${esc(r.code)}</option>`).join('')}</select></label>
+        <output class="span-all" data-spec-batch-count></output><div class="construction-plan-actions span-all"><button class="primary">套用到符合的設備</button></div></form>
+        <p class="form-sync-hint">例如：類型「網路攝影機」、樓層 2F、編號 CAM10～CAM20、耗電 6.5，會更新 11 台設備的耗電；空白欄位不變更，未儲存的表格修改也會一併保留。</p></details>`:''}
+      <div class="drawing-filter-bar riser-toolbar"><label>設備類型<select data-spec-filter="type">${options(typeList().map(t=>[t,t]),specFilter.type,'全部類型')}</select></label><label>所屬樓層<select data-spec-filter="floor">${options(floorList().map(f=>[f,f]),specFilter.floor,'全部樓層')}</select></label>
+        <label>搜尋<input type="search" data-spec-filter="search" value="${esc(specFilter.search)}" placeholder="編號、名稱、類型"></label><label class="construction-item-check"><input type="checkbox" data-spec-filter="nodes" ${specFilter.nodes?'checked':''}>只顯示配線節點</label></div>
+      ${canManage?`<div class="construction-plan-actions"><button type="button" class="primary" data-spec-save ${specDraft.size?'':'disabled'}>儲存規格變更（${specDraft.size} 台）</button>${specDraft.size?'<button type="button" class="outline" data-spec-discard>放棄變更</button>':''}</div>`:''}
+      <p class="roster-total">符合 <b>${rows.length}</b> 台${rows.length>shown.length?`，顯示前 ${shown.length} 台，請以類型、樓層或搜尋縮小範圍`:''}</p>
+      <div class="roster-table-scroll"><table class="roster-table riser-spec-table"><thead><tr><th>設備編號</th><th>名稱／類型</th><th>樓層</th>${fields.map(f=>`<th>${esc(f[1])}</th>`).join('')}<th>安裝機櫃</th><th>備註</th></tr></thead><tbody>
+      ${shown.map(d=>`<tr><th scope="row" data-label="設備編號">${esc(d.code)}</th><td data-label="名稱／類型">${esc(d.name&&d.name!==d.code?d.name:'')}<small>${esc(d.type||'未填類型')}</small></td><td data-label="樓層">${esc(d.floorLabel)}</td>${fields.map(f=>`<td data-label="${esc(f[1])}">${cell(d,f)}</td>`).join('')}<td data-label="安裝機櫃">${rack(d)}</td><td data-label="備註">${note(d)}</td></tr>`).join('')||`<tr><td colspan="${fields.length+5}">沒有符合條件的設備。</td></tr>`}</tbody></table></div>`;
   }
   function checksTab(){
-    const labels={warn:'需處理',pending:'待確認',unknown:'無法判定'};
-    return `<p class="form-sync-hint">依現有資料可判定的工程檢核；資料不足時標示「無法判定」或「待確認」。法規與技術標準的適用性須依工程類型、契約與設計圖說確認，系統檢核不取代專業審查。</p>
-      <div class="roster-table-scroll"><table class="roster-table"><thead><tr><th>結果</th><th>項目</th><th>說明</th></tr></thead><tbody>${riserChecks(devices,links).map(c=>`<tr><td data-label="結果"><span class="riser-check ${c.level}">${labels[c.level]}</span></td><th scope="row" data-label="項目">${esc(c.title)}</th><td data-label="說明">${esc(c.detail)}</td></tr>`).join('')||'<tr><td colspan="3">目前沒有需要處理的項目。</td></tr>'}</tbody></table></div>`;
+    const labels={warn:'需處理',pending:'待確認',unknown:'無法判定',ok:'符合'};
+    return `<p class="form-sync-hint">依現有資料可判定的工程檢核（PoE、連接埠、機櫃容量依「設備規格」計算）；資料不足時標示「無法判定」或「待確認」。法規與技術標準的適用性須依工程類型、契約與設計圖說確認，系統檢核不取代專業審查。</p>
+      <div class="roster-table-scroll"><table class="roster-table"><thead><tr><th>結果</th><th>項目</th><th>說明</th></tr></thead><tbody>${riserChecks(devices,links,specs).map(c=>`<tr><td data-label="結果"><span class="riser-check ${c.level}">${labels[c.level]}</span></td><th scope="row" data-label="項目">${esc(c.title)}</th><td data-label="說明">${esc(c.detail)}</td></tr>`).join('')||'<tr><td colspan="3">目前沒有需要處理的項目。</td></tr>'}</tbody></table></div>`;
+  }
+  function versionsTab(){
+    const current=fingerprint(),next=Math.max(0,...versions.map(v=>v.version_no))+1;
+    const rows=versions.map(v=>{const s=v.data_summary||{};return `<tr><th scope="row" data-label="版本">v${v.version_no}</th><td data-label="名稱">${esc(v.title)}${v.note?`<small>${esc(v.note)}</small>`:''}</td><td data-label="圖面">${esc(RISER_VIEWS[s.view]||RISER_VIEWS.riser)}<small>${esc(v.paper)}｜${Math.max(1,Math.round(Number(v.svg_bytes||0)/1024))} KB</small></td>
+      <td data-label="狀態"><span class="riser-check ${v.status==='approved'?'ok':'pending'}">${v.status==='approved'?'已核定':'草稿'}</span>${v.approved_at?`<small>${esc(v.approved_by||'')} ${esc(time(v.approved_at))}</small>`:''}</td>
+      <td data-label="建立">${esc(v.created_by||'')}<small>${esc(time(v.created_at))}</small></td>
+      <td data-label="與目前資料">${s.fingerprint===current?'相同':'<span class="riser-check pending">資料已異動</span>'}<small>節點 ${Number(s.nodes||0)}、終端 ${Number(s.terminals||0)}、線路 ${Number(s.links||0)}</small></td>
+      <td data-label="操作"><div class="construction-plan-actions"><button type="button" class="outline" data-version-download="${esc(v.id)}">下載 SVG</button><button type="button" class="outline" data-version-print="${esc(v.id)}">列印</button>${canManage&&v.status!=='approved'?`<button type="button" class="primary" data-version-approve="${esc(v.id)}">核定</button>`:''}</div></td></tr>`;}).join('');
+    return `${canManage?`<details class="roster-panel" ${versions.length?'':'open'}><summary>儲存目前圖面為新版本</summary><form class="roster-editor" data-version-form>
+        <label>版本名稱<input name="title" maxlength="160" required value="${esc(`${project?.name||''} 弱電工程圖 v${next}`.trim())}"></label><label>圖面<select name="view">${options(Object.entries(RISER_VIEWS),'riser')}</select></label>
+        <label>圖面尺寸<select name="paper">${options(RISER_PAPERS,'A3')}</select></label><label class="span-all">說明（選填）<input name="note" maxlength="1000" placeholder="例如：依會勘結果調整 2F 配線"></label>
+        <p class="form-sync-hint span-all">依目前的篩選條件（建築物、樓層、系統）、展開狀態與已儲存的版面保存圖面快照（含圖示，上限 1.5 MB）與資料摘要。草稿可核定，核定後不可修改或刪除；之後的異動請儲存新版本。</p>
+        <div class="construction-plan-actions span-all"><button class="primary">儲存新版本</button></div></form></details>`:''}
+      <p class="roster-total">圖面版本共 <b>${versions.length}</b> 版${versions.some(v=>v.data_summary?.fingerprint!==current)?'；標示「資料已異動」的版本與目前的設備、線路、規格或版面不同':''}</p>
+      <div class="roster-table-scroll"><table class="roster-table"><thead><tr><th>版本</th><th>名稱</th><th>圖面</th><th>狀態</th><th>建立</th><th>與目前資料</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan="7">尚未儲存圖面版本。</td></tr>'}</tbody></table></div>`;
   }
   function render(){
     for(const b of dialog.querySelectorAll('[data-riser-tab]'))b.setAttribute('aria-pressed',String(b.dataset.riserTab===tab));
-    body.innerHTML=tab==='diagram'?diagram():tab==='links'?linksTab():checksTab();
-    if(tab==='diagram')applyZoom();if(tab==='links')updateBatchCount();
+    body.innerHTML=isView()?diagram():tab==='links'?linksTab():tab==='specs'?specsTab():tab==='checks'?checksTab():versionsTab();
+    if(isView())applyZoom();if(tab==='links')updateBatchCount();if(tab==='specs')updateSpecBatchCount();
   }
   function applyZoom(){const svg=body.querySelector('.riser-svg');if(!svg)return;const w=Number(svg.getAttribute('viewBox').split(' ')[2]),h=Number(svg.getAttribute('viewBox').split(' ')[3]);svg.style.width=Math.round(w*zoom)+'px';svg.style.height=Math.round(h*zoom)+'px';}
   function batchTargets(form){
     const v=k=>form.elements.namedItem(k).value,nodes=riserNodeIds(devices,links),linked=new Set(links.map(l=>l.from_equipment_id));
-    let list=[...devices.values()].filter(d=>!nodes.has(d.id)&&(!v('type')||(d.type||'未填類型')===v('type'))&&(!v('floor')||d.floorLabel===v('floor'))&&(!form.elements.skip_linked.checked||!linked.has(d.id)));
-    if(v('from')||v('to')){const range=new Set(equipmentCodeRange(list.map(d=>d.code),v('from')||v('to'),v('to')||v('from')));list=list.filter(d=>range.has(d.code));}
-    return list.filter(d=>d.id!==v('target')&&d.id!==v('via')).sort((a,b)=>naturalCompare(a.code,b.code));
+    const list=[...devices.values()].filter(d=>!nodes.has(d.id)&&(!form.elements.skip_linked.checked||!linked.has(d.id)));
+    return riserPickDevices(list,{type:v('type'),floor:v('floor'),from:v('from'),to:v('to')}).filter(d=>d.id!==v('target')&&d.id!==v('via'));
   }
   function updateBatchCount(){const form=body.querySelector('[data-link-form="batch"]'),out=form?.querySelector('[data-batch-count]');if(!out)return;
     try{const list=batchTargets(form);out.textContent=list.length?`將建立 ${list.length} 條線路：${riserGroupLabel(list.map(d=>d.code))}`:'沒有符合條件的設備。';out.dataset.count=list.length;}catch(error){out.textContent=error.message;out.dataset.count=0;}}
-  async function save(payload,message){
-    if(busy)return;busy=true;body.inert=true;status.textContent='處理中…';
-    try{await apiRequest({operation:'save_construction_cable_links',payload:{project_id:projectId,...payload}});editingLink=null;await load();status.textContent=message;}
-    catch(error){status.textContent=error.message;}finally{busy=false;body.inert=false;}
+  const specTargets=form=>{const v=k=>form.elements.namedItem(k).value;return riserPickDevices([...devices.values()],{type:v('type'),floor:v('floor'),from:v('from'),to:v('to')});};
+  function updateSpecBatchCount(){const form=body.querySelector('[data-spec-form="batch"]'),out=form?.querySelector('[data-spec-batch-count]');if(!out)return;
+    try{const list=specTargets(form);out.textContent=list.length?`將更新 ${list.length} 台設備：${riserGroupLabel(list.map(d=>d.code))}`:'沒有符合條件的設備。';}catch(error){out.textContent=error.message;}}
+  // 共用：送出後重新讀取；失敗時保留畫面與暫存修改。
+  async function run(task,message){
+    if(busy)return false;busy=true;body.inert=true;status.textContent='處理中…';
+    try{await task();await load();status.textContent=message;return true;}catch(error){status.textContent=error.message;return false;}finally{busy=false;body.inert=false;}
   }
-  // 匯出：圖示轉為內嵌資料，PNG／列印時不需再讀取外部檔案。
-  async function exportSvgText(){
-    const layout=riserLayout(devices,links,{...filters,expanded}),icons={};
-    for(const url of new Set([...devices.values()].map(d=>equipmentIconUrl(equipmentIconKey(d.type))))){try{const blob=await (await fetch(url)).blob();icons[url]=await new Promise(r=>{const reader=new FileReader();reader.onload=()=>r(reader.result);reader.readAsDataURL(blob);});}catch{}}
-    return {layout,svg:riserSvg(layout,{title:project?.name||'',icons})};
+  const save=(payload,message)=>run(async()=>{await apiRequest({operation:'save_construction_cable_links',payload:{project_id:projectId,...payload}});editingLink=null;},message);
+  // 規格送出：每台設備送完整一列（未修改的欄位沿用現有值），附版本以防覆寫他人修改。
+  function specPayload(id,changes){
+    const current=specs.get(id)||{},value=key=>key in changes?changes[key]:(current[key]??'');
+    return {equipment_id:id,row_version:current.row_version??null,...Object.fromEntries(RISER_SPEC_FIELDS.map(([f])=>[f,value(f)])),rack_equipment_id:value('rack_equipment_id')||'',note:value('note')||''};
   }
-  const fileBase=()=>`${project?.code||'施工規劃'}_弱電工程昇位圖`;
+  async function saveSpecs(entries,message){
+    const rows=entries.map(([id,changes])=>specPayload(id,changes));
+    for(const row of rows){const problem=riserSpecProblem(row);if(problem){status.textContent=`${code(row.equipment_id)}：${problem}`;return false;}}
+    const ok=await run(async()=>{for(let i=0;i<rows.length;i+=1000)await apiRequest({operation:'save_construction_equipment_specs',payload:{project_id:projectId,specs:rows.slice(i,i+1000)}});for(const [id] of entries)specDraft.delete(id);},message);
+    return ok;
+  }
+  // 匯出：圖示轉為內嵌資料（只內嵌一次），PNG／列印／圖面版本不需再讀取外部檔案。
+  async function icons(){
+    if(iconCache)return iconCache;const out={};
+    for(const url of new Set([...devices.values()].map(d=>equipmentIconUrl(equipmentIconKey(d.type))))){try{const blob=await (await fetch(url)).blob();out[url]=await new Promise(r=>{const reader=new FileReader();reader.onload=()=>r(reader.result);reader.readAsDataURL(blob);});}catch{}}
+    return iconCache=out;
+  }
+  async function exportSvgText(view=viewKey(),overrides=editLayout?pending:layoutState.overrides){
+    const layout=buildLayout(view,overrides);return {layout,svg:riserSvg(layout,{title:project?.name||'',heading:RISER_VIEWS[view],icons:await icons()})};
+  }
+  const fileBase=(view=viewKey())=>`${project?.code||'施工規劃'}_${RISER_VIEWS[view]}`;
+  function printSvg(svg,paper,name){
+    const win=window.open('','_blank');if(!win)throw Error('瀏覽器阻擋了列印視窗，請允許彈出視窗。');
+    // ERP 的內容安全政策不允許行內樣式，列印版面以可建構樣式表（CSSOM）設定紙張大小。
+    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(name)}</title></head><body>${svg}</body></html>`);win.document.close();
+    try{const sheet=new win.CSSStyleSheet();sheet.replaceSync(`@page{size:${paper} landscape;margin:8mm}body{margin:0}svg{width:100%;height:auto}`);win.document.adoptedStyleSheets=[sheet];}catch{win.document.querySelector('svg')?.setAttribute('width','100%');}win.focus();setTimeout(()=>win.print(),300);
+  }
   async function exportAs(kind){
-    if(kind==='xlsx'){const columns=['線路編號','所屬系統','起點設備','起點連接埠','終點設備','終點連接埠','經過節點','線材類型','線材規格','數量','預估長度（公尺）','實際長度（公尺）','施工狀態','備註'].map(label=>({label}));
-      const rows=links.map(l=>[l.cable_no||'',l.system||'',code(l.from_equipment_id),l.from_port||'',code(l.to_equipment_id),l.to_port||'',(l.via_equipment_ids||[]).map(code).join('、'),l.cable_type||'待設定',l.cable_spec||'待設定',l.quantity,l.estimated_length??'',l.actual_length??'',CABLE_STATUS[l.status],l.note||'']);
+    if(kind==='xlsx'){const columns=['線路編號','所屬系統','起點設備','起點連接埠','終點設備','終點連接埠','經過節點','線材類型','線材規格','光纖芯數','數量','預估長度（公尺）','實際長度（公尺）','施工子項目','施工狀態','備註'].map(label=>({label}));
+      const rows=links.map(l=>[l.cable_no||'',l.system||'',code(l.from_equipment_id),l.from_port||'',code(l.to_equipment_id),l.to_port||'',(l.via_equipment_ids||[]).map(code).join('、'),l.cable_type||'待設定',l.cable_spec||'待設定',l.fiber_cores??'',l.quantity,l.estimated_length??'',l.actual_length??'',(l.construction_item_ids||[]).map(itemLabel).join('、'),CABLE_STATUS[l.status],l.note||'']);
       await GucExcelExport.saveBytes(GucExcelExport.buildWorkbook(columns,rows,'線路清冊'),GucExcelExport.filenameFor(`${project?.code||'施工規劃'}_線路清冊`));return;}
     const {layout,svg}=await exportSvgText(),blob=new Blob([svg],{type:'image/svg+xml'});
     if(kind==='svg'){riserDownload(blob,fileBase()+'.svg');return;}
     const paper=body.querySelector('[data-riser-paper]')?.value||'A3',mm={A4:[297,210],A3:[420,297],A2:[594,420]}[paper];
-    if(kind==='print'){const win=window.open('','_blank');if(!win)throw Error('瀏覽器阻擋了列印視窗，請允許彈出視窗。');
-      // ERP 的內容安全政策不允許行內樣式，列印版面以可建構樣式表（CSSOM）設定紙張大小。
-      win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(fileBase())}</title></head><body>${svg}</body></html>`);win.document.close();
-      try{const sheet=new win.CSSStyleSheet();sheet.replaceSync(`@page{size:${paper} landscape;margin:8mm}body{margin:0}svg{width:100%;height:auto}`);win.document.adoptedStyleSheets=[sheet];}catch{win.document.querySelector('svg')?.setAttribute('width','100%');}win.focus();setTimeout(()=>win.print(),300);return;}
+    if(kind==='print'){printSvg(svg,paper,fileBase());return;}
     // PNG：依圖面尺寸以 150 dpi 輸出，維持比例置中。
     // ERP 內容安全政策只允許 self 與 data: 圖片，SVG 以 data URL 載入後繪製。
     const px=[Math.round(mm[0]/25.4*150),Math.round(mm[1]/25.4*150)],scale=Math.min(px[0]/layout.width,px[1]/layout.height),url='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
@@ -268,40 +519,95 @@ async function openConstructionRiser(projectId){
     ctx.drawImage(img,(px[0]-layout.width*scale)/2,(px[1]-layout.height*scale)/2,layout.width*scale,layout.height*scale);
     const png=await new Promise(r=>canvas.toBlob(r,'image/png'));riserDownload(png,`${fileBase()}_${paper}.png`);
   }
+  async function saveVersion(form){
+    const view=form.elements.view.value==='topology'?'topology':'riser',{layout,svg}=await exportSvgText(view,layoutState.overrides),bytes=new TextEncoder().encode(svg).length;
+    if(bytes>RISER_SVG_LIMIT){status.textContent=`圖面約 ${(bytes/1048576).toFixed(1)} MB，超過 1.5 MB 上限，請以建築物、樓層或系統篩選後分別儲存。`;return;}
+    const summary={view,filters:{...filters},nodes:layout.nodes.length,terminals:[...layout.groups.values()].reduce((n,g)=>n+g.devices.length,0),links:layout.links.length,fingerprint:fingerprint()};
+    await run(()=>apiRequest({operation:'save_construction_riser_version',payload:{project_id:projectId,title:form.elements.title.value.trim(),paper:form.elements.paper.value,note:form.elements.note.value.trim()||null,svg,data_summary:summary}}),'已儲存圖面版本（草稿）。');
+  }
+  // 版本快照另行讀取（清單不含圖檔）；附加查詢參數 version_id。
+  const versionSvg=async id=>(await apiRequest({method:'GET',scope:'construction_riser_version',projectId,aliasFilters:{version_id:id}})).version;
+  function cancelLayoutEdit(){if(!editLayout)return false;const changed=JSON.stringify(riserCleanOverrides(pending))!==JSON.stringify(riserCleanOverrides(layoutState.overrides));editLayout=false;pending={};return changed;}
   dialog.addEventListener('change',event=>{
     const filter=event.target.closest('[data-riser-filter]');if(filter){filters[filter.dataset.riserFilter]=filter.value;selected=null;selectedEdge=null;render();return;}
+    const specFilterInput=event.target.closest('[data-spec-filter]');if(specFilterInput){specFilter[specFilterInput.dataset.specFilter]=specFilterInput.type==='checkbox'?specFilterInput.checked:specFilterInput.value;render();return;}
     if(event.target.closest('[data-link-form="batch"]'))updateBatchCount();
+    if(event.target.closest('[data-spec-form="batch"]'))updateSpecBatchCount();
   });
   dialog.addEventListener('input',event=>{
     if(event.target.closest('[data-link-form="batch"]'))updateBatchCount();
+    if(event.target.closest('[data-spec-form="batch"]'))updateSpecBatchCount();
+    // 規格表格：記錄修改但不重畫，避免輸入焦點跳離。
+    const field=event.target.closest('[data-spec-field]');
+    if(field){
+      const id=field.dataset.specId,key=field.dataset.specField,current=specs.get(id)?.[key],original=current===null||current===undefined?'':String(current),draft={...(specDraft.get(id)||{})};
+      if(field.value===original)delete draft[key];else draft[key]=field.value;
+      Object.keys(draft).length?specDraft.set(id,draft):specDraft.delete(id);
+      const button=body.querySelector('[data-spec-save]');if(button){button.disabled=!specDraft.size;button.textContent=`儲存規格變更（${specDraft.size} 台）`;}
+      return;
+    }
     const search=event.target.closest('[data-riser-search]');if(search){const d=[...devices.values()].find(x=>x.code.toLowerCase()===search.value.trim().toLowerCase());if(d){selected=d.id;selectedEdge=null;filters={building:'',floor:'',system:''};
-      for(const g of riserLayout(devices,links).groups.values())if(g.devices.some(x=>x.id===d.id))expanded.add(g.key);render();body.querySelector(`[data-riser-device="${CSS.escape(d.id)}"]`)?.scrollIntoView({block:'center',inline:'center'});}}
+      for(const g of buildLayout(viewKey(),{}).groups.values())if(g.devices.some(x=>x.id===d.id))expanded.add(g.key);render();body.querySelector(`[data-riser-device="${CSS.escape(d.id)}"]`)?.scrollIntoView({block:'center',inline:'center'});}}
   });
   dialog.onsubmit=event=>{
     event.preventDefault();const form=event.target,v=k=>form.elements.namedItem(k)?.value.trim()??'';
+    const chosenItems=()=>[...(form.elements.namedItem('construction_item_ids')?.selectedOptions||[])].map(o=>o.value);
     if(form.dataset.linkForm==='batch'){
       let list;try{list=batchTargets(form);}catch(error){status.textContent=error.message;return;}
       if(!list.length){status.textContent='沒有符合條件的設備。';return;}
       if(!confirm(`建立 ${list.length} 條線路到 ${code(v('target'))}？`))return;
-      const prefix=v('prefix'),port=v('port'),start=links.filter(l=>prefix&&String(l.cable_no||'').startsWith(prefix)).length;
+      const prefix=v('prefix'),port=v('port'),start=links.filter(l=>prefix&&String(l.cable_no||'').startsWith(prefix)).length,items=chosenItems();
       void save({links:list.map((d,i)=>({from_equipment_id:d.id,to_equipment_id:v('target'),via_equipment_ids:v('via')?[v('via')]:[],cable_type:v('cable_type'),cable_spec:v('cable_spec'),system:v('system'),
-        cable_no:prefix?prefix+String(start+i+1).padStart(2,'0'):'',to_port:port?port+(i+1):'',status:'pending'}))},`已建立 ${list.length} 條線路。`);
+        cable_no:prefix?prefix+String(start+i+1).padStart(2,'0'):'',to_port:port?port+(i+1):'',status:'pending',fiber_cores:v('fiber_cores'),construction_item_ids:items}))},`已建立 ${list.length} 條線路。`);
     }else if(form.dataset.linkForm==='single'){
       const l=editingLink?links.find(x=>x.id===editingLink):null;
-      const link={...(l?{id:l.id,row_version:l.row_version,via_equipment_ids:l.via_equipment_ids}:{}),...Object.fromEntries(['from_equipment_id','to_equipment_id','from_port','to_port','cable_type','cable_spec','cable_no','system','status','note','estimated_length','actual_length'].map(k=>[k,v(k)])),quantity:v('quantity')||'1'};
+      const link={...(l?{id:l.id,row_version:l.row_version,via_equipment_ids:l.via_equipment_ids}:{}),...Object.fromEntries(['from_equipment_id','to_equipment_id','from_port','to_port','cable_type','cable_spec','cable_no','system','status','note','estimated_length','actual_length','fiber_cores'].map(k=>[k,v(k)])),quantity:v('quantity')||'1',construction_item_ids:chosenItems()};
       void save({links:[link]},l?'已儲存線路。':'已新增線路。');
+    }else if(form.dataset.specForm==='batch'){
+      let list;try{list=specTargets(form);}catch(error){status.textContent=error.message;return;}
+      const changes={};for(const [field] of RISER_SPEC_FIELDS)if(v(field)!=='')changes[field]=v(field);
+      const rack=form.elements.namedItem('rack_equipment_id').value;if(rack!=='__keep')changes.rack_equipment_id=rack;
+      if(!list.length){status.textContent='沒有符合條件的設備。';return;}
+      if(!Object.keys(changes).length){status.textContent='請至少填寫一個要設定的規格。';return;}
+      if(!confirm(`更新 ${list.length} 台設備的規格（${riserGroupLabel(list.map(d=>d.code))}）？`))return;
+      void saveSpecs(list.filter(d=>d.id!==changes.rack_equipment_id).map(d=>[d.id,{...(specDraft.get(d.id)||{}),...changes}]),`已更新 ${list.length} 台設備的規格。`);
+    }else if(form.hasAttribute('data-version-form')){
+      if(!form.elements.title.value.trim()){status.textContent='請填寫版本名稱。';return;}
+      void saveVersion(form).catch(error=>{status.textContent=error.message;});
     }
   };
-  // 拖曳平移（滑鼠與觸控皆可，觸控另可用原生捲動）。
-  let drag=null;
-  dialog.addEventListener('pointerdown',event=>{const canvas=event.target.closest('[data-riser-canvas]');if(canvas&&event.pointerType==='mouse'&&event.button===0)drag={canvas,x:event.clientX,y:event.clientY,left:canvas.scrollLeft,top:canvas.scrollTop,moved:false};});
-  dialog.addEventListener('pointermove',event=>{if(!drag)return;const dx=event.clientX-drag.x,dy=event.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;drag.canvas.scrollLeft=drag.left-dx;drag.canvas.scrollTop=drag.top-dy;});
-  dialog.addEventListener('pointerup',()=>{setTimeout(()=>{drag=null;},0);});
+  // 拖曳：一般為平移圖面（滑鼠）；調整版面時拖曳設備或群組，放開後依格線對齊並重畫線路。
+  let drag=null,boxDrag=null;
+  dialog.addEventListener('pointerdown',event=>{
+    const canvas=event.target.closest('[data-riser-canvas]');if(!canvas)return;
+    const box=editLayout&&event.button===0&&event.target.closest('[data-riser-box]');
+    if(box){event.preventDefault();boxDrag={box,id:box.dataset.riserBox,x:event.clientX,y:event.clientY,dx:0,dy:0};try{box.setPointerCapture?.(event.pointerId);}catch{}return;}
+    if(event.pointerType==='mouse'&&event.button===0)drag={canvas,x:event.clientX,y:event.clientY,left:canvas.scrollLeft,top:canvas.scrollTop,moved:false};
+  });
+  dialog.addEventListener('pointermove',event=>{
+    if(boxDrag){boxDrag.dx=riserSnap((event.clientX-boxDrag.x)/zoom);boxDrag.dy=riserSnap((event.clientY-boxDrag.y)/zoom);boxDrag.box.setAttribute('transform',`translate(${boxDrag.dx} ${boxDrag.dy})`);return;}
+    if(!drag)return;const dx=event.clientX-drag.x,dy=event.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;drag.canvas.scrollLeft=drag.left-dx;drag.canvas.scrollTop=drag.top-dy;
+  });
+  dialog.addEventListener('pointerup',()=>{
+    if(boxDrag){const {id,dx,dy}=boxDrag;boxDrag=null;
+      if(dx||dy){const key=prefix()+id,o=pending[key]||{dx:0,dy:0};pending[key]={dx:o.dx+dx,dy:o.dy+dy};suppressClick=true;setTimeout(()=>{suppressClick=false;},0);
+        const canvas=body.querySelector('[data-riser-canvas]'),left=canvas?.scrollLeft,top=canvas?.scrollTop;render();const again=body.querySelector('[data-riser-canvas]');if(again){again.scrollLeft=left;again.scrollTop=top;}}
+      return;}
+    setTimeout(()=>{drag=null;},0);
+  });
   dialog.onclick=async event=>{
-    if(drag?.moved)return;
+    if(drag?.moved||suppressClick)return;
     const target=event.target.closest('button,[data-riser-device],[data-riser-group],[data-riser-edge]');if(!target||busy)return;
     if(target.hasAttribute('data-riser-close')){dialog.close();return;}
-    if(target.hasAttribute('data-riser-tab')){tab=target.dataset.riserTab;render();return;}
+    if(target.hasAttribute('data-riser-tab')){if(cancelLayoutEdit())status.textContent='已取消未儲存的版面調整。';tab=target.dataset.riserTab;selected=null;selectedEdge=null;render();return;}
+    if(target.hasAttribute('data-riser-layout')){
+      const action=target.dataset.riserLayout;
+      if(action==='edit'){editLayout=true;pending=JSON.parse(JSON.stringify(layoutState.overrides||{}));selected=null;selectedEdge=null;status.textContent='調整版面：拖曳設備或群組到新位置。';render();return;}
+      if(action==='cancel'){cancelLayoutEdit();status.textContent='';render();return;}
+      if(action==='reset'){for(const key of Object.keys(pending))if(tab==='topology'?key.startsWith('topo:'):!key.startsWith('topo:'))delete pending[key];status.textContent='已還原自動排列，按「儲存版面」後生效。';render();return;}
+      if(action==='save'){const overrides=riserCleanOverrides(pending);if(Object.keys(overrides).length>2000){status.textContent='手動調整的元件過多（上限 2000 個）。';return;}
+        void run(async()=>{await apiRequest({operation:'save_construction_riser_layout',payload:{project_id:projectId,overrides,row_version:layoutState.row_version}});editLayout=false;pending={};},'已儲存版面。');return;}
+    }
     if(target.hasAttribute('data-riser-device')){selected=selected===target.dataset.riserDevice?null:target.dataset.riserDevice;selectedEdge=null;render();return;}
     if(target.hasAttribute('data-riser-group')){const key=target.dataset.riserGroup;expanded.has(key)?expanded.delete(key):expanded.add(key);render();return;}
     if(target.hasAttribute('data-riser-edge')){selectedEdge=target.dataset.riserEdge;selected=null;render();body.querySelector('[data-riser-info]')?.scrollIntoView({block:'nearest'});return;}
@@ -312,7 +618,17 @@ async function openConstructionRiser(projectId){
     if(target.hasAttribute('data-link-edit')){editingLink=target.dataset.linkEdit;render();body.querySelector('[data-link-form="single"]')?.scrollIntoView({block:'nearest'});return;}
     if(target.hasAttribute('data-link-cancel')){editingLink=null;render();return;}
     if(target.hasAttribute('data-link-delete')){const l=links.find(x=>x.id===target.dataset.linkDelete);if(!l||!confirm(`刪除線路 ${l.cable_no||''}（${code(l.from_equipment_id)} → ${code(l.to_equipment_id)}）？`))return;
-      void save({delete:[{id:l.id,row_version:l.row_version}]},'已刪除線路。');}
+      void save({delete:[{id:l.id,row_version:l.row_version}]},'已刪除線路。');return;}
+    if(target.hasAttribute('data-spec-save')){if(specDraft.size)void saveSpecs([...specDraft.entries()],`已儲存 ${specDraft.size} 台設備的規格。`);return;}
+    if(target.hasAttribute('data-spec-discard')){specDraft.clear();render();return;}
+    if(target.hasAttribute('data-version-approve')){const v=versions.find(x=>x.id===target.dataset.versionApprove);if(!v||!confirm(`核定 v${v.version_no}「${v.title}」？核定後不可修改或刪除。`))return;
+      void run(()=>apiRequest({operation:'approve_construction_riser_version',payload:{project_id:projectId,version_id:v.id}}),`已核定 v${v.version_no}。`);return;}
+    if(target.hasAttribute('data-version-download')||target.hasAttribute('data-version-print')){
+      const id=target.dataset.versionDownload||target.dataset.versionPrint,v=versions.find(x=>x.id===id);if(!v)return;
+      try{status.textContent='讀取圖面版本…';const snapshot=await versionSvg(id),name=`${project?.code||'施工規劃'}_${RISER_VIEWS[v.data_summary?.view]||RISER_VIEWS.riser}_v${v.version_no}${v.status==='approved'?'_核定':''}`;
+        if(target.hasAttribute('data-version-download'))riserDownload(new Blob([snapshot.svg],{type:'image/svg+xml'}),name+'.svg');else printSvg(snapshot.svg,v.paper,name);status.textContent='';}
+      catch(error){status.textContent=error.message;}
+    }
   };
   const endSession=()=>dialog.close();window.addEventListener('guc:session-changed',endSession);
   dialog.oncancel=event=>{if(busy)event.preventDefault();};
