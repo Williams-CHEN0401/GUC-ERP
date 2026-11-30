@@ -533,7 +533,7 @@ const datasets: Record<string, DatasetDefinition> = {
   construction_details: { path: "construction_details?select=project_id,scope,planned_start_on,planned_end_on,actual_start_on,actual_end_on,acceptance_on,acceptance_note" },
   maintenance_details: { path: "maintenance_details?select=project_id,reported_at,scheduled_at,arrived_at,issue_description,resolution,warranty_status" },
   project_costs: { path: "project_costs?select=id,project_id,cost_type,amount,occurred_on,note&order=occurred_on.desc" },
-  accounts: { path: "app_users?select=id,username,display_name,role,is_active,row_version,created_at,updated_at&order=username.asc", adminOnly: true, paged: true },
+  accounts: { path: "app_users?select=id,username,display_name,role,is_active,row_version,created_at,updated_at&deleted_at=is.null&order=username.asc", adminOnly: true, paged: true },
   categories: { path: "product_categories?select=id,name,code_prefix,is_active,row_version,created_at,updated_at&order=name.asc" },
   sites: { path: "sites?select=id,site_code,site_name,customer_id,project_id,contract_service_type_id,contact_id,address,phone,status,notes,row_version,created_at,updated_at&order=site_code.asc" },
   site_floors: { path: "site_floors?select=*&order=site_id.asc,sort_order.asc,floor_code.asc" },
@@ -1044,7 +1044,7 @@ async function updateAccount(payload: Row, actor: AppUser) {
   if(actor.permissions)requirePermission(actor,"users","UPDATE");else requireRole(actor,["admin"]);
   const id = uuid(payload.id), name = username(payload.username), displayName = limited(payload.display_name,80), userRole = role(payload.role), version = Number(payload.row_version), active = typeof payload.is_active === "boolean" ? payload.is_active : null;
   if (!id || !name || !displayName || !userRole || active === null || !Number.isInteger(version) || version < 1) throw new Error("帳號資料不完整。");
-  const profiles = await get(`app_users?id=eq.${id}&select=id,auth_user_id,username,display_name,role,is_active,row_version`) as AppUser[];
+  const profiles = await get(`app_users?id=eq.${id}&deleted_at=is.null&select=id,auth_user_id,username,display_name,role,is_active,row_version`) as AppUser[];
   if (profiles.length !== 1) throw new Error("找不到帳號資料。");
   const target = profiles[0];
   if(actor.role!=="admin"&&(target.role==="admin"||userRole!==target.role))throw new Error("權限不足：只有管理員可以修改角色或管理員帳號。");
@@ -1081,7 +1081,7 @@ async function deleteAccount(payload: Row, actor: AppUser) {
   const id = uuid(payload.id);
   if (!id) throw new Error("帳號資料不正確。");
   if (id === actor.id) throw new Error("不可刪除目前登入的管理者帳號。");
-  const profiles = await get(`app_users?id=eq.${id}&select=id,auth_user_id,username,display_name,role,is_active,row_version`) as AppUser[];
+  const profiles = await get(`app_users?id=eq.${id}&deleted_at=is.null&select=id,auth_user_id,username,display_name,role,is_active,row_version`) as AppUser[];
   if (profiles.length !== 1) throw new Error("找不到帳號資料。");
   const target = profiles[0];
   if(actor.role!=="admin"&&target.role==="admin")throw new Error("權限不足：只有管理員可以刪除管理員帳號。");
@@ -1089,9 +1089,17 @@ async function deleteAccount(payload: Row, actor: AppUser) {
     const admins = await get("app_users?role=eq.admin&is_active=eq.true&select=id") as Row[];
     if (admins.length <= 1) throw new Error("系統至少必須保留一位啟用中的管理者。");
   }
+  // 已有紀錄參照的帳號不能真正刪除（會切斷歷史）：資料庫改為停用並標記刪除，並封鎖登入帳號；沒有紀錄的帳號照常刪除。
+  const retire = await rpc("retire_app_user_v1", { p_actor_user_id: actor.id, p_user_id: target.id }) as Row;
+  if (retire.retired) {
+    const banned = await authApi(`/auth/v1/admin/users/${target.auth_user_id}`, { method: "PUT", body: JSON.stringify({ ban_duration: "876000h" }) });
+    await insert("audit_logs", { entity_type: "app_user", entity_id: target.id, action: "delete", before_data: { username: target.username, display_name: target.display_name, role: target.role, is_active: target.is_active }, after_data: { retired: true, is_active: false, login_banned: banned.ok, reason: "historical references kept" }, source: "web", actor: actor.display_name });
+    return { retired: true, login_banned: banned.ok };
+  }
   await insert("audit_logs", { entity_type: "app_user", entity_id: target.id, action: "delete", before_data: { username: target.username, display_name: target.display_name, role: target.role }, source: "web", actor: actor.display_name });
   const response = await authApi(`/auth/v1/admin/users/${target.auth_user_id}`, { method: "DELETE" });
   if (!response.ok) throw new Error("刪除帳號失敗。");
+  return { retired: false };
 }
 // 案場承攬設備（非監控承攬項目）的詳細欄位：以 Excel 範本的穩定欄位代碼對應 site_devices 欄位，只處理有送出的欄位。
 // 帳號與密碼仍由加密帳密流程管理，不在此更新；自訂範本欄位存於 spreadsheet_fields。
