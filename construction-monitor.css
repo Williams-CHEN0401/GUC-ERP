@@ -363,8 +363,10 @@
   .drawing-side-panel { max-height:calc(100dvh - 90px); }
 }
 .construction-matrix [data-cell-status="unassigned"] { color:#9aa59d; background:#f6f7f4; }
-/* 工程圖視窗分頁：工程圖與點位／上傳工程圖。與各頁主分頁（section-tabs）相同的底線樣式。 */
-.drawing-window-tabs, .drawing-service-tabs { display:flex; flex-wrap:nowrap; gap:24px; overflow-x:auto; overscroll-behavior-x:contain; border-bottom:1px solid var(--line,#dcded2); margin:4px 0 12px; }
+/* 工程圖視窗分頁：工程圖與點位／上傳工程圖。與各頁主分頁（section-tabs）相同的底線樣式。
+   頁籤列可左右捲動（overflow-x），在視窗表單的格線中屬於捲動容器，內容超過視窗高度時最小高度會被算成 0、按鈕被裁掉；
+   以 min-height 保留按鈕本身的高度。 */
+.drawing-window-tabs, .drawing-service-tabs { display:flex; flex-wrap:nowrap; gap:24px; overflow-x:auto; overscroll-behavior-x:contain; min-height:max-content; border-bottom:1px solid var(--line,#dcded2); margin:4px 0 12px; }
 .drawing-window-tabs button, .drawing-service-tabs button { flex:0 0 auto; min-height:44px; margin:0; padding:10px 2px 15px; border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; color:var(--muted,#62685b); font-weight:400; box-shadow:none; white-space:nowrap; }
 .drawing-window-tabs button:not(:disabled):hover, .drawing-service-tabs button:not(:disabled):hover { background:transparent; color:var(--green-900,#394d36); }
 .drawing-window-tabs [aria-selected="true"], .drawing-service-tabs [aria-selected="true"] { background:transparent; color:var(--green-900,#394d36); border-bottom-color:var(--green-800,#4b6047); font-weight:800; }
