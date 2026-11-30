@@ -21,6 +21,16 @@ function groupPendingAssignments(rows){
   }
   return groups;
 }
+// 指派日期與時間（一般／取貨工作）：未指定日期的舊指派以建立日期（台北時間）顯示。
+function assignmentCreatedDate(row){return row?.created_at?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(row.created_at)):'';}
+function assignmentTime(row){return String(row?.assigned_time||'').slice(0,5);}
+function assignmentScheduleText(row){
+  if(!row||!['general','pickup'].includes(row.assignment_type))return '';
+  const day=row.assigned_date||'',time=assignmentTime(row);
+  return day?`指派日期：${day}${time?' '+time:''}`:'';
+}
+// 同一天依時間排序，未指定時間排在後面。
+function assignmentTimeOrder(left,right){const a=assignmentTime(left),b=assignmentTime(right);return a===b?0:!a?1:!b?-1:a.localeCompare(b);}
 function assignmentPendingCard(row){
   const ownAssignment=(row.assignment_members||[row]).find(member=>member.assignee_user_id===state.currentUser?.id&&['pending','in_progress'].includes(member.status));
   const mine=row.assignment_type==='construction'
@@ -28,7 +38,7 @@ function assignmentPendingCard(row){
     :Boolean(ownAssignment);
   const people=`<span class="assignment-people">負責人：${esc(row.assignee||'—')}${row.creator?` · 指派人：${esc(row.creator)}`:''}</span>`;
   if(row.assignment_type==='construction')return constructionAssignmentAction(row,{readOnly:!mine,people});
-  return `<article class="assignment-card"><div><small>${esc(row.project_code)}｜${esc(row.customer)}</small><strong>${esc(row.project)}</strong>${people}<p>${esc(row.instructions)}</p>${assignmentPlanningSummary(row)}${row.assignment_type==='pickup'?`<span>取貨${row.assignment_members?.length>1?'（每位）':''}：${esc(row.item)} × ${esc(row.pickup_quantity)}</span>`:row.assignment_type==='appointment'?`<span>${esc(appointmentTypeLabel(row.appointment_type))} · ${esc(row.appointment_date||'')}</span>`:'<span>一般工作</span>'}</div>${mine?`<button class="primary" type="button" data-complete-assignment="${esc(ownAssignment.id)}">${row.assignment_members?.length>1?'完成我的指派':'完成'}</button>`:''}</article>`;
+  return `<article class="assignment-card"><div><small>${esc(row.project_code)}｜${esc(row.customer)}</small><strong>${esc(row.project)}</strong>${people}<p>${esc(row.instructions)}</p>${assignmentScheduleText(row)?`<span class="assignment-schedule">${esc(assignmentScheduleText(row))}</span>`:''}${assignmentPlanningSummary(row)}${row.assignment_type==='pickup'?`<span>取貨${row.assignment_members?.length>1?'（每位）':''}：${esc(row.item)} × ${esc(row.pickup_quantity)}</span>`:row.assignment_type==='appointment'?`<span>${esc(appointmentTypeLabel(row.appointment_type))} · ${esc(row.appointment_date||'')}</span>`:'<span>一般工作</span>'}</div>${mine?`<button class="primary" type="button" data-complete-assignment="${esc(ownAssignment.id)}">${row.assignment_members?.length>1?'完成我的指派':'完成'}</button>`:''}</article>`;
 }
 
 function renderAssignmentCompletion(){
