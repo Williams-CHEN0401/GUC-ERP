@@ -78,22 +78,37 @@ function equipmentEntriesEditor(plan) {
     <label hidden>搜尋設備<input type="search" data-equipment-filter placeholder="編號、名稱、類型、區域"></label>
     <div class="equipment-device-list" data-equipment-devices></div></section>`;
 }
-function initEquipmentEditor(host, plan, entries, editable, preferredItem) {
+// 填報時的原編號：設備編號修改後，日誌進度會改用新編號；依編號異動紀錄（設備識別碼、異動時間）推回日誌建立當時的編號。
+// 日誌建立後的第一次異動，其原編號即填報時的編號；沒有異動或找不到設備時回傳空字串。
+function equipmentRecordedCode(point,history,loggedAt){
+  if(!point?.id||!loggedAt||!history?.length)return '';
+  const at=new Date(loggedAt).getTime(),first=history.filter(h=>h.equipment_id===point.id&&new Date(h.changed_at).getTime()>at).sort((a,b)=>new Date(a.changed_at)-new Date(b.changed_at))[0];
+  return first&&first.old_code!==point.code?first.old_code:'';
+}
+// context.loggedAt：既有日誌的建立時間（新日誌不需要），有填報設備時另行讀取編號異動紀錄；沒有查看權限時不標示。
+function initEquipmentEditor(host, plan, entries, editable, preferredItem, context={}) {
   const editor=host.querySelector('[data-equipment-editor]');
   if (!editor) return;
   const byItem=new Map(plan.items.map(item=>[item.id,new Map()]));
   for (const entry of entries) byItem.get(entry.item)?.set(entry.code,entry.status);
   const allowed=editable && plan.can_complete_items;
-  equipmentDrafts.set(editor,{plan,byItem,allowed});
+  const draft={plan,byItem,allowed,loggedAt:context.loggedAt||null,history:null};
+  equipmentDrafts.set(editor,draft);
   if (!allowed) {
     for (const box of host.querySelectorAll('[data-log-item]:checked')) {
       if (byItem.get(box.value)?.size) box.disabled=true;
     }
   }
   renderEquipmentChecklist(editor,preferredItem);
+  if (draft.loggedAt && entries.length && plan.project_id) {
+    apiRequest({method:'GET',scope:'construction_equipment_history',projectId:plan.project_id}).then(data=>{
+      if (!editor.isConnected || equipmentDrafts.get(editor)!==draft || !data.history?.length) return;
+      draft.history=data.history;renderEquipmentChecklist(editor,editor.querySelector('[data-equipment-item]').value);
+    }).catch(()=>{});
+  }
 }
 function renderEquipmentChecklist(editor, preferredItem) {
-  const {plan,byItem,allowed}=equipmentDrafts.get(editor);
+  const {plan,byItem,allowed,history,loggedAt}=equipmentDrafts.get(editor);
   const host=editor.closest('[data-construction-selectors]');
   const selected=new Set([...host.querySelectorAll('[data-log-item]:checked')].map(box=>box.value));
   const items=plan.items.filter(item=>selected.has(item.id));
@@ -121,8 +136,8 @@ function renderEquipmentChecklist(editor, preferredItem) {
   const keyword=(filter?.value||'').trim().toLowerCase();
   list.innerHTML=[...points.values()].filter(point=>allowed || records.has(point.code)).filter(point=>!keyword||[point.code,point.name,point.type,point.location,point.building].some(v=>String(v||'').toLowerCase().includes(keyword))).map(point=>{
     const checked=records.has(point.code),status=records.get(point.code)||'working';
-    const label=[point.code,point.name,point.location].filter(Boolean).join(' · ');
-    return `<div class="equipment-device-row"><label class="construction-item-check"><input type="checkbox" data-device-code value="${esc(point.code)}" ${checked?'checked':''} ${allowed?'':'disabled'}>${esc(label)}</label>
+    const label=[point.code,point.name,point.location].filter(Boolean).join(' · '),recorded=checked?equipmentRecordedCode(point,history,loggedAt):'';
+    return `<div class="equipment-device-row"><label class="construction-item-check"><input type="checkbox" data-device-code value="${esc(point.code)}" ${checked?'checked':''} ${allowed?'':'disabled'}>${esc(label)}${recorded?`<small class="equipment-recorded-code" title="設備編號已修改，日誌進度改用新編號">（填報時 ${esc(recorded)}）</small>`:''}</label>
       <select data-device-status aria-label="${esc(point.code)} 本次進度" ${allowed && checked?'':'disabled'}>${Object.entries(equipmentStates).map(([key,text])=>`<option value="${key}" ${key===status?'selected':''}>${text}</option>`).join('')}</select></div>`;
   }).join('') || '<p>此工項未填報設備進度。</p>';
 }

@@ -414,7 +414,7 @@ function authorizeRead(user:AppUser,params:URLSearchParams,siteRequest:boolean) 
  }
  if(siteRequest)requirePermission(user,"site");
  if(scope==='pending_work_log_items'&&!entity&&params.get('work_type')!=='維修紀錄'&&hasConstructionPermission(user,'construction_plans')&&hasConstructionPermission(user,'construction_logs'))return;
- if((["construction_plans","construction_drawings","construction_drawing_file","construction_equipment_history","construction_cables"].includes(scope)||scope==="nas_upload_context"&&params.has("construction_plan_id"))&&!entity){if(!hasConstructionPermission(user,'construction_plans'))throw new Error("沒有施工規劃查看權限。");return;}
+ if((["construction_plans","construction_drawings","construction_drawing_file","construction_equipment_history","construction_cables","construction_riser","construction_riser_version"].includes(scope)||scope==="nas_upload_context"&&params.has("construction_plan_id"))&&!entity){if(!hasConstructionPermission(user,'construction_plans'))throw new Error("沒有施工規劃查看權限。");return;}
  if(entity){
   const module=entity.startsWith("monitoring_")?"monitoring":entity.startsWith("phone_")?"phone":entity.startsWith("equipment_history")||entity==="maintenance_workers"?"history":({shared_work_log:"worklogs",audit_logs:"audit",customer_service_management:"customers",inventory:"inventory",customers:"customers",projects:"projects",suppliers:"suppliers",repairs:"repairs",pickups:"pickups",receipts:"purchases"} as Record<string,string>)[entity];
   if(!module)throw new Error("您的帳號沒有執行此操作的權限。");
@@ -1237,6 +1237,37 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     if(!uuid(payload.project_id)||!Array.isArray(links)||!Array.isArray(remove)||links.length+remove.length<1||links.length+remove.length>1000
       ||![...links,...remove].every(row=>row&&typeof row==="object"&&!Array.isArray(row))||JSON.stringify(payload).length>2_000_000)throw Error("請重新核對線路資料。");
     return rpc("save_construction_cable_links_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{links,delete:remove}});
+  }
+  if(operation==="save_construction_equipment_specs"){
+    // 設備規格（耗電、PoE 預算、連接埠、機櫃容量）：設備須為此案清冊設備；權限與版本由資料庫判斷。
+    if(!user || !hasConstructionPermission(user,'construction_plans','UPDATE'))throw Error("沒有管理設備清冊的權限。");
+    const specs=payload.specs;
+    if(!uuid(payload.project_id)||!Array.isArray(specs)||specs.length<1||specs.length>1000
+      ||!specs.every((row:unknown)=>row&&typeof row==="object"&&!Array.isArray(row))||JSON.stringify(specs).length>1_000_000)throw Error("請重新核對設備規格。");
+    return rpc("save_construction_equipment_specs_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{specs}});
+  }
+  if(operation==="save_construction_riser_layout"){
+    // 昇位圖手動版面（各元件位移）：整份覆寫並檢查版本。
+    if(!user || !hasConstructionPermission(user,'construction_plans','UPDATE'))throw Error("沒有管理設備清冊的權限。");
+    const overrides=payload.overrides;
+    if(!uuid(payload.project_id)||!overrides||typeof overrides!=="object"||Array.isArray(overrides)||JSON.stringify(overrides).length>200_000
+      ||!(payload.row_version===null||Number.isInteger(payload.row_version)))throw Error("請重新核對版面調整資料。");
+    return rpc("save_construction_riser_layout_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{overrides,row_version:payload.row_version}});
+  }
+  if(operation==="save_construction_riser_version"){
+    // 儲存圖面版本（草稿）：保存當時的 SVG 快照與資料摘要。
+    if(!user || !hasConstructionPermission(user,'construction_plans','UPDATE'))throw Error("沒有管理設備清冊的權限。");
+    const svg=payload.svg,summary=payload.data_summary??{};
+    if(!uuid(payload.project_id)||typeof svg!=="string"||!svg.startsWith("<svg")||new TextEncoder().encode(svg).length>1_500_000
+      ||typeof payload.title!=="string"||!["A4","A3","A2"].includes(payload.paper)||(payload.note!=null&&typeof payload.note!=="string")
+      ||!summary||typeof summary!=="object"||Array.isArray(summary)||JSON.stringify(summary).length>20_000)throw Error("請重新核對圖面版本資料（圖面最大 1.5 MB）。");
+    return rpc("save_construction_riser_version_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{svg,title:payload.title,paper:payload.paper,note:payload.note??null,data_summary:summary}});
+  }
+  if(operation==="approve_construction_riser_version"){
+    // 核定圖面版本：核定後不可修改或刪除。
+    if(!user || !hasConstructionPermission(user,'construction_plans','UPDATE'))throw Error("沒有管理設備清冊的權限。");
+    if(!uuid(payload.project_id)||!uuid(payload.version_id))throw Error("圖面版本不正確。");
+    return rpc("approve_construction_riser_version_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{id:payload.version_id}});
   }
   if(operation==="assign_construction_drawing_equipment"){
     if(!uuid(payload.asset_id)||!Number.isInteger(payload.row_version)||!(payload.codes===null||Array.isArray(payload.codes)&&payload.codes.every((code:unknown)=>typeof code==="string")))throw new Error("請重新讀取工程圖。");
@@ -2388,6 +2419,16 @@ async function handleRequest(request: Request) {
         const data=scopeName==="construction_cables"
           ?await rpc("construction_cable_links_v1",{p_actor_user_id:user.id,p_project_id:projectId}) as Row
           :{history:await rpc("construction_equipment_code_changes_v1",{p_actor_user_id:user.id,p_project_id:projectId})};
+        return json({...data,scope:scopeName,current_user:publicUser(user),errors:[]});
+      }
+      // 昇位圖資料（線路、設備規格、版面調整、圖面版本清單）與單一圖面版本快照：查看權限由資料庫依施工規劃範圍判斷。
+      if(scopeName==="construction_riser"||scopeName==="construction_riser_version"){
+        const projectId=uuid(params.get("project_id"));if(!projectId)throw new Error("工作內容編號不正確。");
+        const versionId=scopeName==="construction_riser_version"?uuid(params.get("version_id")):null;
+        if(scopeName==="construction_riser_version"&&!versionId)throw new Error("圖面版本編號不正確。");
+        const data=scopeName==="construction_riser"
+          ?await rpc("construction_riser_v1",{p_actor_user_id:user.id,p_project_id:projectId}) as Row
+          :{version:await rpc("construction_riser_version_v1",{p_actor_user_id:user.id,p_project_id:projectId,p_version_id:versionId})};
         return json({...data,scope:scopeName,current_user:publicUser(user),errors:[]});
       }
       if(scopeName==="construction_drawings"){

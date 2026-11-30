@@ -199,6 +199,83 @@ test('riser layout: floors top-down, CAM10～CAM20 grouped to their switch, back
   assert(checks.some(x=>x.level==='unknown'));
   const svg=c.riserSvg(layout,{title:'土庫國小'});assert.match(svg,/CAM10～CAM20 × 11/);assert.match(svg,/非正式施工圖或竣工圖/);
 });
+// 第五階段：拓樸、手動版面、規格檢核、圖面版本指紋、填報時原編號、批次建築物／樓層。
+// vm 內建立的陣列與物件原型不同，比較前轉為純資料。
+const plain=v=>JSON.parse(JSON.stringify(v));
+function riserFixture(c){
+  const pts=[{id:'core',code:'CORE-SW01',type:'網路交換器',floor:'1F',building:'行政大樓'},{id:'rack',code:'RACK-02',type:'網路機櫃',floor:'2F',building:'行政大樓'},{id:'sw',code:'SW-02',type:'PoE 交換器',floor:'2F',building:'行政大樓'},
+    ...Array.from({length:11},(_,i)=>({id:'c'+(i+10),code:'CAM'+(i+10),type:'網路攝影機',location:'2F',building:'行政大樓'})),{id:'c30',code:'CAM30',type:'網路攝影機',location:'3F',building:'行政大樓'}];
+  const devices=c.riserDevices([{content:'設備安裝',drawing_points:pts}]);
+  const links=[...Array.from({length:11},(_,i)=>({id:'l'+i,row_version:1,from_equipment_id:'c'+(i+10),to_equipment_id:'sw',to_port:'P'+(i+1),cable_type:'網路線',cable_spec:'CAT.6',status:'pending',quantity:1})),
+    {id:'bb',row_version:1,from_equipment_id:'sw',from_port:'SFP1',to_equipment_id:'core',to_port:'G24',cable_type:'光纖',cable_spec:'SM',fiber_cores:12,status:'completed',quantity:1}];
+  return {devices,links};
+}
+test('riser manual layout: moved boxes keep snapped offsets, lines are redrawn from the new position, zero moves are dropped',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
+  const auto=c.riserLayout(devices,links),group=[...auto.groups.values()][0];
+  const moved=c.riserLayout(devices,links,{overrides:{sw:{dx:c.riserSnap(37),dy:c.riserSnap(-3)},[group.key]:{dx:80,dy:160}}});
+  assert.equal(c.riserSnap(37),40);assert.equal(moved.boxes.get('sw').x,auto.boxes.get('sw').x+40);assert.equal(moved.boxes.get(group.key).y,auto.boxes.get(group.key).y+160);
+  const branch=moved.edges.find(e=>e.kind==='branch');assert.deepEqual(plain(branch.points[0]),[moved.boxes.get(group.key).x,moved.boxes.get(group.key).y+25]);
+  for(const e of moved.edges)for(let i=1;i<e.points.length;i++)assert(e.points[i][0]===e.points[i-1][0]||e.points[i][1]===e.points[i-1][1],'orthogonal segment');
+  assert(moved.height>=moved.boxes.get(group.key).y+moved.boxes.get(group.key).h+120,'canvas grows to include moved boxes');
+  assert.deepEqual(JSON.parse(JSON.stringify(c.riserCleanOverrides({a:{dx:0,dy:0},b:{dx:8,dy:0},['x'.repeat(601)]:{dx:8,dy:8}}))),{b:{dx:8,dy:0}});
+  // 拓樸的手動位移以 topo: 為前綴，不影響昇位圖。
+  assert.equal(c.riserLayout(devices,links,{overrides:{'topo:sw':{dx:400,dy:0}}}).boxes.get('sw').x,auto.boxes.get('sw').x);
+});
+test('system topology: core on top, switch below, cameras grouped under the switch with port ranges, unlinked devices listed',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
+  const t=c.riserTopology(devices,links),core=t.boxes.get('core'),sw=t.boxes.get('sw'),group=[...t.groups.values()][0],g=t.boxes.get(group.key);
+  assert(core.y<sw.y&&sw.y<g.y,'layers top-down');assert.equal(t.bands[0].floor,'核心層');
+  assert.equal(c.riserGroupLabel(group.devices.map(d=>d.code)),'CAM10～CAM20 × 11');
+  const branch=t.edges.find(e=>e.kind==='branch'),trunk=t.edges.find(e=>e.kind==='trunk');
+  assert.deepEqual(plain(branch.ports.map(p=>p.text)),['P1～P11']);assert.deepEqual(plain(trunk.ports.map(p=>p.text)),['G24','SFP1']);assert.equal(trunk.label,'光纖 SM 12 芯');
+  for(const e of t.edges)for(let i=1;i<e.points.length;i++)assert(e.points[i][0]===e.points[i-1][0]||e.points[i][1]===e.points[i-1][1],'orthogonal segment');
+  // RACK-02 沒有線路、CAM30 沒有配線目的地：列在「尚未連線」。
+  assert.deepEqual(plain([...t.unlinked.values()].flat().map(d=>d.code).sort()),['CAM30','RACK-02']);
+  assert.equal(c.riserTopology(devices,links,{overrides:{'topo:sw':{dx:16,dy:0}}}).boxes.get('sw').x,sw.x+16);
+  const svg=c.riserSvg(t,{title:'土庫國小',heading:'系統拓樸圖'});assert.match(svg,/系統拓樸圖/);assert.match(svg,/P1～P11/);assert.match(svg,/尚未連線 × 2/);
+});
+test('engineering checks with specs: PoE budget, ports, rack units and fiber cores; unknown when specs are missing',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
+  const none=c.riserChecks(devices,links);
+  assert.deepEqual(plain(none.filter(x=>x.level==='unknown').map(x=>x.title)),['PoE 供電預算','連接埠數量','機櫃容量']);
+  assert(none.some(x=>x.level==='ok'&&x.title==='光纖芯數'));
+  const specs=new Map([['sw',{equipment_id:'sw',poe_budget_watts:60,port_count:10,height_units:1,rack_equipment_id:'rack'}],['rack',{equipment_id:'rack',rack_units:2}],['core',{equipment_id:'core',height_units:2,rack_equipment_id:'rack'}],
+    ...Array.from({length:11},(_,i)=>['c'+(i+10),{equipment_id:'c'+(i+10),power_watts:6.5}])]);
+  const checks=c.riserChecks(devices,links,specs),find=t=>checks.find(x=>x.title.startsWith(t));
+  assert.equal(find('PoE 供電超出預算').level,'warn');assert.match(find('PoE 供電超出預算').detail,/71\.5 W，超過 PoE 預算 60 W/);
+  assert.equal(find('連接埠不足').level,'warn');assert.match(find('連接埠不足').detail,/12 條線路，超過連接埠數 10/);
+  assert.equal(find('機櫃容量不足').level,'warn');assert.match(find('機櫃容量不足').detail,/3U，超過機櫃容量 2U/);
+  assert.equal(checks[0].level,'warn','problems listed first');
+  // 一台攝影機未填耗電：PoE 改為待確認；預算足夠、機櫃加大、光纖芯數奇數。
+  specs.set('sw',{...specs.get('sw'),poe_budget_watts:120,port_count:24});specs.set('rack',{equipment_id:'rack',rack_units:12});specs.delete('c20');
+  const again=c.riserChecks(devices,[...links.slice(0,11),{...links[11],fiber_cores:3}],specs),title=t=>again.find(x=>x.title.startsWith(t));
+  assert.equal(title('PoE 供電待確認').level,'pending');assert.match(title('PoE 供電待確認').detail,/1 台下游設備未填耗電/);
+  assert.equal(title('連接埠數量').level,'ok');assert.match(title('機櫃容量').detail,/RACK-02 3／12U/);assert.equal(title('光纖芯數為奇數').level,'pending');
+  assert.equal(c.riserSpecProblem({port_count:'2.5'}),'連接埠數須為 1 至 1000 的整數。');assert.equal(c.riserSpecProblem({power_watts:'-1'}),'耗電（W）須為 0 至 10000。');assert.equal(c.riserSpecProblem({power_watts:'6.5',rack_units:''}),'');
+});
+test('riser versions: icons embedded once, data fingerprint changes with links, specs and layout',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
+  const icons={'/assets/equipment-icons/monitoring.png':'data:image/png;base64,AAAA','/assets/equipment-icons/network.png':'data:image/png;base64,BBBB','/assets/equipment-icons/rack.svg':'data:image/svg+xml;base64,CCCC'};
+  const svg=c.riserSvg(c.riserLayout(devices,links),{title:'土庫國小',icons});
+  assert.equal(svg.match(/data:image\/png;base64,AAAA/g).length,2,'one defs image (href + xlink:href)');assert.match(svg,/<use href="#riser-icon-\d"/);assert(!svg.includes('/assets/equipment-icons/'),'no external icon references');
+  const base=c.riserFingerprint(devices,links,new Map(),null);assert.equal(base,c.riserFingerprint(devices,[...links].reverse(),new Map(),null));
+  assert.notEqual(base,c.riserFingerprint(devices,[{...links[0],row_version:2},...links.slice(1)],new Map(),null));
+  assert.notEqual(base,c.riserFingerprint(devices,links,new Map([['sw',{equipment_id:'sw',row_version:1}]]),null));assert.notEqual(base,c.riserFingerprint(devices,links,new Map(),1));
+  const picked=c.riserPickDevices([...devices.values()],{type:'網路攝影機',floor:'2F',from:'CAM12',to:'CAM14'});assert.deepEqual(plain(picked.map(d=>d.code)),['CAM12','CAM13','CAM14']);
+});
+test('work log shows the code at reporting time after a rename; roster batch sets building and floor for the chosen devices',()=>{
+  const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
+  const history=[{equipment_id:'e1',old_code:'CAM10',new_code:'CAM110',changed_at:'2026-11-30T03:00:00Z'},{equipment_id:'e1',old_code:'CAM110',new_code:'CAM210',changed_at:'2026-11-30T05:00:00Z'},{equipment_id:'e2',old_code:'X',new_code:'Y',changed_at:'2026-11-30T05:00:00Z'}];
+  assert.equal(c.equipmentRecordedCode({id:'e1',code:'CAM210'},history,'2026-11-30T01:00:00Z'),'CAM10');
+  assert.equal(c.equipmentRecordedCode({id:'e1',code:'CAM210'},history,'2026-11-30T04:00:00Z'),'CAM110');
+  assert.equal(c.equipmentRecordedCode({id:'e1',code:'CAM210'},history,'2026-11-30T06:00:00Z'),'');assert.equal(c.equipmentRecordedCode({code:'CAM210'},history,'2026-11-30T01:00:00Z'),'');
+  const points=[{code:'CAM10',location:'',building:'舊棟'},{code:'CAM11',location:''},{code:'SPK01',location:'',floor:'1F'}];
+  const r=c.rosterApplyPlacement(points,new Set(['cam10','CAM11']),{building:' 行政大樓 ',floor:'2f'});
+  assert.equal(r.changed,2);assert.deepEqual(plain(r.points.map(p=>[p.code,p.building||'',p.floor||''])),[['CAM10','行政大樓','2F'],['CAM11','行政大樓','2F'],['SPK01','','1F']]);
+  assert.equal(c.rosterApplyPlacement(points,['SPK01'],{floor:'1F'}).changed,0);assert.equal(c.rosterApplyPlacement(points,['CAM10'],{floor:'3F'}).points[0].building,'舊棟');
+  assert.throws(()=>c.rosterApplyPlacement(points,['CAM10'],{}),/建築物或樓層/);
+});
 test('roster site sync selection: writable devices selected by default, unchecked codes excluded case-insensitively',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
   const rows=[{code:'CAM20',action:'insert'},{code:'CAM21',action:'fill'},{code:'CAM22',action:'unchanged'},{code:'CAM23',action:'skipped'},{code:'SPK01',action:'insert'}];
