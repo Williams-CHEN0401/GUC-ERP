@@ -1,8 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="無線基地台">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6b74"/><stop offset="1" stop-color="#2f3b42"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient></defs>
-  <path d="M24 30a34 34 0 0 1 48 0" fill="none" stroke="#9fd3e8" stroke-width="6" stroke-linecap="round"/>
-  <path d="M34 41a19 19 0 0 1 28 0" fill="none" stroke="#9fd3e8" stroke-width="6" stroke-linecap="round"/>
-  <circle cx="48" cy="51" r="4.5" fill="#9fd3e8"/>
-  <ellipse cx="48" cy="72" rx="34" ry="12" fill="url(#g)"/><ellipse cx="48" cy="68" rx="34" ry="10" fill="#d5dde2"/>
-  <circle cx="48" cy="68" r="3" fill="#7ee0a8"/>
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6b74"/><stop offset="1" stop-color="#2f3b42"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient><linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfd8de"/></linearGradient></defs>
+  <rect x="6" y="6" width="84" height="5" rx="2" fill="#3c4a52" opacity=".3"/>
+  <rect x="44" y="11" width="8" height="5" fill="#8a99a3"/>
+  <rect x="12" y="16" width="72" height="16" rx="8" fill="url(#w)" stroke="#8a99a3" stroke-width="2"/>
+  <circle cx="48" cy="24" r="3" fill="#4f8fc9"/>
+  <circle cx="48" cy="44" r="4" fill="#4f8fc9"/>
+  <path d="M36 52q12 11 24 0M26 60q22 20 44 0M16 68q32 29 64 0" fill="none" stroke="#4f8fc9" stroke-width="5" stroke-linecap="round"/>
 </svg>
