@@ -302,6 +302,42 @@
   .roster-v2 .roster-table-scroll { border:0; max-height:none; }
 }
 
+/* 設備施工進度批次更新：以設備為列，各主項目子項目的進度為可逐格修改的選單；手機版改為上下排列。 */
+.progress-batch .progress-top { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.progress-batch .progress-bulk label:not(.construction-item-check) { display:grid; gap:4px; }
+.progress-batch .progress-bulk select { min-height:44px; max-width:24rem; }
+.progress-batch .progress-bulk .construction-item-check { align-self:center; min-height:44px; }
+.progress-table { width:100%; border-collapse:collapse; }
+.progress-table th, .progress-table td { padding:10px 12px; border-bottom:1px solid #e7e8df; text-align:left; vertical-align:top; line-height:1.5; }
+.progress-table thead th { position:sticky; top:0; z-index:1; background:#eeeee4; color:#606b54; font-weight:650; }
+.progress-table td:first-child { width:36px; }
+.progress-table td:first-child input { width:22px; height:22px; }
+.progress-table td:nth-child(2) { min-width:9rem; }
+.progress-table td > small { display:block; color:#5d6b62; }
+.progress-table tr.is-selected { background:var(--green-50,#f0f2e9); }
+.progress-cells { display:flex; flex-wrap:wrap; gap:6px; }
+.progress-cell { display:grid; gap:2px; min-width:10rem; padding:6px 8px; border:1px solid #dcded2; border-radius:6px; background:#fffefa; font-size:.92em; }
+.progress-cell small { display:block; color:#66715b; font-size:.85em; }
+.progress-cell select { min-height:36px; }
+.progress-cell[data-state="done"] { background:#e8f2e6; color:#264c31; }
+.progress-cell[data-state="working"] { background:#fff2ce; color:#66470b; }
+.progress-cell[data-state="na"] { background:#f1f1ec; color:#6b6f66; }
+.progress-cell.is-changed { outline:2px solid #c76b12; outline-offset:-1px; }
+.progress-batch .progress-footer { flex:0 0 auto; display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; padding:10px 24px; border-top:1px solid var(--line,#cbd2c5); background:#fbfcf8; }
+.progress-batch .progress-footer output { margin:0 auto 0 0; color:var(--green-800,#4b6047); }
+.progress-batch .progress-footer button { min-height:44px; }
+@media(max-width:650px){
+  .progress-batch .progress-top { grid-template-columns:1fr 1fr; }
+  .progress-table thead { display:none; }
+  .progress-table, .progress-table tbody, .progress-table tr, .progress-table td { display:block; width:auto; }
+  .progress-table tr { display:grid; grid-template-columns:36px 1fr; padding:8px 0; border-bottom:1px solid #dfe5dc; }
+  .progress-table td { border:0; padding:2px 4px; }
+  .progress-table td:nth-child(3), .progress-table td[colspan] { grid-column:1/-1; }
+  .progress-cell { min-width:0; flex:1 1 calc(50% - 6px); }
+  .progress-batch .progress-footer { padding:8px 14px; }
+  .progress-batch .progress-footer output { flex-basis:100%; }
+}
+
 /* 工程圖檢視：工程圖為主要操作核心，設備清單為可收合的輔助面板 */
 .drawing-device-search { position:relative; margin:8px 0; max-width:40rem; }
 .drawing-device-search input { width:100%; }

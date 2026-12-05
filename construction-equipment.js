@@ -127,7 +127,7 @@ function renderEquipmentChecklist(editor, preferredItem) {
   }
   // 依「工程案場 → 主項目 → 子項目 → 對應設備」篩選：子項目已指派設備時只列出指派的設備。
   const activeItem=plan.items.find(item=>item.id===active),assigned=itemCoversAll(plan,activeItem)?null:new Set(itemEquipmentCodes(plan,activeItem));
-  hint.textContent=allowed?(!assigned?'此子項目未指定設備，列出本規劃清冊全部設備；勾選本次施作的設備，再分別選擇進度。':assigned.size?`此子項目已指派 ${assigned.size} 台設備；勾選本次施作的設備，再分別選擇進度。`:'此子項目尚未指派設備；需要填報設備進度時，請先在設備清冊指派。'):'設備進度僅供檢視。';
+  hint.textContent=allowed?(!assigned?'此子項目未指定設備，列出本規劃清冊全部設備；勾選本次施作的設備，再分別選擇進度。':assigned.size?`此子項目已指派 ${assigned.size} 台設備；勾選本次施作的設備，再分別選擇進度。`:'此子項目尚未指派設備；需要填報設備進度時，請先在設備清冊指派。'):'設備進度僅供檢視；要更新設備進度，請在儲存日誌後的「設備施工進度批次更新」或工程圖填報。';
   // Older logs can refer to equipment that no longer appears in the active roster.
   const points=new Map(plan.drawing_points.filter(point=>!assigned||assigned.has(point.code)||records.has(point.code)).map(point=>[point.code,point]));
   for (const code of records.keys()) if (!points.has(code)) points.set(code,{code});

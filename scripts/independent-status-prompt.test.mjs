@@ -24,6 +24,18 @@ test('closure failure does not re-save the log or repeat submission',async()=>{
 test('pickup save or cancellation clears the followup before invoking it',()=>{
  const source=app.split(/\r?\n/).find(line=>line.startsWith('function closeModal('));
  assert.match(source,/delete modal.dataset.followupStep;if\(followup\)queueMicrotask/);
- assert.ok(app.includes('await continueWorkLogFollowup(newWorkLogId,"pickup")'));
+ assert.ok(app.includes('await continueWorkLogFollowup(newWorkLogId,"equipment")'));
+ assert.ok(app.includes('continueWorkLogFollowup(workLogId,"pickup")'));
  assert.ok(app.includes('followupStep:"repair"'));
+});
+test('equipment progress is offered first; the pickup prompt follows after the window closes or when it is not offered',async()=>{
+ for(const opened of [false,true]){
+  const prompts=[],ctx=vm.createContext({state:{siteData:{logs:[{id:'l',projectId:'p'}]},projects:[]},byId:(rows,id)=>rows.find(x=>x.id===id),canModule:()=>false,confirm:message=>{prompts.push(message);return false;},showToast(){},
+   offerEquipmentProgressAfterLog:async(id,onClose)=>{ctx.closeWindow=onClose;return opened;}});
+  vm.runInContext(app.slice(app.indexOf('async function continueWorkLogFollowup('),app.indexOf('function nasFormRequest(')),ctx);
+  ctx.promptCloseWorkContent=async()=>prompts.push('close');
+  await ctx.continueWorkLogFollowup('l','equipment');
+  assert.deepEqual(prompts,opened?[]:['close']);
+  if(opened){await ctx.closeWindow();assert.deepEqual(prompts,['close']);}
+ }
 });

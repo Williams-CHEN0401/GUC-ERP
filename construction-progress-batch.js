@@ -1,0 +1,203 @@
+// 設備施工進度批次更新：以設備為列，列出本案所有可填報主項目的子項目（同編號視為同一台設備），
+// 可搜尋、全選、依主項目／子項目批次設定進度，也可逐格修改。
+// 儲存時每個有變更的主項目各建立一篇「設備施工進度」日誌（save_construction_equipment_progress，同一交易），
+// 設備進度仍以最新日誌為準。入口：儲存工作日誌後的詢問、工程圖的設備註解與「批次更新本圖設備進度」。
+const PROGRESS_BATCH_STATES={working:'施工中',done:'已完成',pending:'未開始',na:'不適用'};
+const progressCellKey=(planId,itemId,code)=>planId+'|'+itemId+'|'+code;
+
+// 可填報設備進度的主項目：需同時有填報日誌與完成子項目權限，且有設備與子項目。
+function progressBatchPlans(plans){
+  return (plans||[]).filter(p=>p.can_create_log&&p.can_complete_items&&p.drawing_points?.length&&p.items?.length);
+}
+// 設備列：codes（Set）有值時只列出這些設備。子項目已指派設備時只列指派的設備；已有進度紀錄的格子一定列出。
+function equipmentProgressRows(plans,codes=null){
+  const rows=new Map();
+  for(const plan of progressBatchPlans(plans)){
+    const state=new Map((plan.equipment_state||[]).map(e=>[progressCellKey(plan.id,e.item,e.code),e.status]));
+    for(const point of plan.drawing_points){
+      if(codes&&!codes.has(point.code))continue;
+      const cells=plan.items.filter(item=>itemAppliesTo(item,point.code,plan)||state.has(progressCellKey(plan.id,item.id,point.code)))
+        .map(item=>({key:progressCellKey(plan.id,item.id,point.code),plan:plan.id,planTitle:plan.content,item:item.id,itemTitle:item.title,code:point.code,before:state.get(progressCellKey(plan.id,item.id,point.code))||null}));
+      if(!cells.length)continue;
+      const row=rows.get(point.code)||{code:point.code,point,cells:[]};
+      row.cells.push(...cells);rows.set(point.code,row);
+    }
+  }
+  return [...rows.values()];
+}
+// 目前顯示的格子：主項目篩選時只顯示該主項目的子項目。
+function progressVisibleCells(row,planFilter){return planFilter?row.cells.filter(cell=>cell.plan===planFilter):row.cells;}
+// 批次套用：target 為 all、plan:<id> 或 item:<id>；只作用於勾選設備目前顯示的格子。回傳設定的格數。
+function applyProgressBatch(rows,draft,codes,{target='all',status,planFilter=''}){
+  let count=0;
+  for(const row of rows){
+    if(!codes.has(row.code))continue;
+    for(const cell of progressVisibleCells(row,planFilter)){
+      if(target!=='all'&&target!=='plan:'+cell.plan&&target!=='item:'+cell.item)continue;
+      draft.set(cell.key,status);count++;
+    }
+  }
+  return count;
+}
+// 送出內容：只包含與目前進度不同的格子，依主項目分組；before 用於伺服器核對是否已被他人更新。
+function equipmentProgressChanges(rows,draft){
+  const plans=new Map();
+  for(const row of rows)for(const cell of row.cells){
+    const status=draft.get(cell.key);
+    if(!status||status===cell.before)continue;
+    if(!plans.has(cell.plan))plans.set(cell.plan,[]);
+    plans.get(cell.plan).push({code:cell.code,item:cell.item,status,...(cell.before?{before:cell.before}:{})});
+  }
+  return [...plans].map(([plan_id,changes])=>({plan_id,changes}));
+}
+function progressRowMatches(row,keyword){
+  if(!keyword)return true;
+  const p=row.point;return [row.code,p.name,p.type,p.location,p.building,p.floor].some(v=>String(v||'').toLowerCase().includes(keyword));
+}
+function taipeiToday(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
+
+// options：projectId（必填）、source（'work_log'|'drawing'）、sourceLog（{id,log_date,title}）、codes（陣列，限定設備）、
+// title（副標題）、onSaved(result)、onClose()。
+async function openEquipmentProgressBatch(options){
+  const {projectId,source,sourceLog=null,codes=null,onSaved=null,onClose=null}=options;
+  const data=options.data||await apiRequest({method:'GET',scope:'construction_plans',projectId});
+  const plans=progressBatchPlans(data.construction_plans||[]);
+  const rows=equipmentProgressRows(plans,codes?new Set(codes):null);
+  if(!rows.length){showToast(plans.length?'這些設備沒有可填報進度的施工子項目。':'沒有可填報設備進度的施工主項目（需要填報日誌與完成子項目權限）。');onClose?.();return false;}
+  const draft=new Map(),selected=new Set(codes&&codes.length===1?codes:[]);
+  let saving=false,saved=false;
+  const dialog=document.createElement('dialog');
+  dialog.className='matrix-import-dialog roster-v2 progress-batch';
+  dialog.setAttribute('aria-label','設備施工進度批次更新');
+  const dateField=source==='work_log'
+    ?`<label>施工日期<input type="date" value="${esc(sourceLog?.log_date||'')}" disabled data-progress-date></label>`
+    :`<label>施工日期<input type="date" value="${taipeiToday()}" max="${taipeiToday()}" required data-progress-date></label>`;
+  const subtitle=source==='work_log'
+    ?`${esc(sourceLog?.log_date||'')} 工作日誌${sourceLog?.title?`「${esc(sourceLog.title)}」`:''}：勾選今天施作的設備，一次設定各主項目子項目的進度。`
+    :'勾選設備，一次設定各主項目子項目的進度。';
+  dialog.innerHTML=`<header class="roster-head"><div><h2>設備施工進度批次更新</h2><p>${subtitle}</p></div><button type="button" class="roster-close" data-progress-close aria-label="關閉">×</button></header>
+    <div class="roster-scroll">
+      <div class="roster-top progress-top">${dateField}
+        <label>施工主項目<select data-progress-plan><option value="">全部主項目（${plans.length}）</option>${plans.map(p=>`<option value="${esc(p.id)}">${esc(p.content)}</option>`).join('')}</select></label>
+        <label>搜尋設備<input type="search" data-progress-search placeholder="編號、名稱、類型、區域、建築物"></label>
+        <label>顯示<select data-progress-show><option value="">全部設備</option><option value="open">尚未全部完成</option><option value="changed">本次已修改</option></select></label></div>
+      <div class="roster-selection progress-bulk">
+        <label class="construction-item-check"><input type="checkbox" data-progress-all><span data-progress-all-label></span></label>
+        <label>套用到<select data-progress-target></select></label>
+        <label>進度<select data-progress-status>${Object.entries(PROGRESS_BATCH_STATES).map(([k,v])=>`<option value="${k}" ${k==='done'?'selected':''}>${v}</option>`).join('')}</select></label>
+        <button type="button" class="primary" data-progress-apply>套用到已勾選設備</button>
+      </div>
+      <p class="form-sync-hint">儲存後，每個有變更的主項目會各新增一篇「設備施工進度」日誌（填報人為目前登入人員），設備進度以最新日誌為準。</p>
+      <div class="roster-table-scroll"><table class="progress-table"><thead><tr><th scope="col"><span class="visually-hidden">勾選</span></th><th scope="col">設備</th><th scope="col">子項目進度</th></tr></thead><tbody data-progress-body></tbody></table></div>
+    </div>
+    <div class="progress-footer"><output data-progress-summary aria-live="polite"></output><button type="button" class="outline" data-progress-close>${source==='work_log'?'略過':'取消'}</button><button type="button" class="primary" data-progress-save>儲存設備進度</button></div>`;
+  document.body.append(dialog);
+  const $=selector=>dialog.querySelector(selector);
+  const planFilter=()=>$('[data-progress-plan]').value;
+  const current=cell=>draft.get(cell.key)??cell.before;
+  const listed=()=>{
+    const keyword=$('[data-progress-search]').value.trim().toLowerCase(),show=$('[data-progress-show]').value,plan=planFilter();
+    return rows.filter(row=>{const cells=progressVisibleCells(row,plan);if(!cells.length||!progressRowMatches(row,keyword))return false;
+      if(show==='open')return cells.some(cell=>!['done','na'].includes(current(cell)));
+      if(show==='changed')return cells.some(cell=>draft.has(cell.key)&&draft.get(cell.key)!==cell.before);
+      return true;});
+  };
+  const renderTargets=()=>{
+    const plan=planFilter(),target=$('[data-progress-target]'),previous=target.value;
+    const groups=plans.filter(p=>!plan||p.id===plan).map(p=>`<optgroup label="${esc(p.content)}"><option value="plan:${esc(p.id)}">「${esc(p.content)}」全部子項目</option>${p.items.map(i=>`<option value="item:${esc(i.id)}">${esc(i.title)}</option>`).join('')}</optgroup>`).join('');
+    target.innerHTML=`<option value="all">勾選設備${plan?'在此主項目':''}的全部子項目</option>${groups}`;
+    if([...target.options].some(o=>o.value===previous))target.value=previous;
+  };
+  const renderSummary=()=>{
+    const changes=equipmentProgressChanges(rows,draft),cells=changes.reduce((sum,p)=>sum+p.changes.length,0);
+    $('[data-progress-summary]').textContent=cells?`將更新 ${cells} 格設備進度（${changes.length} 個主項目，各新增一篇進度日誌）。`:'尚未修改任何設備進度。';
+    $('[data-progress-save]').disabled=!cells||saving;
+  };
+  const renderSelection=()=>{
+    const list=listed(),checked=list.filter(row=>selected.has(row.code)).length,box=$('[data-progress-all]');
+    box.checked=!!list.length&&checked===list.length;box.indeterminate=checked>0&&checked<list.length;
+    $('[data-progress-all-label]').textContent=`全選列出的設備（已勾選 ${selected.size} 台，列出 ${list.length} 台）`;
+    $('[data-progress-apply]').disabled=!selected.size;
+  };
+  const render=()=>{
+    const plan=planFilter(),list=listed();
+    $('[data-progress-body]').innerHTML=list.map(row=>{
+      const p=row.point,info=[p.name,p.type,p.location,p.building].filter(Boolean).join(' · ');
+      const cells=progressVisibleCells(row,plan).map(cell=>{
+        const value=current(cell),changed=draft.has(cell.key)&&draft.get(cell.key)!==cell.before;
+        return `<label class="progress-cell${changed?' is-changed':''}" data-state="${esc(value||'none')}"><span>${plans.length>1&&!plan?`<small>${esc(cell.planTitle)}</small>`:''}${esc(cell.itemTitle)}</span>
+          <select data-progress-cell="${esc(cell.key)}" aria-label="${esc(row.code+' '+cell.planTitle+' '+cell.itemTitle)} 進度">${value?'':'<option value="" selected>未填報</option>'}${Object.entries(PROGRESS_BATCH_STATES).map(([k,v])=>`<option value="${k}" ${k===value?'selected':''}>${v}</option>`).join('')}</select></label>`;
+      }).join('');
+      return `<tr class="${selected.has(row.code)?'is-selected':''}"><td><input type="checkbox" data-progress-row value="${esc(row.code)}" ${selected.has(row.code)?'checked':''} aria-label="勾選 ${esc(row.code)}"></td><td><strong>${esc(row.code)}</strong>${info?`<small>${esc(info)}</small>`:''}</td><td><div class="progress-cells">${cells}</div></td></tr>`;
+    }).join('')||'<tr><td colspan="3">沒有符合條件的設備。</td></tr>';
+    renderSelection();renderSummary();
+  };
+  const close=()=>{
+    if(saving)return;
+    if(equipmentProgressChanges(rows,draft).length&&!confirm('尚未儲存的設備進度會被捨棄，確定關閉？'))return;
+    dialog.close();
+  };
+  // 儲存成功時，等進度重新讀取與 onSaved 完成後才呼叫 onClose（例如繼續詢問取貨）。
+  dialog.addEventListener('close',()=>{dialog.remove();if(!saved)onClose?.();});
+  dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
+  dialog.addEventListener('input',event=>{if(event.target.matches('[data-progress-search]'))render();});
+  dialog.addEventListener('change',event=>{
+    const t=event.target;
+    if(t.matches('[data-progress-plan]')){renderTargets();render();}
+    else if(t.matches('[data-progress-show]'))render();
+    else if(t.matches('[data-progress-all]')){for(const row of listed()){if(t.checked)selected.add(row.code);else selected.delete(row.code);}render();}
+    else if(t.matches('[data-progress-row]')){if(t.checked)selected.add(t.value);else selected.delete(t.value);t.closest('tr').classList.toggle('is-selected',t.checked);renderSelection();}
+    else if(t.matches('[data-progress-cell]')){
+      const cell=rows.flatMap(row=>row.cells).find(c=>c.key===t.dataset.progressCell);
+      if(!cell)return;
+      if(!t.value||t.value===cell.before)draft.delete(cell.key);else draft.set(cell.key,t.value);
+      const label=t.closest('.progress-cell');label.classList.toggle('is-changed',draft.has(cell.key));label.dataset.state=t.value||'none';
+      renderSummary();
+    }
+  });
+  dialog.addEventListener('click',async event=>{
+    if(event.target.closest('[data-progress-close]')){close();return;}
+    if(event.target.closest('[data-progress-apply]')){
+      const target=$('[data-progress-target]').value,status=$('[data-progress-status]').value;
+      const count=applyProgressBatch(rows,draft,selected,{target,status,planFilter:planFilter()});
+      for(const row of rows)for(const cell of row.cells)if(draft.get(cell.key)===cell.before)draft.delete(cell.key);
+      render();showToast(count?`已將 ${selected.size} 台設備的 ${count} 格設為「${PROGRESS_BATCH_STATES[status]}」，按「儲存設備進度」後生效。`:'勾選的設備沒有符合「套用到」的子項目。');
+      return;
+    }
+    if(!event.target.closest('[data-progress-save]'))return;
+    const plansPayload=equipmentProgressChanges(rows,draft);
+    if(!plansPayload.length||saving)return;
+    const logDate=$('[data-progress-date]').value;
+    if(source==='drawing'&&!logDate){showToast('請選擇施工日期。');return;}
+    saving=true;renderSummary();$('[data-progress-summary]').textContent='正在儲存設備進度…';
+    try{
+      const response=await apiRequest({operation:'save_construction_equipment_progress',payload:{project_id:projectId,request_id:crypto.randomUUID(),source,
+        ...(source==='work_log'?{source_log_id:sourceLog.id}:{log_date:logDate}),plans:plansPayload}});
+      const result=response.result||response;
+      saving=false;saved=true;draft.clear();dialog.close();
+      showToast(`已更新 ${result.cell_count} 格設備進度，新增 ${result.plan_count} 篇設備施工進度日誌（${result.log_date}）。`);
+      try{
+        loadedScopes.delete('worklogs');
+        if(currentPage()==='worklogs')await loadScope('worklogs',{force:true,silent:true});
+        await refreshConstructionProgressViews();
+        await onSaved?.(result);
+      }catch(error){showToast(`設備進度已儲存，但畫面更新失敗：${error.message}`,'請重新整理');}
+      onClose?.();
+    }catch(error){saving=false;renderSummary();$('[data-progress-summary]').textContent=error.message;showToast(error.message,'設備進度未儲存');}
+  });
+  renderTargets();render();dialog.showModal();
+  return true;
+}
+
+// 儲存工作日誌後詢問：工程案場有可填報設備進度的主項目時才詢問。回傳是否已開啟視窗（關閉後呼叫 onClose）。
+async function offerEquipmentProgressAfterLog(logId,onClose=null){
+  const log=(state.siteData?.logs||[]).find(row=>row.id===logId),projectId=log?.project_id||log?.projectId;
+  if(!log||!projectId||(log.work_type!=='工程施工'&&!log.construction_plan_id))return false;
+  const project=(state.projects||[]).find(row=>row.id===projectId);
+  if(project&&!constructionEligible(project))return false;
+  let data;
+  try{data=await apiRequest({method:'GET',scope:'construction_plans',projectId});}catch{return false;}
+  if(!progressBatchPlans(data.construction_plans||[]).length)return false;
+  if(!confirm('是否勾選已完成的設備？\n可一次設定本案各施工主項目、子項目的設備進度。'))return false;
+  return openEquipmentProgressBatch({projectId,data,source:'work_log',sourceLog:{id:log.id,log_date:log.log_date,title:log.title||''},onClose});
+}
