@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="緊急求救系統">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6b74"/><stop offset="1" stop-color="#2f3b42"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient><linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfd8de"/></linearGradient></defs>
+  <path d="M48 3v6M27 8l4 5M69 8l-4 5" stroke="#4f8fc9" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M37 23a11 10 0 0 1 22 0z" fill="#4f8fc9"/><path d="M42 18a6 5 0 0 1 4-2" stroke="#f7f9fa" stroke-width="2" fill="none" stroke-linecap="round" opacity=".7"/>
+  <rect x="34" y="22" width="28" height="4" fill="#3c4a52"/>
+  <rect x="30" y="26" width="36" height="62" rx="4" fill="url(#g)"/>
+  <rect x="35" y="31" width="26" height="50" rx="3" fill="#f2c14e"/>
+  <circle cx="48" cy="38" r="4.5" fill="#26323a"/><circle cx="48" cy="38" r="2" fill="#9fd3e8"/>
+  <rect x="40" y="46" width="16" height="2" rx="1" fill="#26323a"/><rect x="40" y="49.5" width="16" height="2" rx="1" fill="#26323a"/><rect x="40" y="53" width="16" height="2" rx="1" fill="#26323a"/>
+  <circle cx="48" cy="67" r="8.5" fill="#26323a"/><circle cx="48" cy="67" r="6.2" fill="url(#r)"/>
+  <rect x="24" y="86" width="48" height="5" rx="2" fill="#3c4a52"/>
+</svg>

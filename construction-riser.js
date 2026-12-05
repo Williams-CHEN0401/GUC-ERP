@@ -285,7 +285,7 @@ function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,relat
   const {width,height,bands,boxes,edges,buildings,COL}=layout,now=new Date().toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false});
   const dim=id=>selected&&related&&!(id===selected||related.up.has(id)||related.down.has(id)),used=new Map();
   const icon=(d,x,y)=>{
-    const url=equipmentIconUrl(equipmentIconKey(d?.type));
+    const url=equipmentDeviceIconUrl(d?.type);
     if(icons[url]){if(!used.has(url))used.set(url,'riser-icon-'+used.size);const id=used.get(url);return `<use href="#${id}" xlink:href="#${id}" x="${x}" y="${y}"/>`;}
     return `<image href="${esc(url)}" x="${x}" y="${y}" width="30" height="30"/>`;
   };
@@ -490,7 +490,7 @@ async function openConstructionRiser(projectId){
   // 匯出：圖示轉為內嵌資料（只內嵌一次），PNG／列印／圖面版本不需再讀取外部檔案。
   async function icons(){
     if(iconCache)return iconCache;const out={};
-    for(const url of new Set([...devices.values()].map(d=>equipmentIconUrl(equipmentIconKey(d.type))))){try{const blob=await (await fetch(url)).blob();out[url]=await new Promise(r=>{const reader=new FileReader();reader.onload=()=>r(reader.result);reader.readAsDataURL(blob);});}catch{}}
+    for(const url of new Set([...devices.values()].map(d=>equipmentDeviceIconUrl(d.type)))){try{const blob=await (await fetch(url)).blob();out[url]=await new Promise(r=>{const reader=new FileReader();reader.onload=()=>r(reader.result);reader.readAsDataURL(blob);});}catch{}}
     return iconCache=out;
   }
   async function exportSvgText(view=viewKey(),overrides=editLayout?pending:layoutState.overrides){

@@ -22,16 +22,29 @@ test('acceptance 4: CAM10～CAM20 range selection returns 11 devices, numericall
   assert.deepEqual([...c.equipmentCodeRange(['A','B-1','C'],'B-1','C')],['B-1','C']);
   assert.throws(()=>c.equipmentCodeRange(['A'],'X','Y'),/找不到起訖/);
 });
-test('acceptance 1: equipment icons follow the site contract service icons and fall back to a default',()=>{
-  const c=load('../construction-v2.js');
-  assert.equal(c.equipmentIconFor({type:'監視攝影機'}),'/assets/equipment-icons/monitoring.png');
-  assert.equal(c.equipmentIconFor({type:'廣播喇叭'}),'/assets/equipment-icons/audio.png');
-  assert.equal(c.equipmentIconFor({type:'讀卡機'}),'/assets/equipment-icons/access.png');
-  assert.equal(c.equipmentIconFor({},{code:'basketball_coin_machine',name:'門禁系統'}),'/assets/equipment-icons/access.png');
-  assert.equal(c.equipmentIconFor({},{code:'custom_6286',name:'廣播系統'}),'/assets/equipment-icons/audio.png');
-  assert.equal(c.equipmentIconFor({},{code:'emergency_call',name:'緊急求救系統'}),'/assets/equipment-icons/emergency.png');
-  assert.equal(c.equipmentIconFor({},null,'設備安裝'),'/assets/equipment-icons/default.svg');
+test('acceptance 1: equipment icons use the device type first, then the contract service, then a default',()=>{
+  const c=load('../construction-v2.js'),t=key=>`/assets/equipment-icons/types/${key}.svg`;
+  assert.equal(c.equipmentIconFor({type:'監視攝影機'}),t('camera'));
+  assert.equal(c.equipmentIconFor({type:'廣播喇叭'}),t('speaker'));
+  assert.equal(c.equipmentIconFor({type:'讀卡機'}),t('card-reader'));
+  assert.equal(c.equipmentIconFor({},{code:'basketball_coin_machine',name:'門禁系統'}),t('card-reader'));
+  assert.equal(c.equipmentIconFor({},{code:'custom_6286',name:'廣播系統'}),t('speaker'));
+  assert.equal(c.equipmentIconFor({},{code:'emergency_call',name:'緊急求救系統'}),t('sos-button'));
+  assert.equal(c.equipmentIconFor({type:'自訂設備'},null,'設備安裝'),t('default'));
+  // 類型比服務優先：錄影主機在監控工程圖上仍顯示錄影主機圖示
+  assert.equal(c.equipmentIconFor({type:'錄影主機'},{code:'surveillance',name:'監控系統'}),t('nvr'));
+  // 承攬項目分類（同步與昇位圖用）不變
+  assert.equal(c.equipmentIconKey('閃光喇叭'),'audio');assert.equal(c.equipmentIconKey('錄影主機'),'monitoring');assert.equal(c.equipmentIconKey('PoE 交換器'),'network');
   for(const key of ['monitoring','audio','phone','network','barrier','emergency','access'])assert.ok(readFileSync(new URL(`../assets/equipment-icons/${key}.png`,import.meta.url)).length>1000);
+});
+test('every suggested and in-use device type gets its own icon file',()=>{
+  const c=load('../construction-v2.js');
+  const expected={'監視攝影機':'camera','錄影主機':'nvr','廣播喇叭':'speaker','閃光喇叭':'strobe-speaker','擴大機':'amplifier','廣播控制主機':'broadcast-controller','門禁讀卡機':'card-reader','門禁控制器':'access-controller','緊急求救按鈕':'sos-button','緊急求救系統':'sos-system','對講設備':'intercom','電話':'phone','柵欄機':'barrier','無線基地台':'ap','網路交換器':'switch','PoE 交換器':'poe-switch','網路設備':'network-device','網路配線架':'patch-panel','光纖配線架':'fiber-panel','光纖收容箱':'fiber-box','MDF 主配線架':'mdf','IDF 中間配線架':'idf','網路機櫃':'rack','壁掛式機櫃':'wall-rack','弱電箱':'weak-box','接線箱':'junction-box','主機房':'server-room','電信室':'telecom-room','弱電機房':'lv-room'};
+  for(const [type,key] of Object.entries(expected))assert.equal(c.equipmentTypeIconKey(type),key,type);
+  for(const type of vm.runInContext('EQUIPMENT_TYPE_SUGGESTIONS',c))assert.ok(c.equipmentTypeIconKey(type),'no icon for suggested type '+type);
+  assert.equal(new Set(Object.values(expected)).size,Object.keys(expected).length,'each type has a distinct icon');
+  for(const key of [...Object.values(expected),'default']){const svg=readFileSync(new URL(`../assets/equipment-icons/types/${key}.svg`,import.meta.url),'utf8');assert.match(svg,/^<svg [^>]*viewBox="0 0 96 96"/);assert.doesNotMatch(svg,/<script|href="http/i);}
+  assert.equal(c.equipmentDeviceIconUrl('光纖收容箱'),'/assets/equipment-icons/types/fiber-box.svg');assert.equal(c.equipmentDeviceIconUrl(''),'/assets/equipment-icons/types/default.svg');
 });
 test('acceptance 5/6: once any sub-item is assigned, unassigned sub-items cover no equipment',()=>{
   const c=load('../construction-v2.js'),plan={drawing_points:[{code:'CAM10'},{code:'CAM11'},{code:'CAM30'}],items:[{id:'office',equipment_codes:['CAM10','CAM11','GONE']},{id:'parking',equipment_codes:null}]};
@@ -256,7 +269,7 @@ test('engineering checks with specs: PoE budget, ports, rack units and fiber cor
 });
 test('riser versions: icons embedded once, data fingerprint changes with links, specs and layout',()=>{
   const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
-  const icons={'/assets/equipment-icons/monitoring.png':'data:image/png;base64,AAAA','/assets/equipment-icons/network.png':'data:image/png;base64,BBBB','/assets/equipment-icons/rack.svg':'data:image/svg+xml;base64,CCCC'};
+  const icons={'/assets/equipment-icons/types/camera.svg':'data:image/png;base64,AAAA','/assets/equipment-icons/types/switch.svg':'data:image/png;base64,BBBB','/assets/equipment-icons/types/poe-switch.svg':'data:image/png;base64,DDDD','/assets/equipment-icons/types/rack.svg':'data:image/svg+xml;base64,CCCC'};
   const svg=c.riserSvg(c.riserLayout(devices,links),{title:'土庫國小',icons});
   assert.equal(svg.match(/data:image\/png;base64,AAAA/g).length,2,'one defs image (href + xlink:href)');assert.match(svg,/<use href="#riser-icon-\d"/);assert(!svg.includes('/assets/equipment-icons/'),'no external icon references');
   const base=c.riserFingerprint(devices,links,new Map(),null);assert.equal(base,c.riserFingerprint(devices,[...links].reverse(),new Map(),null));

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="錄影主機">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6b74"/><stop offset="1" stop-color="#2f3b42"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient><linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfd8de"/></linearGradient></defs>
+  <rect x="14" y="6" width="68" height="46" rx="4" fill="#26323a"/>
+  <rect x="18" y="10" width="29" height="18" fill="#8cc3da"/><rect x="49" y="10" width="29" height="18" fill="#9fd3e8"/>
+  <rect x="18" y="30" width="29" height="18" fill="#a9dcc0"/><rect x="49" y="30" width="29" height="18" fill="#b9cfe2"/>
+  <circle cx="32.5" cy="16" r="3" fill="#f7f9fa" opacity=".9"/><path d="M26.5 28a6 5 0 0 1 12 0z" fill="#f7f9fa" opacity=".9"/>
+  <path d="M52 28l9-11 7 7 4-3 6 7z" fill="#f7f9fa" opacity=".8"/>
+  <rect x="24" y="38" width="17" height="7" rx="3" fill="#f7f9fa" opacity=".85"/><circle cx="28" cy="45" r="2" fill="#3c4a52"/><circle cx="37" cy="45" r="2" fill="#3c4a52"/>
+  <circle cx="74" cy="14" r="1.8" fill="#d9473b"/>
+  <rect x="44" y="52" width="8" height="6" fill="#3c4a52"/>
+  <rect x="8" y="58" width="80" height="24" rx="4" fill="url(#g)"/>
+  <rect x="14" y="63" width="30" height="14" rx="2" fill="#d5dde2"/><rect x="17" y="68.5" width="20" height="3" rx="1" fill="#3c4a52"/><circle cx="40" cy="70" r="1.6" fill="#7ee0a8"/>
+  <circle cx="54" cy="70" r="1.8" fill="#7ee0a8"/><circle cx="60" cy="70" r="1.8" fill="#f2c14e"/><circle cx="66" cy="70" r="1.8" fill="#7ee0a8"/>
+  <circle cx="78" cy="70" r="4" fill="url(#r)"/>
+  <rect x="14" y="82" width="10" height="4" rx="1.5" fill="#26323a"/><rect x="72" y="82" width="10" height="4" rx="1.5" fill="#26323a"/>
+</svg>

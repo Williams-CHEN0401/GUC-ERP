@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="光纖收容箱">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6b74"/><stop offset="1" stop-color="#2f3b42"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient><linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfd8de"/></linearGradient></defs>
+  <rect x="12" y="10" width="58" height="70" rx="4" fill="#cdd3cf" stroke="#3c4a52" stroke-width="2.5"/>
+  <rect x="18" y="16" width="46" height="30" rx="3" fill="#f7f9fa" stroke="#b5c1c8" stroke-width="1.5"/>
+  <ellipse cx="41" cy="31" rx="15" ry="9" fill="none" stroke="#f5c518" stroke-width="3"/><ellipse cx="41" cy="31" rx="8" ry="4.5" fill="none" stroke="#f5c518" stroke-width="2.5"/>
+  <rect x="20" y="52" width="5" height="11" rx="1" fill="#4f8fc9"/><rect x="27.2" y="52" width="5" height="11" rx="1" fill="#4f8fc9"/><rect x="34.4" y="52" width="5" height="11" rx="1" fill="#4f8fc9"/><rect x="41.6" y="52" width="5" height="11" rx="1" fill="#4f8fc9"/><rect x="48.8" y="52" width="5" height="11" rx="1" fill="#4f8fc9"/><rect x="56" y="52" width="5" height="11" rx="1" fill="#4f8fc9"/>
+  <path d="M70 12 86 18v66l-16-6z" fill="#d5dde2" stroke="#3c4a52" stroke-width="2" stroke-linejoin="round"/><rect x="79" y="44" width="3" height="11" rx="1.5" fill="#3c4a52"/>
+  <rect x="25" y="78" width="10" height="5" rx="1" fill="#3c4a52"/><rect x="47" y="78" width="10" height="5" rx="1" fill="#3c4a52"/>
+  <path d="M30 83v9M52 83v9" stroke="#26323a" stroke-width="6" stroke-linecap="round"/>
+</svg>

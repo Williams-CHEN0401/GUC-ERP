@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="監視攝影機">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6b74"/><stop offset="1" stop-color="#2f3b42"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient><linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfd8de"/></linearGradient></defs>
+  <rect x="72" y="52" width="16" height="34" rx="3" fill="url(#w)" stroke="#8a99a3" stroke-width="2"/>
+  <path d="M80 62 60 50" stroke="#8a99a3" stroke-width="10" stroke-linecap="round"/><path d="M80 62 60 50" stroke="#f7f9fa" stroke-width="6" stroke-linecap="round"/>
+  <g transform="rotate(-12 44 40)">
+  <rect x="18" y="29" width="50" height="23" rx="6" fill="url(#w)" stroke="#8a99a3" stroke-width="2"/>
+  <path d="M8 31 12 23h56a4 4 0 0 1 4 4v4z" fill="url(#w)" stroke="#8a99a3" stroke-width="2" stroke-linejoin="round"/>
+  <rect x="12" y="31" width="11" height="21" rx="3" fill="#26323a"/>
+  <circle cx="17.5" cy="41.5" r="5" fill="#1b2328"/><circle cx="17.5" cy="41.5" r="3" fill="#9fd3e8"/><circle cx="16.5" cy="40.5" r="1" fill="#f7f9fa"/>
+  <circle cx="17.5" cy="34" r="1.2" fill="#d9473b"/><circle cx="17.5" cy="49" r="1.2" fill="#d9473b"/>
+  <circle cx="62" cy="36" r="1.8" fill="#7ee0a8"/>
+  </g>
+</svg>
