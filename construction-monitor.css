@@ -71,6 +71,11 @@
 .equipment-device-row .construction-item-check { margin: 0; overflow-wrap: anywhere; }
 .equipment-device-row select { min-width: 0; }
 .equipment-recorded-code { margin-left: .35rem; color: #8a5a00; white-space: nowrap; }
+.equipment-bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; margin-top: .5rem; padding: .5rem; border: 1px solid var(--line,#cbd2c5); border-radius: 6px; background: var(--surface-muted,#f5f7f2); }
+.equipment-bulk-bar .construction-item-check { margin: 0; }
+.equipment-bulk-bar label:not(.construction-item-check) { display: flex; align-items: center; gap: .4rem; margin: 0; white-space: nowrap; }
+.equipment-bulk-bar select { width: auto; min-width: 7.5rem; }
+.equipment-bulk-bar small { color: var(--muted,#5f6b5a); }
 
 #drawingAnnotationViewer {margin-block:1rem;padding:1rem;border:1px solid var(--line,#cbd2c5);border-radius:8px}
 .drawing-canvas {position:relative;margin-block:.75rem}
