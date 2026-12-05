@@ -52,6 +52,29 @@ test('batch apply sets selected devices only, filtered by main item or sub-item'
   assert.deepEqual(plain([...draft.keys()]),['p-power|pw-run|CAM15']);
 });
 
+test('filtering by main item or sub-item lists only the devices that belong to it',()=>{
+  const c=load(),plans=[
+    {id:'p-pipe',content:'配管作業',can_create_log:true,can_complete_items:true,drawing_points:[{code:'CAM1'},{code:'CAM2'},{code:'CAM3'}],
+      items:[{id:'parking',title:'停車場配管施工',equipment_codes:['CAM1']},{id:'admin',title:'行政大樓配管施工',equipment_codes:['CAM2','CAM3']}],equipment_state:[]},
+    {id:'p-install',content:'設備安裝',can_create_log:true,can_complete_items:true,drawing_points:[{code:'CAM1'},{code:'CAM2'},{code:'SPK1'}],
+      items:[{id:'cam',title:'監視器安裝',equipment_codes:['CAM1','CAM2']},{id:'spk',title:'廣播設備安裝',equipment_codes:['SPK1']}],equipment_state:[]},
+  ];
+  const rows=c.equipmentProgressRows(plans),listed=(plan,item)=>rows.filter(r=>c.progressVisibleCells(r,plan,item).length).map(r=>r.code);
+  assert.deepEqual(plain(listed('','')),['CAM1','CAM2','CAM3','SPK1']);
+  assert.deepEqual(plain(listed('p-install','')),['CAM1','CAM2','SPK1']);
+  assert.deepEqual(plain(listed('p-pipe','parking')),['CAM1']);
+  assert.deepEqual(plain(listed('','spk')),['SPK1']);
+  // 子項目篩選時只顯示該子項目的格子。
+  assert.deepEqual(plain(c.progressVisibleCells(rows[0],'','cam').map(cell=>cell.item)),['cam']);
+  const counts=c.progressFilterCounts(rows);
+  assert.deepEqual(plain([...counts.plans]),[['p-pipe',3],['p-install',3]]);
+  assert.deepEqual(plain(Object.fromEntries(counts.items)),{parking:1,admin:2,cam:2,spk:1});
+  // 批次套用只作用於篩選中的子項目。
+  const draft=new Map();
+  assert.equal(c.applyProgressBatch(rows,draft,new Set(['CAM1','CAM2','CAM3','SPK1']),{target:'all',status:'done',itemFilter:'admin'}),2);
+  assert.deepEqual(plain([...draft.keys()]),['p-pipe|admin|CAM2','p-pipe|admin|CAM3']);
+});
+
 test('changes group by main item, skip unchanged cells and carry the previous status for conflict checks',()=>{
   const c=load(),rows=c.equipmentProgressRows(fixture()),draft=new Map();
   c.applyProgressBatch(rows,draft,new Set(['CAM15']),{target:'all',status:'done'});

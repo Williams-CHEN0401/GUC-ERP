@@ -303,7 +303,7 @@
 }
 
 /* 設備施工進度批次更新：以設備為列，各主項目子項目的進度為可逐格修改的選單；手機版改為上下排列。 */
-.progress-batch .progress-top { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.progress-batch .progress-top { grid-template-columns:repeat(5,minmax(0,1fr)); }
 .progress-batch .progress-bulk label:not(.construction-item-check) { display:grid; gap:4px; }
 .progress-batch .progress-bulk select { min-height:44px; max-width:24rem; }
 .progress-batch .progress-bulk .construction-item-check { align-self:center; min-height:44px; }
