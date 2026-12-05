@@ -1,9 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="對講設備">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6b74"/><stop offset="1" stop-color="#2f3b42"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient><linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfd8de"/></linearGradient></defs>
-  <rect x="24" y="6" width="48" height="84" rx="7" fill="url(#g)"/>
-  <circle cx="48" cy="17" r="5.5" fill="#26323a"/><circle cx="48" cy="17" r="2.8" fill="#9fd3e8"/>
-  <rect x="38" y="26" width="20" height="2" rx="1" fill="#d5dde2" opacity=".8"/><rect x="38" y="29.5" width="20" height="2" rx="1" fill="#d5dde2" opacity=".8"/><rect x="38" y="33" width="20" height="2" rx="1" fill="#d5dde2" opacity=".8"/>
-  <rect x="31" y="38" width="34" height="9" rx="1.5" fill="#9fd3e8"/>
-  <rect x="33" y="51" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="44.5" y="51" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="56" y="51" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="33" y="58" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="44.5" y="58" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="56" y="58" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="33" y="65" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="44.5" y="65" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="56" y="65" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="33" y="72" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="44.5" y="72" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="56" y="72" width="7" height="5" rx="1" fill="#d5dde2"/>
-  <rect x="33" y="80" width="30" height="5" rx="2.5" fill="#7ee0a8"/>
+  <defs>
+    <linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#11734a"/><stop offset=".55" stop-color="#065a35"/><stop offset="1" stop-color="#023d22"/></linearGradient>
+    <radialGradient id="tg" cx=".5" cy=".42" r=".55"><stop offset="0" stop-color="#2fa36c" stop-opacity=".45"/><stop offset="1" stop-color="#2fa36c" stop-opacity="0"/></radialGradient>
+    <linearGradient id="tr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b6f0d0" stop-opacity=".8"/><stop offset=".5" stop-color="#4fb987" stop-opacity=".25"/><stop offset="1" stop-color="#0a4a2c" stop-opacity=".6"/></linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffdf6"/><stop offset="1" stop-color="#ddd5c0"/></linearGradient>
+    <linearGradient id="au" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6d47a"/><stop offset="1" stop-color="#c9922f"/></linearGradient>
+    <linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient>
+    <filter id="s" x="-20%" y="-20%" width="140%" height="150%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="2.5" stdDeviation="2" flood-color="#00180b" flood-opacity=".5"/></filter>
+    </defs>
+  <rect x="3" y="3" width="90" height="90" rx="20" fill="url(#t)"/>
+    <rect x="3" y="3" width="90" height="90" rx="20" fill="url(#tg)"/>
+    <rect x="4.25" y="4.25" width="87.5" height="87.5" rx="18.75" fill="none" stroke="url(#tr)" stroke-width="2.5"/>
+    <path d="M10 26C10 15 15 10 26 10h44c11 0 16 5 16 16v4C66 22 30 22 10 34z" fill="#ffffff" opacity=".07"/>
+  <g filter="url(#s)"><g transform="translate(48 49) scale(.8) translate(-48 -48)">
+    <rect x="24" y="6" width="48" height="84" rx="7" fill="url(#b)" stroke="#a99f86" stroke-width="2"/>
+    <circle cx="48" cy="17" r="5.5" fill="#24352b"/><circle cx="48" cy="17" r="2.8" fill="#a7dcc3"/>
+    <rect x="38" y="26" width="20" height="2" rx="1" fill="#8d8471"/><rect x="38" y="29.5" width="20" height="2" rx="1" fill="#8d8471"/><rect x="38" y="33" width="20" height="2" rx="1" fill="#8d8471"/>
+    <rect x="31" y="38" width="34" height="9" rx="1.5" fill="#a7dcc3"/>
+    <rect x="33" y="51" width="7" height="5" rx="1" fill="#24352b"/><rect x="44.5" y="51" width="7" height="5" rx="1" fill="#24352b"/><rect x="56" y="51" width="7" height="5" rx="1" fill="#24352b"/><rect x="33" y="58" width="7" height="5" rx="1" fill="#24352b"/><rect x="44.5" y="58" width="7" height="5" rx="1" fill="#24352b"/><rect x="56" y="58" width="7" height="5" rx="1" fill="#24352b"/><rect x="33" y="65" width="7" height="5" rx="1" fill="#24352b"/><rect x="44.5" y="65" width="7" height="5" rx="1" fill="#24352b"/><rect x="56" y="65" width="7" height="5" rx="1" fill="#24352b"/><rect x="33" y="72" width="7" height="5" rx="1" fill="#24352b"/><rect x="44.5" y="72" width="7" height="5" rx="1" fill="#24352b"/><rect x="56" y="72" width="7" height="5" rx="1" fill="#24352b"/>
+    <rect x="33" y="80" width="30" height="5" rx="2.5" fill="#3cc47f"/>
+  </g></g>
 </svg>
