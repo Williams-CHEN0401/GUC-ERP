@@ -76,35 +76,7 @@ function equipmentEntriesEditor(plan) {
   return `<section class="span-2 equipment-log-editor" data-equipment-editor><h3>本篇日誌的設備施工進度</h3>
     <p data-equipment-hint></p><label data-equipment-picker hidden>填報工項<select data-equipment-item></select></label>
     <label hidden>搜尋設備<input type="search" data-equipment-filter placeholder="編號、名稱、類型、區域"></label>
-    <div class="equipment-bulk-bar" data-equipment-bulk hidden></div>
     <div class="equipment-device-list" data-equipment-devices></div></section>`;
-}
-// 批次填報：select 勾選列出的設備（已勾選者保留原進度，新勾選者用批次進度）；clear 取消勾選；status 將已勾選者改為批次進度。
-// 只處理傳入的設備編號（目前列出的設備，搜尋篩選後只含篩選結果）；回傳實際變更台數。
-function applyEquipmentBulk(records,codes,mode,status){
-  let changed=0;
-  for(const code of codes){
-    if(mode==='select'&&!records.has(code)){records.set(code,status);changed++;}
-    else if(mode==='clear'&&records.delete(code))changed++;
-    else if(mode==='status'&&records.has(code)&&records.get(code)!==status){records.set(code,status);changed++;}
-  }
-  return changed;
-}
-function equipmentListedCodes(editor){
-  return [...editor.querySelectorAll('[data-equipment-devices] [data-device-code]')].map(box=>box.value);
-}
-function renderEquipmentBulkBar(editor){
-  const draft=equipmentDrafts.get(editor),bar=editor.querySelector('[data-equipment-bulk]');
-  if(!bar)return;
-  const records=draft.byItem.get(editor.querySelector('[data-equipment-item]').value),codes=equipmentListedCodes(editor);
-  bar.hidden=!draft.allowed||!records||!codes.length;
-  if(bar.hidden){bar.replaceChildren();return;}
-  const checked=codes.filter(code=>records.has(code)).length;
-  bar.innerHTML=`<label class="construction-item-check"><input type="checkbox" data-device-select-all ${checked&&checked===codes.length?'checked':''}>全選列出的設備（已勾選 ${checked}／${codes.length} 台）</label>
-    <label>批次進度<select data-device-bulk-status>${Object.entries(equipmentStates).map(([key,text])=>`<option value="${key}" ${key===draft.bulkStatus?'selected':''}>${text}</option>`).join('')}</select></label>
-    <button type="button" class="outline" data-device-bulk-apply ${checked?'':'disabled'}>已勾選的 ${checked} 台改為此進度</button>
-    <small>新勾選的設備會直接套用批次進度。</small>`;
-  bar.querySelector('[data-device-select-all]').indeterminate=checked>0&&checked<codes.length;
 }
 // 填報時的原編號：設備編號修改後，日誌進度會改用新編號；依編號異動紀錄（設備識別碼、異動時間）推回日誌建立當時的編號。
 // 日誌建立後的第一次異動，其原編號即填報時的編號；沒有異動或找不到設備時回傳空字串。
@@ -120,7 +92,7 @@ function initEquipmentEditor(host, plan, entries, editable, preferredItem, conte
   const byItem=new Map(plan.items.map(item=>[item.id,new Map()]));
   for (const entry of entries) byItem.get(entry.item)?.set(entry.code,entry.status);
   const allowed=editable && plan.can_complete_items;
-  const draft={plan,byItem,allowed,loggedAt:context.loggedAt||null,history:null,bulkStatus:'working'};
+  const draft={plan,byItem,allowed,loggedAt:context.loggedAt||null,history:null};
   equipmentDrafts.set(editor,draft);
   if (!allowed) {
     for (const box of host.querySelectorAll('[data-log-item]:checked')) {
@@ -136,7 +108,7 @@ function initEquipmentEditor(host, plan, entries, editable, preferredItem, conte
   }
 }
 function renderEquipmentChecklist(editor, preferredItem) {
-  const {plan,byItem,allowed,history,loggedAt,bulkStatus}=equipmentDrafts.get(editor);
+  const {plan,byItem,allowed,history,loggedAt}=equipmentDrafts.get(editor);
   const host=editor.closest('[data-construction-selectors]');
   const selected=new Set([...host.querySelectorAll('[data-log-item]:checked')].map(box=>box.value));
   const items=plan.items.filter(item=>selected.has(item.id));
@@ -151,12 +123,11 @@ function renderEquipmentChecklist(editor, preferredItem) {
   if (!records) {
     hint.textContent=allowed?'請先勾選上方的今日施作子項目。':'本篇日誌未填報設備進度。';
     list.replaceChildren();
-    renderEquipmentBulkBar(editor);
     return;
   }
   // 依「工程案場 → 主項目 → 子項目 → 對應設備」篩選：子項目已指派設備時只列出指派的設備。
   const activeItem=plan.items.find(item=>item.id===active),assigned=itemCoversAll(plan,activeItem)?null:new Set(itemEquipmentCodes(plan,activeItem));
-  hint.textContent=allowed?(!assigned?'此子項目未指定設備，列出本規劃清冊全部設備；勾選本次施作的設備並選擇進度，可用「全選」與「批次進度」一次設定。':assigned.size?`此子項目已指派 ${assigned.size} 台設備；勾選本次施作的設備並選擇進度，可用「全選」與「批次進度」一次設定。`:'此子項目尚未指派設備；需要填報設備進度時，請先在設備清冊指派。'):'設備進度僅供檢視。';
+  hint.textContent=allowed?(!assigned?'此子項目未指定設備，列出本規劃清冊全部設備；勾選本次施作的設備，再分別選擇進度。':assigned.size?`此子項目已指派 ${assigned.size} 台設備；勾選本次施作的設備，再分別選擇進度。`:'此子項目尚未指派設備；需要填報設備進度時，請先在設備清冊指派。'):'設備進度僅供檢視；要更新設備進度，請在儲存日誌後的「設備施工進度批次更新」或工程圖填報。';
   // Older logs can refer to equipment that no longer appears in the active roster.
   const points=new Map(plan.drawing_points.filter(point=>!assigned||assigned.has(point.code)||records.has(point.code)).map(point=>[point.code,point]));
   for (const code of records.keys()) if (!points.has(code)) points.set(code,{code});
@@ -164,12 +135,11 @@ function renderEquipmentChecklist(editor, preferredItem) {
   if(filter)filter.closest('label').hidden=points.size<=12;
   const keyword=(filter?.value||'').trim().toLowerCase();
   list.innerHTML=[...points.values()].filter(point=>allowed || records.has(point.code)).filter(point=>!keyword||[point.code,point.name,point.type,point.location,point.building].some(v=>String(v||'').toLowerCase().includes(keyword))).map(point=>{
-    const checked=records.has(point.code),status=records.get(point.code)||bulkStatus;
+    const checked=records.has(point.code),status=records.get(point.code)||'working';
     const label=[point.code,point.name,point.location].filter(Boolean).join(' · '),recorded=checked?equipmentRecordedCode(point,history,loggedAt):'';
     return `<div class="equipment-device-row"><label class="construction-item-check"><input type="checkbox" data-device-code value="${esc(point.code)}" ${checked?'checked':''} ${allowed?'':'disabled'}>${esc(label)}${recorded?`<small class="equipment-recorded-code" title="設備編號已修改，日誌進度改用新編號">（填報時 ${esc(recorded)}）</small>`:''}</label>
       <select data-device-status aria-label="${esc(point.code)} 本次進度" ${allowed && checked?'':'disabled'}>${Object.entries(equipmentStates).map(([key,text])=>`<option value="${key}" ${key===status?'selected':''}>${text}</option>`).join('')}</select></div>`;
   }).join('') || '<p>此工項未填報設備進度。</p>';
-  renderEquipmentBulkBar(editor);
 }
 function equipmentEntryValues(form) {
   const editor=form.querySelector('[data-equipment-editor]');
@@ -201,37 +171,15 @@ document.addEventListener('change',event=>{
   if (!editor || !equipmentDrafts.has(editor)) return;
   if (input.matches('[data-log-item]')) return renderEquipmentChecklist(editor,input.checked?input.value:undefined);
   if (input.matches('[data-equipment-item]')) return renderEquipmentChecklist(editor,input.value);
-  const draft=equipmentDrafts.get(editor),{allowed,byItem}=draft;
-  if (!allowed) return;
-  const records=byItem.get(editor.querySelector('[data-equipment-item]').value);
-  if (input.matches('[data-device-select-all]')) {
-    if (records) applyEquipmentBulk(records,equipmentListedCodes(editor),input.checked?'select':'clear',draft.bulkStatus);
-    return renderEquipmentChecklist(editor,editor.querySelector('[data-equipment-item]').value);
-  }
-  if (input.matches('[data-device-bulk-status]')) {
-    // 未勾選設備的進度選單同步顯示批次進度，勾選後即採用。
-    draft.bulkStatus=input.value;
-    for (const row of editor.querySelectorAll('.equipment-device-row')) if (!row.querySelector('[data-device-code]').checked) row.querySelector('[data-device-status]').value=draft.bulkStatus;
-    return;
-  }
   const row=input.closest('.equipment-device-row');
-  if (!row || !records) return;
+  if (!row) return;
+  const {allowed,byItem}=equipmentDrafts.get(editor);
+  if (!allowed) return;
   const box=row.querySelector('[data-device-code]'),status=row.querySelector('[data-device-status]');
+  const records=byItem.get(editor.querySelector('[data-equipment-item]').value);
   status.disabled=!box.checked;
   if (box.checked) records.set(box.value,status.value);
   else records.delete(box.value);
-  if (input===box) renderEquipmentBulkBar(editor);
-});
-document.addEventListener('click',event=>{
-  const button=event.target.closest('[data-device-bulk-apply]');
-  if(!button)return;
-  const editor=button.closest('[data-equipment-editor]'),draft=editor&&equipmentDrafts.get(editor);
-  if(!draft?.allowed)return;
-  const records=draft.byItem.get(editor.querySelector('[data-equipment-item]').value);
-  if(!records)return;
-  const changed=applyEquipmentBulk(records,equipmentListedCodes(editor),'status',draft.bulkStatus);
-  renderEquipmentChecklist(editor,editor.querySelector('[data-equipment-item]').value);
-  if(typeof showToast==='function')showToast(changed?`已將 ${changed} 台設備改為「${equipmentStates[draft.bulkStatus].replace(/^\S+\s/,'')}」。`:'已勾選的設備都已是此進度。');
 });
 
 document.addEventListener('input',event=>{

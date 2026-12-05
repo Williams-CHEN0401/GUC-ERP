@@ -1301,6 +1301,18 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     if(!uuid(payload.asset_id)||!Number.isInteger(payload.row_version)||!(payload.action==="update"||payload.action==="archive"))throw new Error("請重新讀取工程圖。");
     return rpc("manage_construction_drawing_v1",{p_actor_user_id:user!.id,p_asset_id:payload.asset_id,p_payload:payload});
   }
+  if(operation==="save_construction_equipment_progress"){
+    // 設備進度批次更新：每個主項目各建一篇進度日誌；權限、版本與每格檢查由資料庫函式在同一交易內完成。
+    const plans=payload.plans;
+    if(!user||!uuid(payload.project_id)||!uuid(payload.request_id)||!["work_log","drawing"].includes(text(payload.source))
+      ||(payload.source==="work_log"&&!uuid(payload.source_log_id))||(payload.source==="drawing"&&!date(payload.log_date))
+      ||!Array.isArray(plans)||plans.length<1||plans.length>50
+      ||plans.some((p:unknown)=>{const row=p as Row;return !row||typeof row!=="object"||!uuid(row.plan_id)||!Array.isArray(row.changes)||row.changes.length<1||row.changes.length>2000
+        ||(row.changes as unknown[]).some(c=>{const cell=c as Row;return !cell||typeof cell!=="object"||typeof cell.code!=="string"||!uuid(cell.item)||!["pending","working","done","na"].includes(text(cell.status))||(cell.before!==undefined&&cell.before!==null&&!["pending","working","done","na"].includes(text(cell.before)));});}))
+      throw new Error("請重新開啟設備進度視窗後再儲存。");
+    return rpc("save_construction_equipment_progress_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{request_id:payload.request_id,source:payload.source,source_log_id:payload.source_log_id??null,log_date:payload.log_date??null,
+      plans:plans.map((p:unknown)=>{const row=p as Row;return {plan_id:row.plan_id,changes:(row.changes as Row[]).map(c=>({code:c.code,item:c.item,status:c.status,...(c.before?{before:c.before}:{})}))};})}});
+  }
   if(operation==="import_construction_matrix"){
     if(!uuid(payload.plan_id)||!uuid(payload.request_id)||!Number.isInteger(payload.row_version))throw new Error("請重新核對施工規劃與匯入版本。");
     return rpc("import_construction_matrix_v1",{p_actor_user_id:user!.id,p_plan_id:payload.plan_id,p_payload:payload});

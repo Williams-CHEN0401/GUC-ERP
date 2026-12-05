@@ -16,17 +16,6 @@ test('old logs, multi-item logs and uncategorized logs retain their selections',
   assert.deepEqual([...ui.constructionItemIds({construction_item_id:'A',construction_item_ids:['A','B']})],['A','B']);
   assert.equal(ui.constructionItemIds({}).length,0);
 });
-test('bulk equipment progress selects, clears and sets status only for the listed devices',()=>{
-  const records=new Map([['A','done'],['X','working']]);
-  assert.equal(ui.applyEquipmentBulk(records,['A','B','C'],'select','working'),2);
-  assert.deepEqual([...records],[['A','done'],['X','working'],['B','working'],['C','working']]);
-  assert.equal(ui.applyEquipmentBulk(records,['A','B','C'],'status','done'),2);
-  assert.deepEqual(Object.fromEntries(records),{A:'done',X:'working',B:'done',C:'done'});
-  assert.equal(ui.applyEquipmentBulk(records,['B','Z'],'status','na'),1,'unchecked devices stay unchecked');
-  assert.equal(records.has('Z'),false);
-  assert.equal(ui.applyEquipmentBulk(records,['A','B','C'],'clear','done'),3);
-  assert.deepEqual([...records],[['X','working']],'devices outside the filtered list are untouched');
-});
 test('a matrix excludes non-applicable cells and links only authorized log IDs',()=>{
   const html=ui.equipmentMatrix({items:[{id:'i',title:'設備安裝'}],drawing_points:[{code:'A',location:'1F'},{code:'B',location:'1F'}],
     equipment_state:[{code:'A',item:'i',status:'done',log_id:'visible'},{code:'B',item:'i',status:'na'}]});

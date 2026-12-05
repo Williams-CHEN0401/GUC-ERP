@@ -169,8 +169,10 @@ function syncConstructionLogSelectors(initial=false){
  form.dataset.constructionPlanId=selected?.id||'';
  host.hidden=!plans.length;
  const required=!!log?.construction_plan_id,legacyUnclassified=!!log&&log.construction_plan_id===selected?.id&&!log.construction_item_id;
- host.innerHTML=`<label>施工規劃<select name="constructionPlanId" ${editable?'':'disabled'} ${required?'required':''}><option value="">${required?'請選擇施工規劃':'不指定施工規劃'}</option>${plans.map(p=>`<option value="${esc(p.id)}">${esc(p.construction_date)}｜${esc(p.content)}</option>`).join('')}</select></label>${items.length?`<fieldset data-items-required="${!legacyUnclassified}" class="span-2" ${editable?'':'disabled'}><legend>今日施作子項目（可複選）</legend>${items.map(i=>`<label class="construction-item-check"><input type="checkbox" data-log-item value="${esc(i.id)}" ${itemIds.includes(i.id)?'checked':''}>${esc(i.title)}${i.is_completed?'（已完成）':''}</label>`).join('')}</fieldset>`:''}${equipmentEntriesEditor(selected)}`;
- initEquipmentEditor(host,selected,entries,editable,preferredItem,{loggedAt:log&&selected?.id===log.construction_plan_id?log.created_at:null});
+ // 設備進度不在日誌表單填報：儲存日誌後以「設備施工進度批次更新」視窗填報（可跨主項目）；既有日誌已填報的設備進度僅供檢視並原樣保留。
+ const progressHint=selected?.drawing_points?.length&&items.length&&!entries.length?'<p class="form-sync-hint span-2">設備施工進度改在儲存日誌後填報：儲存後會詢問「是否勾選已完成的設備」，可一次設定本案各主項目、子項目的設備進度。</p>':'';
+ host.innerHTML=`<label>施工規劃<select name="constructionPlanId" ${editable?'':'disabled'} ${required?'required':''}><option value="">${required?'請選擇施工規劃':'不指定施工規劃'}</option>${plans.map(p=>`<option value="${esc(p.id)}">${esc(p.construction_date)}｜${esc(p.content)}</option>`).join('')}</select></label>${items.length?`<fieldset data-items-required="${!legacyUnclassified}" class="span-2" ${editable?'':'disabled'}><legend>今日施作子項目（可複選）</legend>${items.map(i=>`<label class="construction-item-check"><input type="checkbox" data-log-item value="${esc(i.id)}" ${itemIds.includes(i.id)?'checked':''}>${esc(i.title)}${i.is_completed?'（已完成）':''}</label>`).join('')}</fieldset>`:''}${entries.length?equipmentEntriesEditor(selected):progressHint}`;
+ initEquipmentEditor(host,selected,entries,false,preferredItem,{loggedAt:log&&selected?.id===log.construction_plan_id?log.created_at:null});
  form.elements.constructionPlanId.value=selected?.id||'';
 }
 document.addEventListener('change',event=>{

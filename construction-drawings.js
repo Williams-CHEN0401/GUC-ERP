@@ -709,7 +709,8 @@ async function showDrawingAnnotation(id) {
     if(!['image/jpeg','image/png','image/webp'].includes(blob.type.split(';')[0]))throw Error('點位檢視支援 JPG、PNG、WebP。');
     const src=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob);});
     if(view!==activeDrawingAnnotation || !host.isConnected)return;
-    host.innerHTML=`<div class="construction-drawing-toolbar drawing-viewer-toolbar"><h3>${esc(drawingTitle(row))}${drawingCategoryText(row)?`<small>${esc(drawingCategoryText(row))}</small>`:''}</h3>
+    const progressEditable=codes.length&&equipmentProgressRows(ctx.plans,new Set(codes)).length>0;
+    host.innerHTML=`<div class="construction-drawing-toolbar drawing-viewer-toolbar"><h3>${esc(drawingTitle(row))}${drawingCategoryText(row)?`<small>${esc(drawingCategoryText(row))}</small>`:''}</h3>${progressEditable?'<button type="button" class="outline" data-drawing-progress>更新本圖設備進度</button>':''}
         <div class="drawing-zoom-controls" role="group" aria-label="工程圖檢視"><button type="button" class="outline" data-drawing-zoom-out aria-label="縮小">－</button><output data-zoom-level>100%</output><button type="button" class="outline" data-drawing-zoom-in aria-label="放大">＋</button><button type="button" class="outline" data-drawing-fit>適應視窗</button><button type="button" class="outline" data-drawing-reset>重設視角</button><button type="button" class="outline" data-drawing-fullscreen>全螢幕</button><button type="button" class="outline" data-drawing-panel aria-expanded="true">設備清單</button><button type="button" class="outline" data-marker-close>收合工程圖</button></div></div>
       ${drawingLegend()}
       ${editable&&plan?.drawing_points?.length?drawingAssignPanel(row):''}
@@ -726,6 +727,31 @@ async function showDrawingAnnotation(id) {
   }catch(error){if(view===activeDrawingAnnotation){host.textContent='工程圖讀取失敗。';throw error;}}
 }
 
+// 以最新施工進度更新圖上標記與設備清單；同步工程圖資料中的進度，重新開啟工程圖時沿用。
+function applyDrawingProgress(view,plans){
+  const latestProgress=drawingProgressByCode(plans);
+  for(const element of view.host.querySelectorAll('[data-grid-code],[data-marker-code]')){
+    const device=element.dataset.gridCode||element.dataset.markerCode,key=latestProgress.get(device)||'pending';
+    element.dataset.pointState=key;
+    if(element.dataset.gridCode)element.querySelector('small').textContent=drawingProgressLabels[key];
+    else {element.title=device+' · '+drawingProgressLabels[key];element.setAttribute('aria-label',element.title);}
+  }
+  view.progress=latestProgress;
+  const fresh=new Map(plans.map(plan=>[plan.id,plan]));
+  for(const plan of constructionDrawingContext?.plans||[])if(fresh.has(plan.id))plan.equipment_state=fresh.get(plan.id).equipment_state;
+}
+// 工程圖的設備進度：設備註解「修改進度」只改該設備，工具列「更新本圖設備進度」列出本圖全部設備。
+async function openDrawingProgress(view,codes){
+  const projectId=constructionDrawingContext.project_id;
+  await openEquipmentProgressBatch({projectId,source:'drawing',codes,onSaved:async()=>{
+    if(activeDrawingAnnotation!==view)return;
+    const note=view.host.querySelector('.drawing-note');
+    if(note&&!note.hidden&&view.noteCode){await openMarkerNote(view,view.noteCode,view.notePos);return;}
+    const data=await apiRequest({method:'GET',scope:'construction_plans',projectId});
+    if(activeDrawingAnnotation===view)applyDrawingProgress(view,data.construction_plans||[]);
+  }});
+}
+
 async function openMarkerNote(view,code,pos){
   const seq=++view.lookup, note=view.host.querySelector('.drawing-note');
   note.hidden=false;note.textContent='正在讀取日誌進度…';
@@ -734,23 +760,19 @@ async function openMarkerNote(view,code,pos){
   note.classList.toggle('is-docked',docked);
   if(docked){note.style.left='';note.style.top='';note.classList.remove('above');}
   else{note.style.left=Math.min(pos.x*100,65)+'%';note.style.top=(pos.y*100)+'%';note.classList.toggle('above',pos.y>.55);}
+  view.noteCode=code;view.notePos=pos;
   try {
     const data=await apiRequest({method:'GET',scope:'construction_plans',projectId:constructionDrawingContext.project_id});
     if(activeDrawingAnnotation!==view||seq!==view.lookup)return;
-    const latestProgress=drawingProgressByCode(data.construction_plans||[]);
-    for(const element of view.host.querySelectorAll('[data-grid-code],[data-marker-code]')){
-      const device=element.dataset.gridCode||element.dataset.markerCode,key=latestProgress.get(device)||'pending';
-      element.dataset.pointState=key;
-      if(element.dataset.gridCode)element.querySelector('small').textContent=drawingProgressLabels[key];
-      else {element.title=device+' · '+drawingProgressLabels[key];element.setAttribute('aria-label',element.title);}
-    }
-    view.progress=latestProgress;
+    applyDrawingProgress(view,data.construction_plans||[]);
     const visible=(data.construction_plans||[]).filter(p=>p.drawing_points?.some(pt=>pt.code===code));
+    const editable=equipmentProgressRows(data.construction_plans||[],new Set([code])).length>0;
     const point=visible[0]?.drawing_points.find(pt=>pt.code===code)||{code};
     const places=drawingPlacements(code).filter(r=>r.id!==view.row?.id);
     const placeLine=view.row?(places.length?`<p class="drawing-note-places">也在：${places.map(r=>`<button type="button" class="link-button" data-drawing-default="${esc(r.id)}">${esc(drawingTitle(r))}</button>`).join('、')}</p>`:'')
       :`<p class="drawing-note-places">${places.length?`工程圖：${places.map(r=>`<button type="button" class="link-button" data-drawing-default="${esc(r.id)}">${esc(drawingTitle(r))}</button>`).join('、')}`:'尚未指定工程圖（待配置）'}</p>`;
     note.innerHTML=`<div><strong>${esc(code)}</strong> <button type="button" class="outline" data-note-close aria-label="關閉註解">×</button></div>${[point.name,point.type,point.model,point.location,point.building].filter(Boolean).length?`<p>${esc([point.name,point.type,point.model,point.location,point.building].filter(Boolean).join(' · '))}</p>`:''}${placeLine}`+
+      (editable?`<p><button type="button" class="outline" data-note-progress="${esc(code)}">修改進度</button></p>`:'')+
       visible.map(p=>`<strong>${esc(p.content)}</strong><ul>${(p.items||[]).filter(i=>itemAppliesTo(i,code,p)||(p.equipment_state||[]).some(e=>e.code===code&&e.item===i.id)).map(i=>{
         const record=(p.equipment_state||[]).find(e=>e.code===code&&e.item===i.id);
         return `<li>${esc(i.title)}　${esc(equipmentStates[record?.status]||'未填報')}${record?.log_date?`（${esc(record.log_date)}）`:''}</li>`;
@@ -848,6 +870,8 @@ document.addEventListener('click',async event=>{
       return;
     }
     const note=view.host.querySelector('.drawing-note');
+    const progress=event.target.closest('[data-note-progress],[data-drawing-progress]');
+    if(progress){await openDrawingProgress(view,progress.dataset.noteProgress?[progress.dataset.noteProgress]:view.codes);return;}
     if(event.target.closest('[data-note-close]')){view.lookup++;note.hidden=true;return;}
     if(event.target.closest('.drawing-note'))return;
     const cell=event.target.closest('[data-grid-code]');
