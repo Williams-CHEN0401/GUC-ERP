@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="廣播控制主機">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6b74"/><stop offset="1" stop-color="#2f3b42"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient></defs>
+  <path d="M10 82 18 54h60l8 28z" fill="url(#g)"/>
+  <rect x="24" y="60" width="6" height="5" rx="1" fill="#d5dde2"/><rect x="33" y="60" width="6" height="5" rx="1" fill="#d5dde2"/><rect x="42" y="60" width="6" height="5" rx="1" fill="#d5dde2"/><rect x="51" y="60" width="6" height="5" rx="1" fill="#d5dde2"/><rect x="60" y="60" width="6" height="5" rx="1" fill="#d5dde2"/><rect x="69" y="60" width="6" height="5" rx="1" fill="#d5dde2"/><rect x="22" y="70" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="32" y="70" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="42" y="70" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="52" y="70" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="62" y="70" width="7" height="5" rx="1" fill="#d5dde2"/><rect x="72" y="70" width="7" height="5" rx="1" fill="#d5dde2"/>
+  <rect x="70" y="59" width="6" height="6" rx="1" fill="#7ee0a8"/>
+  <path d="M38 54q-4-18 12-26" fill="none" stroke="#26323a" stroke-width="4" stroke-linecap="round"/>
+  <rect x="44" y="12" width="14" height="22" rx="7" fill="#3c4a52" transform="rotate(35 51 23)"/>
+  <path d="M47 15l9 10M45 20l8 9" stroke="#d5dde2" stroke-width="1.5" transform="rotate(0)"/>
+</svg>

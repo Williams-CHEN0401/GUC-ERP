@@ -27,6 +27,49 @@ function equipmentIconKey(text){
 }
 const EQUIPMENT_SVG_ICONS=new Set(['rack','ap','fiber','box']);
 function equipmentIconUrl(key){return key?`/assets/equipment-icons/${key}.${EQUIPMENT_SVG_ICONS.has(key)?'svg':'png'}`:'/assets/equipment-icons/default.svg';}
+// 設備類型圖示：每種設備類型各自一個圖示（/assets/equipment-icons/types），盡量不重複。
+// 只影響畫面上的設備圖示；承攬項目判斷、同步與昇位圖機櫃判斷仍用上方 equipmentIconKey 的分類，不受影響。
+// 依序比對，較具體的類型在前（例如「閃光喇叭」先於「喇叭」、「PoE 交換器」先於「交換器」、「壁掛式機櫃」先於「機櫃」）。
+const EQUIPMENT_TYPE_ICON_RULES=[
+  ['strobe-speaker',/(閃光喇叭|閃光揚聲|strobe)/],
+  ['amplifier',/(擴大機|擴音機|功放|amplifier|\bamp\b)/],
+  ['broadcast-controller',/(廣播.*(主機|控制)|broadcast.*(host|controller)|廣播盤)/],
+  ['speaker',/(喇叭|揚聲器|speaker|horn)/],
+  ['nvr',/(錄影主機|錄影機|\bnvr\b|\bdvr\b)/],
+  ['camera',/(攝影機|攝影|監視|camera|cctv|\bipc\b)/],
+  ['access-controller',/(門禁.*控制|access.*controller|門禁主機)/],
+  ['card-reader',/(讀卡|刷卡|卡機|card.?reader|門禁|投幣機)/],
+  ['sos-button',/((求救|緊急|sos).*(按鈕|按鍵|押扣|button)|緊急押扣)/],
+  ['sos-system',/(求救|緊急|\bsos\b|emergency)/],
+  ['intercom',/(對講|intercom|門口機)/],
+  ['phone',/(電話|話機|phone)/],
+  ['barrier',/(柵欄|栅栏|閘門|barrier|停車)/],
+  ['ap',/(無線基地台|無線網路|wi-?fi|\bap\b|access point)/],
+  ['fiber-box',/(光纖收容|光纖盒|光纖終端箱|fiber.*box)/],
+  ['fiber-panel',/(光纖|fiber|\bodf\b)/],
+  ['mdf',/(\bmdf\b|主配線架)/],
+  ['idf',/(\bidf\b|中間配線架)/],
+  ['patch-panel',/(配線架|patch.?panel)/],
+  ['poe-switch',/\bpoe\b/],
+  ['switch',/(交換器|集線器|switch|\bhub\b)/],
+  ['wall-rack',/(壁掛.*機櫃|wall.*(rack|cabinet))/],
+  ['rack',/(機櫃|rack|cabinet)/],
+  ['lv-room',/弱電機房/],
+  ['telecom-room',/(電信室|telecom)/],
+  ['server-room',/(機房|server.?room)/],
+  ['junction-box',/(接線箱|端子箱|配線箱|junction)/],
+  ['weak-box',/(弱電箱|\bbox\b)/],
+  ['network-device',/(網路|network|router|路由|佈線|布線|弱電)/],
+];
+// 只知道承攬項目（分類）時使用的代表圖示。
+const EQUIPMENT_CATEGORY_TYPE_ICON={monitoring:'camera',audio:'speaker',phone:'phone',network:'network-device',barrier:'barrier',emergency:'sos-button',access:'card-reader',rack:'rack',ap:'ap',fiber:'fiber-panel',box:'weak-box'};
+function equipmentTypeIconKey(text){
+  const value=String(text||'').toLocaleLowerCase('zh-Hant');if(!value.trim())return '';
+  for(const [key,pattern] of EQUIPMENT_TYPE_ICON_RULES)if(pattern.test(value))return key;
+  return EQUIPMENT_CATEGORY_TYPE_ICON[equipmentIconKey(value)]||'';
+}
+function equipmentTypeIconUrl(key){return `/assets/equipment-icons/types/${key||'default'}.svg`;}
+function equipmentDeviceIconUrl(type){return equipmentTypeIconUrl(equipmentTypeIconKey(type));}
 // 配線節點：機房、配線架、機櫃、弱電箱、交換器、控制器與主機（昇位圖中作為線路匯集點）。
 function isWiringNodeType(type){return /(機房|電信室|配線架|機櫃|rack|\bmdf\b|\bidf\b|弱電箱|接線箱|收容箱|交換器|switch|集線器|控制器|控制主機|錄影主機|\bnvr\b|主機)/i.test(String(type||''));}
 // 所屬樓層：優先使用清冊的「所屬樓層」，否則由設置區域辨識（例如「2F 走廊」「B1F」「RF」「屋頂」）。
@@ -43,7 +86,8 @@ function floorRank(floor){
 }
 // 優先順序：設備類型 → 工程圖的承攬內容（工程類型）→ 施工規劃標題 → 預設圖示。
 function equipmentIconFor(point,service,planTitle){
-  return equipmentIconUrl(equipmentIconKey(point?.type)||equipmentIconKey(service?`${service.code||''} ${service.name||''}`:'')||equipmentIconKey(planTitle));
+  const key=equipmentTypeIconKey(point?.type)||EQUIPMENT_CATEGORY_TYPE_ICON[equipmentIconKey(service?`${service.code||''} ${service.name||''}`:'')||equipmentIconKey(planTitle)];
+  return equipmentTypeIconUrl(key);
 }
 function equipmentLabel(point){return [point.code,point.name,point.type,point.location].filter(Boolean).join(' · ');}
 

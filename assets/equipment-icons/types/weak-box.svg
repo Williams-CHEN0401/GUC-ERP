@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="弱電箱">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6b74"/><stop offset="1" stop-color="#2f3b42"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient></defs>
+  <rect x="20" y="10" width="56" height="76" rx="4" fill="#d5dde2" stroke="#3c4a52" stroke-width="3"/>
+  <rect x="25" y="15" width="46" height="66" rx="2" fill="none" stroke="#3c4a52" stroke-width="1.5" opacity=".6"/>
+  <rect x="32" y="22" width="32" height="14" rx="2" fill="#4f8fc9"/><path d="M38 29h20" stroke="#f7f9fa" stroke-width="2.5" stroke-linecap="round"/>
+  <rect x="62" y="44" width="5" height="16" rx="2" fill="#3c4a52"/>
+  <rect x="32" y="64" width="22" height="2" rx="1" fill="#3c4a52" opacity=".7"/><rect x="32" y="68" width="22" height="2" rx="1" fill="#3c4a52" opacity=".7"/><rect x="32" y="72" width="22" height="2" rx="1" fill="#3c4a52" opacity=".7"/><rect x="32" y="76" width="22" height="2" rx="1" fill="#3c4a52" opacity=".7"/>
+</svg>

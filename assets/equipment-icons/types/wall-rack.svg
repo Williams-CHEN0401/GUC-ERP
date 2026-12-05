@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="壁掛式機櫃">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6b74"/><stop offset="1" stop-color="#2f3b42"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient></defs>
+  <rect x="6" y="8" width="10" height="80" fill="#3c4a52" opacity=".3"/><path d="M6 20l10-6M6 36l10-6M6 52l10-6M6 68l10-6M6 84l10-6" stroke="#3c4a52" stroke-width="1.5" opacity=".5"/>
+  <rect x="16" y="28" width="8" height="6" fill="#26323a"/><rect x="16" y="58" width="8" height="6" fill="#26323a"/>
+  <rect x="24" y="22" width="64" height="48" rx="5" fill="url(#g)"/>
+  <path d="M40 26h6" stroke="#d5dde2" stroke-width="2" stroke-linecap="round"/><path d="M50 26h6" stroke="#d5dde2" stroke-width="2" stroke-linecap="round"/><path d="M60 26h6" stroke="#d5dde2" stroke-width="2" stroke-linecap="round"/>
+  <rect x="29" y="32" width="54" height="33" rx="2" fill="#9fd3e8" opacity=".35"/>
+  <rect x="33" y="37" width="46" height="8" rx="1.5" fill="#d5dde2"/><circle cx="74" cy="41" r="1.8" fill="#7ee0a8"/>
+  <rect x="33" y="50" width="46" height="8" rx="1.5" fill="#d5dde2"/><circle cx="74" cy="54" r="1.8" fill="#7ee0a8"/>
+</svg>

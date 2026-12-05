@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="廣播喇叭">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6b74"/><stop offset="1" stop-color="#2f3b42"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient></defs>
+  <rect x="12" y="36" width="20" height="24" rx="4" fill="#26323a"/>
+  <path d="M30 40 72 18q10 30 0 60L30 56z" fill="url(#g)"/>
+  <ellipse cx="73" cy="48" rx="7" ry="29" fill="#d5dde2"/><ellipse cx="73" cy="48" rx="3" ry="18" fill="#3c4a52" opacity=".45"/>
+  <rect x="18" y="60" width="7" height="16" fill="#3c4a52"/><rect x="10" y="75" width="23" height="6" rx="2" fill="#26323a"/>
+</svg>
