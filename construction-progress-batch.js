@@ -25,14 +25,26 @@ function equipmentProgressRows(plans,codes=null){
   }
   return [...rows.values()];
 }
-// 目前顯示的格子：主項目篩選時只顯示該主項目的子項目。
-function progressVisibleCells(row,planFilter){return planFilter?row.cells.filter(cell=>cell.plan===planFilter):row.cells;}
+// 目前顯示的格子：主項目篩選時只顯示該主項目的子項目；子項目篩選時只顯示該子項目。
+// 沒有顯示格子的設備（不屬於篩選的主項目／子項目）不列出。
+function progressVisibleCells(row,planFilter,itemFilter=''){
+  return row.cells.filter(cell=>(!planFilter||cell.plan===planFilter)&&(!itemFilter||cell.item===itemFilter));
+}
+// 各主項目、子項目所屬的設備數（供篩選選單顯示）。
+function progressFilterCounts(rows){
+  const plans=new Map(),items=new Map();
+  for(const row of rows){
+    for(const plan of new Set(row.cells.map(cell=>cell.plan)))plans.set(plan,(plans.get(plan)||0)+1);
+    for(const item of new Set(row.cells.map(cell=>cell.item)))items.set(item,(items.get(item)||0)+1);
+  }
+  return {plans,items};
+}
 // 批次套用：target 為 all、plan:<id> 或 item:<id>；只作用於勾選設備目前顯示的格子。回傳設定的格數。
-function applyProgressBatch(rows,draft,codes,{target='all',status,planFilter=''}){
+function applyProgressBatch(rows,draft,codes,{target='all',status,planFilter='',itemFilter=''}){
   let count=0;
   for(const row of rows){
     if(!codes.has(row.code))continue;
-    for(const cell of progressVisibleCells(row,planFilter)){
+    for(const cell of progressVisibleCells(row,planFilter,itemFilter)){
       if(target!=='all'&&target!=='plan:'+cell.plan&&target!=='item:'+cell.item)continue;
       draft.set(cell.key,status);count++;
     }
@@ -64,6 +76,9 @@ async function openEquipmentProgressBatch(options){
   const plans=progressBatchPlans(data.construction_plans||[]);
   const rows=equipmentProgressRows(plans,codes?new Set(codes):null);
   if(!rows.length){showToast(plans.length?'這些設備沒有可填報進度的施工子項目。':'沒有可填報設備進度的施工主項目（需要填報日誌與完成子項目權限）。');onClose?.();return false;}
+  // 篩選選單只列出有設備的主項目與子項目，並顯示所屬設備數。
+  const counts=progressFilterCounts(rows),filterPlans=plans.filter(p=>counts.plans.has(p.id));
+  const itemPlan=new Map(filterPlans.flatMap(p=>p.items.map(i=>[i.id,p.id])));
   const draft=new Map(),selected=new Set(codes&&codes.length===1?codes:[]);
   let saving=false,saved=false;
   const dialog=document.createElement('dialog');
@@ -78,7 +93,8 @@ async function openEquipmentProgressBatch(options){
   dialog.innerHTML=`<header class="roster-head"><div><h2>設備施工進度批次更新</h2><p>${subtitle}</p></div><button type="button" class="roster-close" data-progress-close aria-label="關閉">×</button></header>
     <div class="roster-scroll">
       <div class="roster-top progress-top">${dateField}
-        <label>施工主項目<select data-progress-plan><option value="">全部主項目（${plans.length}）</option>${plans.map(p=>`<option value="${esc(p.id)}">${esc(p.content)}</option>`).join('')}</select></label>
+        <label>施工主項目<select data-progress-plan><option value="">全部主項目（${filterPlans.length}）</option>${filterPlans.map(p=>`<option value="${esc(p.id)}">${esc(p.content)}（${counts.plans.get(p.id)} 台）</option>`).join('')}</select></label>
+        <label>子項目<select data-progress-item></select></label>
         <label>搜尋設備<input type="search" data-progress-search placeholder="編號、名稱、類型、區域、建築物"></label>
         <label>顯示<select data-progress-show><option value="">全部設備</option><option value="open">尚未全部完成</option><option value="changed">本次已修改</option></select></label></div>
       <div class="roster-selection progress-bulk">
@@ -94,16 +110,26 @@ async function openEquipmentProgressBatch(options){
   document.body.append(dialog);
   const $=selector=>dialog.querySelector(selector);
   const planFilter=()=>$('[data-progress-plan]').value;
+  const itemFilter=()=>$('[data-progress-item]').value;
   const current=cell=>draft.get(cell.key)??cell.before;
   const listed=()=>{
-    const keyword=$('[data-progress-search]').value.trim().toLowerCase(),show=$('[data-progress-show]').value,plan=planFilter();
-    return rows.filter(row=>{const cells=progressVisibleCells(row,plan);if(!cells.length||!progressRowMatches(row,keyword))return false;
+    const keyword=$('[data-progress-search]').value.trim().toLowerCase(),show=$('[data-progress-show]').value,plan=planFilter(),item=itemFilter();
+    return rows.filter(row=>{const cells=progressVisibleCells(row,plan,item);if(!cells.length||!progressRowMatches(row,keyword))return false;
       if(show==='open')return cells.some(cell=>!['done','na'].includes(current(cell)));
       if(show==='changed')return cells.some(cell=>draft.has(cell.key)&&draft.get(cell.key)!==cell.before);
       return true;});
   };
+  // 子項目選單：選定主項目時只列該主項目的子項目，否則依主項目分組列出全部子項目。
+  const renderItems=()=>{
+    const plan=planFilter(),select=$('[data-progress-item]'),previous=select.value;
+    const options=p=>p.items.filter(i=>counts.items.has(i.id)).map(i=>`<option value="${esc(i.id)}">${esc(i.title)}（${counts.items.get(i.id)} 台）</option>`).join('');
+    select.innerHTML=`<option value="">全部子項目</option>${plan?options(filterPlans.find(p=>p.id===plan)||{items:[]})
+      :filterPlans.map(p=>`<optgroup label="${esc(p.content)}">${options(p)}</optgroup>`).join('')}`;
+    if([...select.options].some(o=>o.value===previous))select.value=previous;
+  };
   const renderTargets=()=>{
-    const plan=planFilter(),target=$('[data-progress-target]'),previous=target.value;
+    const plan=planFilter(),item=itemFilter(),target=$('[data-progress-target]'),previous=target.value;
+    if(item){target.innerHTML='<option value="all">勾選設備的此子項目</option>';return;}
     const groups=plans.filter(p=>!plan||p.id===plan).map(p=>`<optgroup label="${esc(p.content)}"><option value="plan:${esc(p.id)}">「${esc(p.content)}」全部子項目</option>${p.items.map(i=>`<option value="item:${esc(i.id)}">${esc(i.title)}</option>`).join('')}</optgroup>`).join('');
     target.innerHTML=`<option value="all">勾選設備${plan?'在此主項目':''}的全部子項目</option>${groups}`;
     if([...target.options].some(o=>o.value===previous))target.value=previous;
@@ -120,10 +146,10 @@ async function openEquipmentProgressBatch(options){
     $('[data-progress-apply]').disabled=!selected.size;
   };
   const render=()=>{
-    const plan=planFilter(),list=listed();
+    const plan=planFilter(),item=itemFilter(),list=listed();
     $('[data-progress-body]').innerHTML=list.map(row=>{
       const p=row.point,info=[p.name,p.type,p.location,p.building].filter(Boolean).join(' · ');
-      const cells=progressVisibleCells(row,plan).map(cell=>{
+      const cells=progressVisibleCells(row,plan,item).map(cell=>{
         const value=current(cell),changed=draft.has(cell.key)&&draft.get(cell.key)!==cell.before;
         return `<label class="progress-cell${changed?' is-changed':''}" data-state="${esc(value||'none')}"><span>${plans.length>1&&!plan?`<small>${esc(cell.planTitle)}</small>`:''}${esc(cell.itemTitle)}</span>
           <select data-progress-cell="${esc(cell.key)}" aria-label="${esc(row.code+' '+cell.planTitle+' '+cell.itemTitle)} 進度">${value?'':'<option value="" selected>未填報</option>'}${Object.entries(PROGRESS_BATCH_STATES).map(([k,v])=>`<option value="${k}" ${k===value?'selected':''}>${v}</option>`).join('')}</select></label>`;
@@ -143,7 +169,13 @@ async function openEquipmentProgressBatch(options){
   dialog.addEventListener('input',event=>{if(event.target.matches('[data-progress-search]'))render();});
   dialog.addEventListener('change',event=>{
     const t=event.target;
-    if(t.matches('[data-progress-plan]')){renderTargets();render();}
+    // 切換主項目時子項目篩選回到「全部子項目」（子項目只屬於一個主項目）。
+    if(t.matches('[data-progress-plan]')){$('[data-progress-item]').value='';renderItems();renderTargets();render();}
+    else if(t.matches('[data-progress-item]')){
+      // 未選主項目時直接選子項目：主項目跟著切換到該子項目所屬的主項目。
+      if(t.value&&!planFilter()){const value=t.value;$('[data-progress-plan]').value=itemPlan.get(value)||'';renderItems();t.value=value;}
+      renderTargets();render();
+    }
     else if(t.matches('[data-progress-show]'))render();
     else if(t.matches('[data-progress-all]')){for(const row of listed()){if(t.checked)selected.add(row.code);else selected.delete(row.code);}render();}
     else if(t.matches('[data-progress-row]')){if(t.checked)selected.add(t.value);else selected.delete(t.value);t.closest('tr').classList.toggle('is-selected',t.checked);renderSelection();}
@@ -159,7 +191,7 @@ async function openEquipmentProgressBatch(options){
     if(event.target.closest('[data-progress-close]')){close();return;}
     if(event.target.closest('[data-progress-apply]')){
       const target=$('[data-progress-target]').value,status=$('[data-progress-status]').value;
-      const count=applyProgressBatch(rows,draft,selected,{target,status,planFilter:planFilter()});
+      const count=applyProgressBatch(rows,draft,selected,{target,status,planFilter:planFilter(),itemFilter:itemFilter()});
       for(const row of rows)for(const cell of row.cells)if(draft.get(cell.key)===cell.before)draft.delete(cell.key);
       render();showToast(count?`已將 ${selected.size} 台設備的 ${count} 格設為「${PROGRESS_BATCH_STATES[status]}」，按「儲存設備進度」後生效。`:'勾選的設備沒有符合「套用到」的子項目。');
       return;
@@ -185,7 +217,7 @@ async function openEquipmentProgressBatch(options){
       onClose?.();
     }catch(error){saving=false;renderSummary();$('[data-progress-summary]').textContent=error.message;showToast(error.message,'設備進度未儲存');}
   });
-  renderTargets();render();dialog.showModal();
+  renderItems();renderTargets();render();dialog.showModal();
   return true;
 }
 
