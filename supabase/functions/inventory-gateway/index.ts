@@ -350,7 +350,7 @@ const OPERATION_MODULES:Record<string,string[]>={
  suppliers:["create_supplier","update_supplier","delete_supplier"],
  appointments:["upsert_customer_appointment"],
  projects:["save_project_material_estimate","create_project","create_erp_project","update_erp_project","delete_erp_project","create_work_assignment","update_work_assignment","cancel_work_assignment","complete_work_assignment","acknowledge_work_assignment","close_work_content"],
- inventory:["save_item_alias","import_item_aliases","bulk_update_inventory_items","create_product_category","update_product_category","delete_product_category","create_inventory_item","create_inventory_item_batch","update_inventory_item","delete_inventory_item","create_stock_adjustment"],
+ inventory:["save_item_alias","import_item_aliases","bulk_update_inventory_items","create_product_category","update_product_category","delete_product_category","create_inventory_item","create_inventory_item_batch","update_inventory_item","delete_inventory_item","create_stock_adjustment","create_storage_layout","create_storage_location","update_storage_location","delete_storage_location","update_storage_location_categories","create_storage_assignment","update_storage_assignment","delete_storage_assignment"],
  pickups:["create_pickup","create_pickup_batch","update_pickup","delete_pickups","update_pickup_document","delete_pickup_document"],
  purchases:["create_supplier_return","update_supplier_return","delete_supplier_return","create_site_return","update_site_return","delete_site_return","cancel_site_return","delete_stock_receipt_document","create_stock_receipt_document","update_stock_receipt_document","create_stock_receipt_batch","update_stock_receipt","delete_stock_receipts"],
  repairs:["upsert_repair_item","delete_repair_item"],
@@ -375,6 +375,76 @@ function operationPermission(operation:string,payload:Row):{module:string;action
   if(operation==="save_project_material_estimate")action="UPDATE";
   if(operation==="save_item_alias"&&payload.action==="deactivate")action="DELETE";
  return {module,action};
+}
+// 倉儲配置（倉庫／排／組／層、品項上架位置）：沿用 inventory 權限；SQL 端再次檢查權限、版本與層級規則。
+const STORAGE_OPERATIONS=new Set(["create_storage_layout","create_storage_location","update_storage_location","delete_storage_location","update_storage_location_categories","create_storage_assignment","update_storage_assignment","delete_storage_assignment"]);
+const storageCode=(value:unknown,label:string)=>{const code=text(value).toUpperCase();if(!/^[A-Z0-9]{1,10}$/.test(code))throw Error(`${label}限 1–10 個英文字母或數字。`);return code;};
+const storageVersion=(value:unknown)=>{const n=Number(value);if(!Number.isInteger(n)||n<1)throw Error("資料版本不正確，請重新載入。");return n;};
+const storageBool=(value:unknown,label:string)=>{if(value!==undefined&&typeof value!=="boolean")throw Error(`${label}格式不正確。`);return value===true;};
+function storageIds(value:unknown,min:number,max:number,label:string):string[] {
+ if(!Array.isArray(value))throw Error(`請選擇${label}。`);
+ const ids=value.map(uuid);
+ if(ids.some(id=>!id))throw Error(`${label}識別碼不正確，請重新載入。`);
+ const unique=[...new Set(ids as string[])];
+ if(unique.length<min||unique.length>max)throw Error(`${label}須選擇 ${min}–${max} 筆。`);
+ return unique;
+}
+function storageText(payload:Row,key:string,max:number,label:string,out:Row){
+ if(!Object.hasOwn(payload,key))return;
+ if(payload[key]!==null&&typeof payload[key]!=="string")throw Error(`${label}格式不正確。`);
+ const value=nullable(payload[key],max);if(value===null)throw Error(`${label}最多 ${max} 字。`);
+ out[key]=value;
+}
+function storageRequest(operation:string,payload:Row,actor:string):[string,Row] {
+ if(operation==="create_storage_layout"){
+  const rows=Array.isArray(payload.row_codes)?payload.row_codes.map(code=>storageCode(code,"排代碼")):[];
+  if(rows.length<1||rows.length>26||new Set(rows).size!==rows.length)throw Error("排代碼須為 1–26 個不重複的英文字母或數字。");
+  const bays=Number(payload.bays_per_row),tiers=Number(payload.tiers_per_bay);
+  if(!Number.isInteger(bays)||bays<1||bays>20||!Number.isInteger(tiers)||tiers<1||tiers>10)throw Error("每排組數須為 1–20，每組層數須為 1–10。");
+  const out:Row={warehouse_code:storageCode(payload.warehouse_code,"倉庫代碼"),row_codes:rows,bays_per_row:bays,tiers_per_bay:tiers};
+  storageText(payload,"warehouse_name",80,"倉庫名稱",out);
+  return ["generate_storage_layout_v1",{p_actor:actor,p_payload:out}];
+ }
+ if(operation==="create_storage_location"||operation==="update_storage_location"){
+  const out:Row={};
+  if(operation==="create_storage_location"){
+   const kind=text(payload.kind);
+   if(!["warehouse","row","bay","tier"].includes(kind))throw Error("請選擇位置層級。");
+   out.kind=kind;
+   if(kind!=="warehouse"){const parent=uuid(payload.parent_id);if(!parent)throw Error("找不到上層位置，請重新載入。");out.parent_id=parent;}
+   else if(text(payload.parent_id))throw Error("倉庫不可有上層位置。");
+   out.code=storageCode(payload.code,"位置代碼");
+  }else{
+   const id=uuid(payload.id);if(!id)throw Error("位置識別碼不正確，請重新載入。");
+   if(Object.hasOwn(payload,"kind")||Object.hasOwn(payload,"parent_id"))throw Error("位置的層級與上層不可變更。");
+   out.id=id;out.row_version=storageVersion(payload.row_version);
+   if(Object.hasOwn(payload,"code"))out.code=storageCode(payload.code,"位置代碼");
+   if(Object.hasOwn(payload,"is_active")){if(typeof payload.is_active!=="boolean")throw Error("啟用狀態格式不正確。");out.is_active=payload.is_active;}
+  }
+  storageText(payload,"name",80,"名稱",out);storageText(payload,"note",500,"備註",out);
+  if(payload.sort_order!==undefined&&payload.sort_order!==null&&payload.sort_order!==""){const n=Number(payload.sort_order);if(!Number.isInteger(n)||n<0||n>100000)throw Error("排序須為 0–100000 的整數。");out.sort_order=n;}
+  return ["save_storage_location_v1",{p_actor:actor,p_payload:out}];
+ }
+ if(operation==="delete_storage_location"||operation==="delete_storage_assignment"){
+  const id=uuid(payload.id);if(!id)throw Error("資料識別碼不正確，請重新載入。");
+  return [operation==="delete_storage_location"?"delete_storage_location_v1":"delete_storage_assignment_v1",{p_actor:actor,p_id:id,p_row_version:storageVersion(payload.row_version)}];
+ }
+ if(operation==="update_storage_location_categories"){
+  const mode=text(payload.mode)||"replace";
+  if(!["replace","add","remove"].includes(mode))throw Error("種類規劃操作不正確。");
+  return ["set_storage_location_categories_v1",{p_actor:actor,p_payload:{mode,location_ids:storageIds(payload.location_ids,1,200,"層"),category_ids:storageIds(payload.category_ids,mode==="replace"?0:1,30,"貨品種類")}}];
+ }
+ const out:Row={confirm_category_mismatch:storageBool(payload.confirm_category_mismatch,"確認種類不符"),is_primary:storageBool(payload.is_primary,"主要位置")};
+ storageText(payload,"note",200,"備註",out);
+ if(operation==="create_storage_assignment"){
+  const location=uuid(payload.location_id);if(!location)throw Error("請選擇要放入的層。");
+  out.location_id=location;out.inventory_item_ids=storageIds(payload.inventory_item_ids,1,20,"品項");
+ }else{
+  const id=uuid(payload.id);if(!id)throw Error("上架紀錄識別碼不正確，請重新載入。");
+  out.id=id;out.row_version=storageVersion(payload.row_version);
+  if(Object.hasOwn(payload,"location_id")){const location=uuid(payload.location_id);if(!location)throw Error("請選擇要移到的層。");out.location_id=location;}
+ }
+ return ["save_storage_assignment_v1",{p_actor:actor,p_payload:out}];
 }
 function requireOperation(user:AppUser|null,operation:string,payload:Row,legacyAllowed:Role[]): asserts user is AppUser {
  if(!user)throw new Error("請先以有效帳號登入。");
@@ -418,6 +488,7 @@ function authorizeRead(user:AppUser,params:URLSearchParams,siteRequest:boolean) 
  if(scope==="material_estimates"){if(entity||siteRequest)throw Error("不支援此預計用料查詢。");requirePermission(user,"reports");return;}
  if(!siteRequest&&scope==='worklogs'&&!entity&&!hasPermission(user,'worklogs')&&hasConstructionPermission(user,'construction_plans')&&hasConstructionPermission(user,'construction_logs'))return;
  if(scope==="item_aliases"){if(entity||siteRequest)throw Error("不支援此品項對照查詢。");if(!["inventory","purchases","pickups"].some(module=>hasPermission(user,module)))throw Error("沒有品項對照查詢權限。");return;}
+ if(scope==="inventory_storage"){if(entity||siteRequest)throw Error("不支援此倉儲配置查詢。");if(!["inventory","purchases","pickups"].some(module=>hasPermission(user,module)))throw Error("沒有倉儲配置查看權限。");if(params.get("history_id"))requirePermission(user,"inventory");return;}
   if(scope==="assignment_management"){if(entity)throw new Error("不支援其他資料查詢。");requirePermission(user,"appointments");requirePermission(user,"projects");return;}
  if(["receipt_supplier_items","receipt_delivery_options"].includes(scope)){if(entity)throw Error("不支援其他資料查詢。");if(siteRequest)requirePermission(user,"site");requirePermission(user,"purchases");return;}
  if(scope==="site_returns"){if(params.has("entity"))throw Error("案場餘料入庫不支援其他資料查詢。");if(siteRequest)requirePermission(user,"site");requirePermission(user,"purchases");return;}
@@ -476,14 +547,20 @@ async function restrictedSnapshot(user:AppUser,scopeName:string,optionsOnly=fals
  if(scopeName==="transactions"&&!hasPermission(user,"purchases")){
   requirePermission(user,"pickups");
   const data=await scopedSnapshot(user,"materials",optionsOnly);
-  return {...data,scope:scopeName,categories:await getAll(datasets.categories.path),receipts:[],suppliers:[]};
+  return withStorageSnapshot(user,{...data,scope:scopeName,categories:await getAll(datasets.categories.path),receipts:[],suppliers:[]},optionsOnly);
  }
  if(scopeName==="transactions"&&!hasPermission(user,"pickups")){
   requirePermission(user,"purchases");
   const [receipts,customers,suppliers,items,categories]=await Promise.all([getAll(datasets.receipts.path),getAll(datasets.customers.path),getAll(datasets.suppliers.path),getAll("inventory_items?select=id,inventory_code,category_id,item_name,brand,model,unit&order=inventory_code.asc"),getAll(datasets.categories.path)]);
-  return {scope:scopeName,receipts,customers,customer_departments:await customerDepartmentRows(customers),customer_categories:await getAll(datasets.customer_categories.path),suppliers,items,categories,pickups:[],projects:[],current_user:publicUser(user),errors:[]};
+  return withStorageSnapshot(user,{scope:scopeName,receipts,customers,customer_departments:await customerDepartmentRows(customers),customer_categories:await getAll(datasets.customer_categories.path),suppliers,items,categories,pickups:[],projects:[],current_user:publicUser(user),errors:[]},optionsOnly);
  }
  return null;
+}
+// 取貨或進貨人員的受限快照也附上倉儲配置（唯讀），供單據位置提示與唯讀配置圖使用；讀取失敗只列入 errors。
+async function withStorageSnapshot(user:AppUser,snapshot:Row,optionsOnly:boolean):Promise<Row> {
+ if(optionsOnly)return snapshot;
+ try{return {...snapshot,inventory_storage:await rpc("inventory_storage_read_v1",{p_actor:user.id,p_filters:{}})};}
+ catch(error){return {...snapshot,errors:[...(Array.isArray(snapshot.errors)?snapshot.errors:[]),{dataset:"inventory_storage",message:error instanceof Error?error.message:"資料載入失敗。"}]};}
 }
 
 const publicUser = (user: AppUser | null) => user ? { id:user.id, username: user.username, display_name: user.display_name, role: user.role, role_name:user.role_name, project_scoped:user.project_scoped===true, permissions:user.permissions, website_access:user.website_access, private_access:privatePublicState() } : null;
@@ -640,7 +717,7 @@ async function scopedSnapshot(user: AppUser, scopeName: string, optionsOnly = fa
   if(scopeName === "appointments")return appointmentSnapshot(user);
   if(scopeName === "dashboard")return dashboardSnapshot(user);
   let names = scopes[scopeName];
-  if(["inventory","transactions"].includes(scopeName)&&names)names=[...names,"item_aliases"];
+  if(["inventory","transactions"].includes(scopeName)&&names)names=[...names,"item_aliases","inventory_storage"];
   if(scopeName==="crm"&&user.permissions&&user.role!=="admin")names=[...new Set([...(hasPermission(user,"customers")?["customers","contract_service_types","customer_contract_services"]:[]),...(hasPermission(user,"projects")?["customers","projects","project_workers","site_workers"]:[]),...(hasPermission(user,"suppliers")?["suppliers"]:[])])];
   if (!names) throw new Error("不支援的資料載入範圍。");
   if(!scopeName.startsWith("site")&&names.includes("customers"))names=[...new Set([...names,"customer_categories","customer_departments"])];
@@ -653,6 +730,7 @@ async function scopedSnapshot(user: AppUser, scopeName: string, optionsOnly = fa
     if(scopedData&&name==="customer_departments")return [name,await customerDepartmentRows(scopedData.customers)] as const;
     if(scopedData&&protectedDatasets.includes(name))return [name,scopedData[name]||[]] as const;
     if(name==="item_aliases")return [name,((await rpc("item_aliases_read_v1",{p_actor:user.id,p_filters:{integration:true}})) as Row).records] as const;
+    if(name==="inventory_storage")return [name,await rpc("inventory_storage_read_v1",{p_actor:user.id,p_filters:{}})] as const;
     const definition = datasets[name];
     if(name==="accounts"&&user.permissions&&!hasPermission(user,"users"))return [name,[]] as const;
     if (definition.adminOnly && user.role !== "admin" && !(["accounts","app_roles"].includes(name)&&user.permissions&&hasPermission(user,"users"))) return [name, []] as const;
@@ -1556,6 +1634,7 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
   if(operation === "save_project_material_estimate"){requireOperation(user,operation,payload,["admin","operator"]);return rpc("save_project_material_estimate_v1",{p_actor_user_id:user.id,p_payload:payload});}
   if(operation === "save_item_alias"){requireOperation(user,operation,payload,["admin"]);return rpc("save_item_alias_v1",{p_actor:user.id,p_payload:payload});}
   if(operation === "import_item_aliases"){requireOperation(user,operation,payload,["admin"]);return rpc("import_item_aliases_v1",{p_actor:user.id,p_rows:payload.rows});}
+  if(STORAGE_OPERATIONS.has(operation)){requireOperation(user,operation,payload,["admin"]);const [fn,args]=storageRequest(operation,payload,user.id);return rpc(fn,args);}
   if (operation === "create_inventory_item") { requireOperation(user,operation,payload,["admin"]); const category_id=uuid(payload.category_id),brand=limited(payload.brand,120),item_name=limited(payload.item_name,200),unit=limited(payload.unit,30),model=nullable(payload.model,120),opening_quantity=nonNegative(payload.opening_quantity); if (!category_id||!brand||!item_name||!unit||model===null||opening_quantity===null) throw new Error("請完整填寫品項資料，期初庫存不可小於 0。"); const result=await rpc("create_inventory_items_batch_v1",{p_rows:[{category_id,model:model||null,brand,item_name,unit,opening_quantity,opening_meters:openingMeters(payload.opening_meters),meters_per_unit:cableMeters(payload.meters_per_unit)}],p_actor:actor}) as Row[];return result[0]; }
   if (operation === "create_inventory_item_batch") { requireOperation(user,operation,payload,["admin"]); if(!Array.isArray(payload.rows)||payload.rows.length<1||payload.rows.length>20) throw new Error("每次必須建立 1 至 20 筆品項。"); const rows=payload.rows.map((value,index)=>{ if(!value||typeof value!=="object"||Array.isArray(value)) throw new Error(`第 ${index+1} 筆品項格式不正確。`); const row=value as Row,category_id=uuid(row.category_id),brand=limited(row.brand,120),item_name=limited(row.item_name,200),unit=limited(row.unit,30),model=nullable(row.model,120),opening_quantity=nonNegative(row.opening_quantity); if(!category_id||!brand||!item_name||!unit||model===null||opening_quantity===null||!Number.isInteger(opening_quantity)) throw new Error(`第 ${index+1} 筆品項資料不完整，期初庫存須為 0 以上整數。`); return {category_id,brand,item_name,unit,model:model||null,opening_quantity,opening_meters:openingMeters(row.opening_meters),meters_per_unit:cableMeters(row.meters_per_unit)}; }); const keys=rows.map(row=>[row.category_id,row.item_name,row.brand,row.model||""].map(value=>String(value).trim().toLocaleLowerCase("zh-Hant")).join("|")); if(new Set(keys).size!==keys.length) throw new Error("同一批次中有重複品項，請檢查種類、名稱、品牌與型號。"); return rpc("create_inventory_items_batch_v1",{p_rows:rows,p_actor:actor}); }
   if (operation === "update_inventory_item" && payload.units_only === true) {
@@ -2129,13 +2208,14 @@ function redactAuditValue(value: unknown, depth=0): unknown {
   if(typeof value==="string")return value.replace(/Bearer\s+\S+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:password|token|secret|密碼)\s*[:=]\s*[^\s,;]+/gi,"[已遮蔽]");
   return value;
 }
-const AUDIT_ENTITIES:Record<string,string[]>={"customers":["customer_departments","customer_categories","customers","customer_contacts","customer_contract_services","contract_service_types"],"projects":["project_material_estimates","project","projects","project_workers","construction_plans","construction_plan_items","construction_plan_assignees","construction_details","maintenance_details","project_costs"],"assignments":["work_assignment","work_assignments"],"worklogs":["site_work_logs","site_work_log_workers","site_assets","attachments","work_log_access_requests"],"repairs":["repair_items","repair_item","maintenance_events","maintenance_event_equipment","maintenance_event_workers","maintenance_event_result"],"phone":["phone_systems","phone_extensions","phone_terminal_points","phone_terminal_import_logs","phone_system_credentials","phone_terminal_versions"],"monitoring":["sites","site_devices","site_device_credentials","monitoring_device_imports","access_device_imports","site_spreadsheet_imports","site_spreadsheet_templates"],"inventory":["supplier_item_aliases","inventory_item","inventory_items","product_categories","stock_adjustment","stock_adjustments","suppliers","bulk_update_batches","bulk_update_batch_items"],"transactions":["stock_receipt","stock_receipts","stock_receipt_customers","stock_transaction_documents","pickup_record","pickup_records","supplier_return_documents","supplier_return_lines","supplier_return_customers","site_return_documents","site_return_lines"],"accounts":["app_user","app_users","session","app_roles","role_permissions","project_access","erp_private_access"],"accounting":["accounting_material_prices","accounting_worker_wages","supplier_payment_terms","accounting_payroll","accounting_payables"],"performance":["performance_access","performance_reviews","performance_periods","performance_templates","performance_shared_tasks"],"system":["system_operation","system_backup"]};
+const AUDIT_ENTITIES:Record<string,string[]>={"customers":["customer_departments","customer_categories","customers","customer_contacts","customer_contract_services","contract_service_types"],"projects":["project_material_estimates","project","projects","project_workers","construction_plans","construction_plan_items","construction_plan_assignees","construction_details","maintenance_details","project_costs"],"assignments":["work_assignment","work_assignments"],"worklogs":["site_work_logs","site_work_log_workers","site_assets","attachments","work_log_access_requests"],"repairs":["repair_items","repair_item","maintenance_events","maintenance_event_equipment","maintenance_event_workers","maintenance_event_result"],"phone":["phone_systems","phone_extensions","phone_terminal_points","phone_terminal_import_logs","phone_system_credentials","phone_terminal_versions"],"monitoring":["sites","site_devices","site_device_credentials","monitoring_device_imports","access_device_imports","site_spreadsheet_imports","site_spreadsheet_templates"],"inventory":["supplier_item_aliases","inventory_item","inventory_items","product_categories","stock_adjustment","stock_adjustments","suppliers","bulk_update_batches","bulk_update_batch_items","inventory_storage_locations","inventory_storage_location_categories","inventory_storage_assignments"],"transactions":["stock_receipt","stock_receipts","stock_receipt_customers","stock_transaction_documents","pickup_record","pickup_records","supplier_return_documents","supplier_return_lines","supplier_return_customers","site_return_documents","site_return_lines"],"accounts":["app_user","app_users","session","app_roles","role_permissions","project_access","erp_private_access"],"accounting":["accounting_material_prices","accounting_worker_wages","supplier_payment_terms","accounting_payroll","accounting_payables"],"performance":["performance_access","performance_reviews","performance_periods","performance_templates","performance_shared_tasks"],"system":["system_operation","system_backup"]};
 // Metadata only: never persist submitted passwords, salary values or request bodies.
 function auditOperation(operation:string,payload:Row){
  const needed=operationPermission(operation,payload),module=needed?.module||"";
  const types:Record<string,string>={users:"app_users",settings:"app_roles",customers:"customers",suppliers:"suppliers",appointments:"work_assignments",projects:"project",inventory:"inventory_item",pickups:"pickup_record",purchases:"stock_receipt",repairs:"repair_items",phone:"phone_extensions",credentials:"phone_system_credentials",monitoring:"site_devices",monitoring_import:"monitoring_device_imports",history:"maintenance_events",worklogs:"site_work_logs",equipment:"site_devices",backup:"system_backup"};
  let entityType=types[module]||"system_operation";
   if(operation.includes("item_alias"))entityType="supplier_item_aliases";
+  if(STORAGE_OPERATIONS.has(operation))entityType=operation.includes("assignment")?"inventory_storage_assignments":operation.includes("categories")?"inventory_storage_location_categories":"inventory_storage_locations";
  if(/supplier_return/.test(operation))entityType="supplier_return_documents";
  else if(/site_return/.test(operation))entityType="site_return_documents";
  else if(/construction/.test(operation))entityType="construction_plans";
@@ -2403,6 +2483,7 @@ async function handleRequest(request: Request) {
         return json({scope:"performance",performance:result,current_user:publicUser(user),errors:[]});
       }
       authorizeRead(user,params,request.headers.get("x-guc-system")==="site");
+      if(params.get("scope")==="inventory_storage"){const history=params.get("history_id");if(history&&!uuid(history))throw Error("位置識別碼不正確。");return json({inventory_storage:await rpc("inventory_storage_read_v1",{p_actor:user.id,p_filters:history?{history_id:history}:{}}),current_user:publicUser(user)});}
       if(params.get("scope")==="item_aliases")return json(await rpc("item_aliases_read_v1",{p_actor:user.id,p_filters:{q:params.get("q")||"",supplier_id:params.get("supplier_id")||"",status:params.get("status")||"",history_id:params.get("history_id")||null,export:params.get("export")==="1"}}));
       if(params.get("scope")==="system_backup_authorization")return json({current_user:publicUser(user),authorized:true,action:params.get("action"),capabilities:{view:hasPermission(user,"system_backups","VIEW"),create:hasPermission(user,"system_backups","CREATE"),restore:hasPermission(user,"system_backups","UPDATE")}});
       if(params.get("entity")!=="shared_work_log")params.forEach(value=>assertPrivatePayload(value));
