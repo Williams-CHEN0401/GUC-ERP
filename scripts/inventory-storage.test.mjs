@@ -258,6 +258,22 @@ test('item detail lists every location with the primary mark, notes and inactive
  assert.doesNotMatch(c.storageItemDetailHtml(index,{id:'none',stockStatus:'inactive'}),/data-storage-place/);
 });
 
+test('storage stock text adds cable loose metres, and the empty-shelf hint needs both units at zero',()=>{
+ const c=frontendContext(sampleStorage());
+ assert.equal(c.storageStockText({quantity:5,unit:'台'}),'5 台');
+ assert.equal(c.storageStockText({quantity:5,unit:'台',looseMeters:0}),'5 台','items without loose metres read the same as before');
+ assert.equal(c.storageStockText({quantity:0,unit:'箱',looseMeters:120}),'0 箱＋散料 120 米');
+ assert.equal(c.storageStockText({quantity:2,unit:'箱',looseMeters:12.25}),'2 箱＋散料 12.25 米');
+ assert.equal(c.storageStockText({quantity:3,unit:''}),'3');
+ assert.equal(c.storageOutOfStock({quantity:0,unit:'台'}),true);
+ assert.equal(c.storageOutOfStock({quantity:0,unit:'箱',looseMeters:0}),true);
+ assert.equal(c.storageOutOfStock({quantity:0,unit:'箱',looseMeters:120}),false,'a cable with only loose metres left is still on the shelf');
+ assert.equal(c.storageOutOfStock({quantity:1,unit:'箱'}),false);
+ assert.equal(c.storageOutOfStock(undefined),false);
+ for(const pattern of [/｜庫存 \$\{esc\(storageStockText\(i\)\)\}<\/small><\/span>\$\{canPlace\?/,/｜庫存 \$\{esc\(storageStockText\(i\)\)\}\$\{where\?/,/<div class="storage-item-qty">\$\{it\?esc\(storageStockText\(it\)\):''\}<\/div>/,/\$\{storageOutOfStock\(it\)\?'<span class="storage-tag is-inactive">架上應已無貨，可移除位置<\/span>':''\}/])assert.match(frontend,pattern);
+ assert.doesNotMatch(frontend,/esc\(i\.quantity\)|esc\(it\.quantity\)|Number\(it\.quantity\)===0/,'unassigned list, tier panel and assign dialog all use the shared stock text');
+});
+
 function fakeNode(extra={}){const node={dataset:{},attributes:{},innerHTML:'',hidden:false,setAttribute(name,value){this.attributes[name]=value;},...extra};return node;}
 test('delivery dialog and item modal blocks are inserted once, refreshed in place and hidden without data',()=>{
  const c=frontendContext(sampleStorage()),receiptSource=read('../receipt-documents.js');
