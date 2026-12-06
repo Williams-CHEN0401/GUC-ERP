@@ -23,6 +23,7 @@ function storageIndex(raw){
 }
 function storageActive(location){return !!location&&location.effective_active!==false&&location.is_active!==false;}
 function storageAncestors(index,id){const out=[];let l=index.byId.get(id);while(l){out.unshift(l);l=l.parent_id?index.byId.get(l.parent_id):null;}return out;}
+function storageCrumbText(index,id){return storageAncestors(index,id).map(l=>l.kind==='warehouse'?(l.name||l.code+' 倉庫'):l.kind==='row'?`${l.code} 排`:l.kind==='bay'?`第 ${l.code} 組`:`第 ${l.code} 層`).join(' › ');}
 function storageSubtree(index,id){const out=[],walk=l=>{out.push(l);index.kids(l.id).forEach(walk);},root=index.byId.get(id);if(root)walk(root);return out;}
 function storageTiersUnder(index,id){return storageSubtree(index,id).filter(l=>l.kind==='tier');}
 function storageCategoryTone(id){let h=0;for(const c of String(id||''))h=(h*31+c.charCodeAt(0))>>>0;return h%STORAGE_PALETTE.length;}
@@ -82,19 +83,43 @@ function storageSearch(index,items,query,aliasTerms=()=>[]){
 const storageCache={source:undefined,index:storageIndex(null)};
 function storageCurrentIndex(){if(storageCache.source!==state.inventoryStorage){storageCache.source=state.inventoryStorage;storageCache.index=storageIndex(state.inventoryStorage);}return storageCache.index;}
 function storageInventoryText(itemId){const index=storageCurrentIndex(),list=index.of(itemId);return list.length?index.path(list[0].location_id)+(list.length>1?` +${list.length-1}`:''):'未上架';}
+// 「指定位置」捷徑只給啟用中的品項，而且要有庫存新增權限並已建立倉庫（與倉儲配置的「未上架」清單相同）。
+function storageCanPlace(index,item){return !!item&&item.stockStatus==='active'&&!!index.data.permissions.create&&index.kids('').length>0;}
 // 即時庫存「存放位置」欄：主要位置代碼（有其他位置時加上 +N），點一下切到倉儲配置並開啟該層。
 function storageInventoryCell(item){
  if(!state.inventoryStorage)return '<small class="storage-muted">—</small>';
  const index=storageCurrentIndex(),list=index.of(item.id);
- if(!list.length)return item.stockStatus==='active'&&index.data.permissions.create&&index.kids('').length?`<button type="button" class="storage-cell-link is-empty" data-storage-place="${esc(item.id)}" title="指定位置">未上架</button>`:'<small class="storage-muted">未上架</small>';
+ if(!list.length)return storageCanPlace(index,item)?`<button type="button" class="storage-cell-link is-empty" data-storage-place="${esc(item.id)}" title="指定位置">未上架</button>`:'<small class="storage-muted">未上架</small>';
  const first=list[0];
  return `<button type="button" class="storage-cell-link" data-storage-jump="${esc(first.location_id)}" title="${esc(list.map(a=>index.path(a.location_id)+(a.is_primary?'（主要）':'')).join('、'))}">${esc(index.path(first.location_id))}</button>${list.length>1?`<small class="storage-muted"> +${list.length-1}</small>`:''}`;
 }
-function storageHintHtml(index,itemId,prefix){
+// place：沒有位置時，在「尚未指定位置」後面加上「指定位置」捷徑（呼叫端先確認 storageCanPlace）。
+function storageHintHtml(index,itemId,prefix,{place=false}={}){
  const list=index.of(itemId);
- if(!list.length)return `<small class="storage-hint-line">${esc(prefix)}：尚未指定位置</small>`;
+ if(!list.length)return `<small class="storage-hint-line">${esc(prefix)}：尚未指定位置${place?`　<button type="button" class="storage-link" data-storage-place="${esc(itemId)}">指定位置</button>`:''}</small>`;
  return `<small class="storage-hint-line">${esc(prefix)}：${list.map(a=>`<button type="button" class="storage-link" data-storage-open="${esc(a.location_id)}">${esc(index.path(a.location_id))}</button>${a.is_primary&&list.length>1?'（主要位置）':''}`).join('、')}</small>`;
 }
+// 「確認送達公司」視窗：進貨單每個品項（同品項多列合併）一列，顯示數量與建議上架位置，做法同進貨單明細的位置提示。
+function storageReceiptDeliveryHtml(index,lines,findItem){
+ const groups=new Map();
+ for(const line of lines){if(!line?.itemId)continue;if(!groups.has(line.itemId))groups.set(line.itemId,[]);groups.get(line.itemId).push(line);}
+ if(!groups.size)return '';
+ const amount=(list,it)=>{const sums=new Map();for(const line of list){const unit=line.quantityUnit==='meter'?'米':(it?.unit||line.packageUnitSnapshot||'');sums.set(unit,(sums.get(unit)||0)+(Number(line.quantity)||0));}return [...sums].map(([unit,sum])=>`${Math.round(sum*100)/100}${unit?' '+unit:''}`).join('＋');};
+ let missing=0;
+ const rows=[...groups].map(([itemId,list])=>{
+  const it=findItem(itemId),placed=index.of(itemId).length>0;if(!placed)missing++;
+  return `<li><span class="storage-delivery-item"><span class="storage-code">${esc(it?.code||'—')}</span> ${esc(it?.name||'已刪除的品項')}</span><span class="storage-delivery-qty">${esc(amount(list,it))}</span>${storageHintHtml(index,itemId,'建議上架',{place:!placed&&storageCanPlace(index,it)})}</li>`;
+ }).join('');
+ return `<h3>送達公司後的上架位置</h3><p class="storage-hint">${missing?`${missing} 個品項尚未指定位置。`:`${groups.size} 個品項都已指定位置。`}點位置代碼可查看倉儲配置；確認送達不會改變位置資料。</p><ul>${rows}</ul>`;
+}
+// 品項明細（即時庫存點開的「修改品項」視窗）：列出全部位置，主要位置排第一並標示，附上各位置備註與停用提示。
+function storageItemDetailHtml(index,item){
+ const list=index.of(item.id);
+ const rows=list.map(a=>{const l=index.byId.get(a.location_id);return `<li><button type="button" class="storage-cell-link" data-storage-jump="${esc(a.location_id)}" title="切到倉儲配置並開啟此層">${esc(index.path(a.location_id)||'已刪除的位置')}</button>${a.is_primary?'<span class="storage-tag is-primary">★主要位置</span>':''}${l&&!storageActive(l)?'<span class="storage-tag is-inactive">位置已停用，請移架</span>':''}<small>${esc(storageCrumbText(index,a.location_id))}</small>${a.note?`<small class="storage-item-detail-note">備註：${esc(a.note)}</small>`:''}</li>`;}).join('');
+ return `<div class="storage-item-detail-head"><b>存放位置（${list.length}）</b></div>${rows?`<ul>${rows}</ul>`:`<p class="storage-hint">尚未指定位置（未上架）。${storageCanPlace(index,item)?`<button type="button" class="storage-link" data-storage-place="${esc(item.id)}">指定位置</button>`:''}</p>`}<p class="storage-hint">點位置代碼會切到「倉儲配置」並開啟該層；數量為即時庫存總數，不是各位置數量。</p>`;
+}
+// 修改中的表單內容（離開視窗前比對是否有未儲存的修改）。
+function storageFormSignature(form){return new URLSearchParams(new FormData(form)).toString();}
 // 取貨、進貨、退貨單明細：選好品項後在下方顯示位置（做法與品名對照提示相同，不改動表單值）。
 function refreshTransactionStorageLabels(){
  const form=document.querySelector('#modalForm');if(!form)return;
@@ -118,6 +143,28 @@ function refreshAdjustStorageHint(){
  if(output.innerHTML!==html)output.innerHTML=html;
  output.hidden=!html;
 }
+// 「確認送達公司」視窗（receipt-delivery.js 開啟時與倉儲資料更新後呼叫）：在送達選擇上方列出各品項的建議上架位置。
+function refreshReceiptDeliveryStorage(){
+ const dialog=document.querySelector('#receiptDeliveryDialog');if(!dialog)return;
+ const id=dialog.dataset.documentId||'',lines=id&&state.inventoryStorage&&typeof receiptDocumentRows==='function'?receiptDocumentRows(id,'receipt'):[];
+ const html=storageReceiptDeliveryHtml(storageCurrentIndex(),typeof validReceiptLine==='function'?lines.filter(validReceiptLine):lines,itemId=>byId(state.inventory||[],itemId));
+ let output=dialog.querySelector('[data-delivery-storage]');
+ if(!output&&!html)return;
+ if(!output){output=document.createElement('section');output.dataset.deliveryStorage='';output.className='receipt-delivery-storage';output.setAttribute('aria-label','送達公司後的上架位置');output.setAttribute('aria-live','polite');const form=dialog.querySelector('form');form?form.before(output):dialog.append(output);}
+ if(output.innerHTML!==html)output.innerHTML=html;
+ output.hidden=!html;
+}
+// 品項明細（修改品項視窗）：在儲存按鈕上方加入「存放位置」區塊；位置區塊只有按鈕，不影響表單送出的欄位。
+function refreshItemModalStorage(){
+ const modal=document.querySelector('#simpleModal'),form=document.querySelector('#modalForm');if(!modal||!form)return;
+ const item=modal.dataset.type==='itemModal'&&state.inventoryStorage?byId(state.inventory||[],modal.dataset.id):null;
+ const html=item?storageItemDetailHtml(storageCurrentIndex(),item):'';
+ let output=form.querySelector('[data-item-storage]');
+ if(!output&&!html)return;
+ if(!output){output=document.createElement('section');output.dataset.itemStorage='';output.className='span-2 storage-item-detail';output.setAttribute('aria-label','存放位置');const submit=form.querySelector(':scope > .form-submit');submit?submit.before(output):form.append(output);form._storageBaseline=storageFormSignature(form);}
+ if(output.innerHTML!==html)output.innerHTML=html;
+ output.hidden=!html;
+}
 
 (()=>{
  const views=new Set();
@@ -132,7 +179,7 @@ function refreshAdjustStorageHint(){
  const catName=id=>category(id)?.name||'已刪除種類';
  const catsLabel=ids=>ids.map(catName).join('・')||'未規劃';
  const tierLabel=t=>`第 ${t.code} 層${t.name?'｜'+t.name:''}`;
- const crumb=id=>storageAncestors(index,id).map(l=>l.kind==='warehouse'?(l.name||l.code+' 倉庫'):l.kind==='row'?`${l.code} 排`:l.kind==='bay'?`第 ${l.code} 組`:`第 ${l.code} 層`).join(' › ');
+ const crumb=id=>storageCrumbText(index,id);
  const unassignedItems=()=>items().filter(i=>i.stockStatus==='active'&&!index.of(i.id).length);
  const byCode=(a,b)=>String(a.code).localeCompare(String(b.code),'en',{numeric:true});
 
@@ -171,7 +218,7 @@ function refreshAdjustStorageHint(){
   index=storageCurrentIndex();
   for(const view of views){if(view.root.isConnected)render(view);else views.delete(view);}
   if(withInventory&&typeof renderInventory==='function'&&document.querySelector('#inventoryTable'))renderInventory();
-  refreshTransactionStorageLabels();refreshAdjustStorageHint();
+  refreshTransactionStorageLabels();refreshAdjustStorageHint();refreshReceiptDeliveryStorage();refreshItemModalStorage();
   document.querySelectorAll('[data-storage-map]').forEach(b=>b.hidden=!state.inventoryStorage||!index.kids('').length);
  }
  window.renderInventoryStorage=()=>refreshAll(false);
@@ -543,12 +590,21 @@ ${rows||'<p class="storage-hint">此層目前沒有品項。</p>'}</section>
  const pane=document.getElementById('inventoryStoragePane');
  if(pane){mainView=createView(pane);render(mainView);}
  const showMainTab=()=>{const tab=document.querySelector('[data-tabs="inventory"] [data-tab="storage"]');if(tab&&!tab.classList.contains('active'))tab.click();};
+ const onInventoryPage=()=>!!mainView&&typeof canPage==='function'&&canPage('inventory')&&!!document.querySelector('#inventory.page.active');
+ // 從品項明細（#simpleModal）切到倉儲配置前先關閉視窗；有未儲存的修改時先確認。
+ const leaveItemModal=link=>{
+  if(!link.closest('#simpleModal'))return true;
+  const form=document.querySelector('#modalForm');
+  if(form?._storageBaseline!=null&&storageFormSignature(form)!==form._storageBaseline&&!confirm('品項資料尚未儲存，切到倉儲配置後修改內容不會保留。確定前往？'))return false;
+  if(typeof closeModal==='function')closeModal();return true;
+ };
  document.addEventListener('click',event=>{
   if(event.target.closest('[data-tabs="inventory"] [data-tab="storage"]')&&mainView){render(mainView);if(!state.inventoryStorage)void reload();}
   const jump=event.target.closest('[data-storage-jump]');
-  if(jump){event.preventDefault();if(mainView&&typeof canPage==='function'&&canPage('inventory')&&document.querySelector('#inventory.page.active')){showMainTab();selectTier(mainView,jump.dataset.storageJump);}else openReadonlyMap(jump.dataset.storageJump);return;}
+  if(jump){event.preventDefault();if(onInventoryPage()&&!jump.closest('dialog')){if(!leaveItemModal(jump))return;showMainTab();selectTier(mainView,jump.dataset.storageJump);}else openReadonlyMap(jump.dataset.storageJump);return;}
+  // 對話框內（例如確認送達公司）或不在庫存頁時，改用倉庫／排／組／層下拉選單直接指定，不離開目前畫面。
   const place=event.target.closest('[data-storage-place]');
-  if(place&&mainView){event.preventDefault();showMainTab();startPlacing(mainView,place.dataset.storagePlace);return;}
+  if(place&&mainView){event.preventDefault();if(place.closest('dialog')||!onInventoryPage()){openPlaceDialog(mainView,place.dataset.storagePlace);return;}if(!leaveItemModal(place))return;showMainTab();startPlacing(mainView,place.dataset.storagePlace);return;}
   const open=event.target.closest('[data-storage-open]');if(open){event.preventDefault();openReadonlyMap(open.dataset.storageOpen);return;}
   if(event.target.closest('[data-storage-map]'))openReadonlyMap();
  });
@@ -556,6 +612,6 @@ ${rows||'<p class="storage-hint">此層目前沒有品項。</p>'}</section>
  document.addEventListener('reset',event=>{if(event.target.id==='adjustForm')setTimeout(refreshAdjustStorageHint);},true);
  document.addEventListener('guc:form-references-updated',refreshTransactionStorageLabels);
  const modal=document.getElementById('modalForm');
- if(modal)new MutationObserver(changes=>{if(changes.some(change=>!change.target.closest?.('[data-transaction-storage],[data-transaction-alias]')))queueMicrotask(refreshTransactionStorageLabels);}).observe(modal,{childList:true,subtree:true});
+ if(modal)new MutationObserver(changes=>{if(changes.some(change=>!change.target.closest?.('[data-transaction-storage],[data-transaction-alias],[data-item-storage]')))queueMicrotask(()=>{refreshTransactionStorageLabels();refreshItemModalStorage();});}).observe(modal,{childList:true,subtree:true});
  matchMedia(STORAGE_MOBILE_QUERY).addEventListener?.('change',()=>{for(const view of views){view.sheet=false;view.collapsedFor='';render(view);}});
 })();

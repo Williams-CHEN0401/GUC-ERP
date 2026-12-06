@@ -219,6 +219,79 @@ test('inventory column and transaction hints show the primary location and escap
  c.state.inventoryStorage=undefined;assert.ok(c.storageInventoryCell({id:'i1'}).includes('—'));
 });
 
+const deliveryItems={i1:{id:'i1',code:'CM012',name:'攝影機 <4MP>',unit:'台',stockStatus:'active'},i2:{id:'i2',code:'CB001',name:'網路線',unit:'箱',stockStatus:'active'},i3:{id:'i3',code:'OLD9',name:'停用品',unit:'個',stockStatus:'inactive'}};
+test('receipt delivery dialog lists each item once with its quantity and suggested shelves, or a place shortcut',()=>{
+ const c=frontendContext(sampleStorage()),find=key=>deliveryItems[key];
+ const lines=[{itemId:'i1',quantity:2,quantityUnit:'package'},{itemId:'i2',quantity:1,quantityUnit:'package'},{itemId:'i1',quantity:3,quantityUnit:'package'},{itemId:'i2',quantity:30.5,quantityUnit:'meter'},{itemId:'i3',quantity:1,quantityUnit:'package'},{itemId:'',quantity:9}];
+ const html=c.storageReceiptDeliveryHtml(c.storageCurrentIndex(),lines,find);
+ assert.equal(html.match(/<li>/g).length,3,'one row per item, duplicate lines merged');
+ assert.ok(html.includes('攝影機 &lt;4MP&gt;')&&!html.includes('<4MP>'),'item text is escaped');
+ assert.ok(html.includes('<span class="storage-delivery-qty">5 台</span>'));
+ assert.ok(html.includes('<span class="storage-delivery-qty">1 箱＋30.5 米</span>'),'cable metres are summed separately');
+ assert.ok(html.includes(`建議上架：<button type="button" class="storage-link" data-storage-open="${id(4)}">1F-A-1-1</button>（主要位置）、<button type="button" class="storage-link" data-storage-open="${id(5)}">1F-A-1-2</button>`),'same hint as the receipt lines, primary first');
+ assert.ok(html.includes('建議上架：尚未指定位置　<button type="button" class="storage-link" data-storage-place="i2">指定位置</button>'));
+ assert.doesNotMatch(html,/data-storage-place="i3"/,'inactive items get no shortcut');
+ assert.ok(html.includes('2 個品項尚未指定位置'));
+ assert.equal(c.storageReceiptDeliveryHtml(c.storageCurrentIndex(),[{itemId:'i1',quantity:1}],find).includes('1 個品項都已指定位置'),true);
+ assert.equal(c.storageReceiptDeliveryHtml(c.storageCurrentIndex(),[],find),'');
+ const viewer=sampleStorage();viewer.permissions={manage:false};c.state.inventoryStorage=viewer;
+ assert.doesNotMatch(c.storageReceiptDeliveryHtml(c.storageCurrentIndex(),lines,find),/data-storage-place/,'purchasers without inventory CREATE only see the hint');
+ c.state.inventoryStorage={...sampleStorage(),locations:[],assignments:[]};
+ assert.doesNotMatch(c.storageReceiptDeliveryHtml(c.storageCurrentIndex(),lines,find),/data-storage-place/,'no shortcut before any warehouse exists');
+});
+
+test('item detail lists every location with the primary mark, notes and inactive warnings',()=>{
+ const storage=sampleStorage();
+ storage.locations.push(loc(7,6,'bay','1','1F-B-1',{effective_active:false}),loc(8,7,'tier','1','1F-B-1-1',{effective_active:false}));
+ storage.assignments[0].note='靠走道';storage.assignments.push({id:id(42),location_id:id(8),inventory_item_id:'i1',is_primary:false,note:'上層 <紙箱>',row_version:1});
+ const c=frontendContext(storage),index=c.storageCurrentIndex(),html=c.storageItemDetailHtml(index,{id:'i1',stockStatus:'active'});
+ assert.deepEqual([...html.matchAll(/data-storage-jump="([^"]+)"[^>]*>([^<]+)</g)].map(m=>[m[1],m[2]]),[[id(4),'1F-A-1-1'],[id(5),'1F-A-1-2'],[id(8),'1F-B-1-1']]);
+ assert.ok(html.includes('存放位置（3）'));
+ const rows=html.split('<li>').slice(1);
+ assert.ok(rows[0].includes('★主要位置')&&!rows[1].includes('★主要位置')&&!rows[2].includes('★主要位置'),'only the primary location is marked, and it comes first');
+ assert.ok(rows[0].includes('<small>1F 倉庫 › A 排 › 第 1 組 › 第 1 層</small>'));
+ assert.ok(rows[1].includes('備註：靠走道'));assert.ok(rows[2].includes('備註：上層 &lt;紙箱&gt;'));
+ assert.ok(rows[2].includes('位置已停用，請移架')&&!rows[0].includes('位置已停用'));
+ assert.doesNotMatch(html,/<(input|select|textarea)\b|\bname=|type="submit"|style=/,'the block adds no form fields, so the item save payload is unchanged');
+ const none=c.storageItemDetailHtml(index,{id:'none',stockStatus:'active'});
+ assert.ok(none.includes('存放位置（0）')&&none.includes('尚未指定位置（未上架）'));assert.match(none,/data-storage-place="none"/);
+ assert.doesNotMatch(c.storageItemDetailHtml(index,{id:'none',stockStatus:'inactive'}),/data-storage-place/);
+});
+
+function fakeNode(extra={}){const node={dataset:{},attributes:{},innerHTML:'',hidden:false,setAttribute(name,value){this.attributes[name]=value;},...extra};return node;}
+test('delivery dialog and item modal blocks are inserted once, refreshed in place and hidden without data',()=>{
+ const c=frontendContext(sampleStorage()),receiptSource=read('../receipt-documents.js');
+ for(const name of ['receiptSourceRows','receiptDocumentRows','validReceiptLine'])vm.runInContext(receiptSource.split('\n').find(line=>line.startsWith(`function ${name}(`)),c);
+ c.state.inventory=Object.values(deliveryItems);
+ c.state.receipts=[{id:'r2',documentId:'d1',lineNo:2,itemId:'i2',quantity:4,quantityUnit:'package'},{id:'r1',documentId:'d1',lineNo:1,itemId:'i1',quantity:2,quantityUnit:'package'},{id:'r3',documentId:'d2',lineNo:1,itemId:'i3',quantity:1},{id:'r4',documentId:'d1',lineNo:3,itemId:'i1',quantity:0}];
+ let inserted=null,submitInserted=null;
+ const form=fakeNode({before(node){inserted=node;}}),dialog=fakeNode({querySelector:s=>s==='[data-delivery-storage]'?inserted:s==='form'?form:null});dialog.dataset.documentId='d1';
+ const submit=fakeNode({before(node){submitInserted=node;}}),modal=fakeNode({dataset:{type:'itemModal',id:'i1'}});
+ const modalForm=fakeNode({values:[['name','攝影機']],querySelector:s=>s==='[data-item-storage]'?submitInserted:s===':scope > .form-submit'?submit:null});
+ c.document={querySelector:s=>({'#receiptDeliveryDialog':dialog,'#simpleModal':modal,'#modalForm':modalForm})[s]||null,createElement:()=>fakeNode()};
+ c.FormData=class{constructor(f){return f.values;}};c.URLSearchParams=URLSearchParams;
+ c.refreshReceiptDeliveryStorage();
+ assert.equal(inserted.className,'receipt-delivery-storage');assert.equal(inserted.hidden,false);
+ assert.deepEqual(inserted.innerHTML.match(/storage-code">[^<]+/g),['storage-code">CM012','storage-code">CB001'],'only lines of this receipt, in line order, zero-quantity lines skipped');
+ assert.ok(inserted.innerHTML.includes('<span class="storage-delivery-qty">2 台</span>'));
+ dialog.dataset.documentId='d2';c.refreshReceiptDeliveryStorage();assert.ok(inserted.innerHTML.includes('OLD9'),'reopening for another receipt refreshes the same block');
+ c.state.inventoryStorage=undefined;c.refreshReceiptDeliveryStorage();assert.equal(inserted.hidden,true,'hidden when storage data is unavailable');
+ c.state.inventoryStorage=sampleStorage();c.refreshItemModalStorage();
+ assert.equal(submitInserted.className,'span-2 storage-item-detail');assert.ok(submitInserted.innerHTML.includes('存放位置（2）'));assert.equal(modalForm._storageBaseline,'name=%E6%94%9D%E5%BD%B1%E6%A9%9F');
+ modalForm.values=[['name','改過']];c.refreshItemModalStorage();assert.equal(modalForm._storageBaseline,'name=%E6%94%9D%E5%BD%B1%E6%A9%9F','baseline is taken once, when the block is first inserted');
+ modal.dataset.type='pickupModal';c.refreshItemModalStorage();assert.equal(submitInserted.hidden,true,'other modals never show the block');
+});
+
+test('delivery dialog and item detail wiring reuses the storage links and leaves forms, receipts and the gateway untouched',()=>{
+ const delivery=read('../receipt-delivery.js');
+ assert.match(delivery,/if\(typeof refreshReceiptDeliveryStorage==='function'\)refreshReceiptDeliveryStorage\(\);\r?\n if\(site\.open\)site\.close\(\);if\(!first\.open\)first\.showModal\(\);/);
+ assert.match(frontend,/refreshTransactionStorageLabels\(\);refreshAdjustStorageHint\(\);refreshReceiptDeliveryStorage\(\);refreshItemModalStorage\(\);/,'storage reloads refresh both blocks');
+ assert.match(frontend,/\[data-transaction-storage\],\[data-transaction-alias\],\[data-item-storage\]/,'the modal observer ignores its own block');
+ assert.match(frontend,/if\(place\.closest\('dialog'\)\|\|!onInventoryPage\(\)\)\{openPlaceDialog\(mainView,place\.dataset\.storagePlace\);return;\}/,'a place shortcut inside the delivery dialog opens the dropdown picker on top');
+ assert.match(frontend,/if\(onInventoryPage\(\)&&!jump\.closest\('dialog'\)\)\{if\(!leaveItemModal\(jump\)\)return;showMainTab\(\);selectTier\(mainView,jump\.dataset\.storageJump\);\}else openReadonlyMap\(jump\.dataset\.storageJump\);/);
+ assert.match(frontend,/confirm\('品項資料尚未儲存，切到倉儲配置後修改內容不會保留。確定前往？'\)/);
+});
+
 test('migration keeps the tables private to the gateway and never replaces existing functions',()=>{
  assert.doesNotMatch(migration,/create\s+or\s+replace/i);
  assert.doesNotMatch(migration,/security\s+definer/i);
