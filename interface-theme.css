@@ -321,6 +321,18 @@ input[type=checkbox] { accent-color: var(--green-800); }
 #inventory [data-pane="categories"] th:nth-child(2) { width: 19%; }
 #inventory [data-pane="categories"] th:nth-child(3) { width: 16%; }
 #inventory [data-pane="categories"] th:last-child { width: 21%; }
+/* Phones: size the category columns from content so each header label stays on one line with its sort arrow inside the column (the header adds no padding of its own around the sort button); long category names wrap instead. */
+@media (max-width: 640px) {
+  #inventory [data-pane="categories"] table { table-layout: auto; }
+  #inventory [data-pane="categories"] th:nth-child(n) { width: auto; }
+  #inventory [data-pane="categories"] th:has(> .table-sort-button) { padding: 0; }
+  #inventory [data-pane="categories"] th > .table-sort-button { padding: 12px 6px; gap: 3px; white-space: nowrap; }
+  #inventory [data-pane="categories"] th:first-child, #inventory [data-pane="categories"] td:first-child { width: 100%; }
+  #inventory [data-pane="categories"] th:last-child, #inventory [data-pane="categories"] td:last-child { white-space: nowrap; overflow-wrap: normal; }
+}
+@media (max-width: 359px) {
+  #inventory [data-pane="categories"] th > .table-sort-button { white-space: normal; }
+}
 /* Customer classification keeps all three columns visible on phones. */
 #crm [data-customer-pane="categories"] table { min-width: 0; width: 100%; table-layout: fixed; }
 #crm [data-customer-pane="categories"] th, #crm [data-customer-pane="categories"] td { padding: 12px 6px; white-space: normal; overflow-wrap: anywhere; }
