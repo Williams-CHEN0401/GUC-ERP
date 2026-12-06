@@ -51,24 +51,32 @@ function constructionDrawingStoredName(row) {
 }
 
 const drawingProgressLabels={pending:'未開始',working:'施工中',done:'已完成',na:'不適用'};
+// 點位顏色：與「設備施工進度表」相同，只計入適用於該設備的子項目（子項目已指派設備時只算指派的設備；
+// 已有進度紀錄的格子一定計入）。指派給該設備的子項目全部完成（不適用除外）即為已完成。
 function drawingProgressByCode(plans) {
   const totals=new Map();
   for(const plan of plans){
-    const items=new Set((plan.items||[]).map(item=>item.id));
-    const points=new Set((plan.drawing_points||[]).map(point=>point.code));
-    for(const code of points){
-      if(!totals.has(code))totals.set(code,{applicable:0,done:0,working:false});
-      totals.get(code).applicable+=items.size;
-    }
-    for(const cell of plan.equipment_state||[]){
-      if(!points.has(cell.code)||!items.has(cell.item))continue;
-      const value=totals.get(cell.code);
-      if(cell.status==='na')value.applicable--;
-      if(cell.status==='done')value.done++;
-      if(cell.status==='working')value.working=true;
+    const items=plan.items||[];
+    const state=new Map((plan.equipment_state||[]).map(cell=>[cell.code+'\n'+cell.item,cell.status]));
+    for(const code of new Set((plan.drawing_points||[]).map(point=>point.code))){
+      if(!totals.has(code))totals.set(code,{cells:0,na:0,done:0,working:false,hasItems:false});
+      const value=totals.get(code);
+      if(items.length)value.hasItems=true;
+      for(const item of items){
+        const status=state.get(code+'\n'+item.id);
+        if(!status&&!itemAppliesTo(item,code,plan))continue;
+        value.cells++;
+        if(status==='na')value.na++;
+        else if(status==='done')value.done++;
+        else if(status==='working')value.working=true;
+      }
     }
   }
-  return new Map([...totals].map(([code,v])=>[code,v.applicable===0?'na':v.done===v.applicable?'done':v.working||v.done?'working':'pending']));
+  // 沒有任何子項目指派到此設備時維持「未開始」；主項目沒有子項目時沿用「不適用」。
+  return new Map([...totals].map(([code,v])=>{
+    const applicable=v.cells-v.na;
+    return [code,!v.cells?(v.hasItems?'pending':'na'):applicable===0?'na':v.done===applicable?'done':v.working||v.done?'working':'pending'];
+  }));
 }
 function drawingLegend(){
   return '<div class="drawing-legend" aria-label="設備施工進度">'+Object.entries(drawingProgressLabels).map(([key,label])=>'<span data-point-state="'+key+'">'+label+'</span>').join('')+'</div>';
@@ -83,6 +91,8 @@ function drawingPoint(code){
   return {point:{code},plan:null};
 }
 function drawingIcon(code,row){const {point,plan}=drawingPoint(code);return equipmentIconFor(point,drawingService(row),drawingPlan(row)?.content||plan?.content);}
+// 工程圖上的點位改用透明背景版本（scripts/build-plain-equipment-icons.mjs 產生），不遮住底圖；清單與搜尋結果仍用原圖示。
+function drawingMarkerIcon(code,row){return drawingIcon(code,row).replace('/equipment-icons/types/','/equipment-icons/types/plain/');}
 // 工程圖顯示的設備：有指定（drawing_codes）時只顯示指定的設備與圖上已定位的設備；
 // 未指定（null）時顯示所屬規劃清冊中符合工程圖承攬類型的設備（例如廣播圖不顯示攝影機），
 // 設備類型無法判斷承攬類型時仍顯示，圖上已定位的設備一定顯示。
@@ -598,7 +608,7 @@ function paintDrawingMarkers(view) {
       button.type='button';button.className='drawing-marker';button.dataset.markerCode=code;button.dataset.anchor=kind;
       button.title=code+' · '+drawingProgressLabels[key];button.dataset.pointState=key;button.setAttribute('aria-label',code+(kind==='label'?' 編號':' 圖示')+' · '+drawingProgressLabels[key]);
       button.style.left=(anchor.x*100)+'%';button.style.top=(anchor.y*100)+'%';
-      if(kind==='icon'){const icon=document.createElement('img');icon.alt='';icon.src=drawingIcon(code,view.row);button.append(icon);}
+      if(kind==='icon'){const icon=document.createElement('img');icon.alt='';icon.src=drawingMarkerIcon(code,view.row);button.append(icon);}
       const tag=document.createElement('span');tag.textContent=code;button.append(tag);
       if(code===view.highlight)button.classList.add('is-highlight');
       layer.append(button);

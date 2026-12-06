@@ -141,6 +141,14 @@ tr[data-row-editor]:focus-visible, tr[data-work-log-row]:focus-visible { outline
 #logPagination button { width: auto; height: auto; min-height: 44px; white-space: nowrap; font-size: 14px; }
 .worklog-action-menu > div { border-color: var(--line); box-shadow: 0 12px 28px #303b3420; }
 .worklog-action-menu > button { border-color: var(--line); border-radius: 6px; }
+/* 工作日誌：同日同工作內容的多筆日誌合併為一列，展開後列出各筆日誌。 */
+#worklogTable tr[hidden] { display: none !important; }
+.worklog-day-group { cursor: pointer; background: #f6f7f0; }
+.worklog-day-group:focus-visible { outline: 2px solid var(--green-800); outline-offset: -2px; background: #eef1e5; }
+.worklog-day-group td small { display: block; }
+.worklog-group-toggle { min-width: 130px; white-space: nowrap; border-color: var(--line); border-radius: 7px; }
+.worklog-group-child > td:first-child { padding-left: 32px; }
+.worklog-group-child { background: #fcfcf8; }
 
 /* Form geometry, sticky footers and modal open/close rules are intentionally inherited. */
 .form-grid { gap: 18px; }

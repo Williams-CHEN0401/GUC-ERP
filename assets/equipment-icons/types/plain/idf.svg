@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="IDF 中間配線架">
+  <defs>
+    <linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#11734a"/><stop offset=".55" stop-color="#065a35"/><stop offset="1" stop-color="#023d22"/></linearGradient>
+    <radialGradient id="tg" cx=".5" cy=".42" r=".55"><stop offset="0" stop-color="#2fa36c" stop-opacity=".45"/><stop offset="1" stop-color="#2fa36c" stop-opacity="0"/></radialGradient>
+    <linearGradient id="tr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b6f0d0" stop-opacity=".8"/><stop offset=".5" stop-color="#4fb987" stop-opacity=".25"/><stop offset="1" stop-color="#0a4a2c" stop-opacity=".6"/></linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffdf6"/><stop offset="1" stop-color="#ddd5c0"/></linearGradient>
+    <linearGradient id="au" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6d47a"/><stop offset="1" stop-color="#c9922f"/></linearGradient>
+    <linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f07a6e"/><stop offset="1" stop-color="#b8362c"/></linearGradient>
+    <filter id="s" x="-20%" y="-20%" width="140%" height="150%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="2.5" stdDeviation="2" flood-color="#00180b" flood-opacity=".5"/></filter>
+    </defs>
+  <g filter="url(#s)"><g transform="translate(48 48) scale(.96) translate(-48 -48)">
+    <rect x="8" y="10" width="6" height="76" fill="#cfc6ad" opacity=".6"/>
+    <rect x="18" y="26" width="60" height="46" rx="4" fill="url(#b)" stroke="#a99f86" stroke-width="2"/>
+    <rect x="22" y="30" width="52" height="11" rx="2" fill="url(#au)"/><text x="48" y="38.8" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="9.5" font-weight="700" fill="#24352b">IDF</text>
+    <rect x="24" y="46" width="14" height="8" rx="1.5" fill="#e6dfcb" stroke="#a99f86" stroke-width="1"/><rect x="26" y="49" width="10" height="2" fill="#24352b"/><rect x="41" y="46" width="14" height="8" rx="1.5" fill="#e6dfcb" stroke="#a99f86" stroke-width="1"/><rect x="43" y="49" width="10" height="2" fill="#24352b"/><rect x="58" y="46" width="14" height="8" rx="1.5" fill="#e6dfcb" stroke="#a99f86" stroke-width="1"/><rect x="60" y="49" width="10" height="2" fill="#24352b"/><rect x="24" y="57" width="14" height="8" rx="1.5" fill="#e6dfcb" stroke="#a99f86" stroke-width="1"/><rect x="26" y="60" width="10" height="2" fill="#24352b"/><rect x="41" y="57" width="14" height="8" rx="1.5" fill="#e6dfcb" stroke="#a99f86" stroke-width="1"/><rect x="43" y="60" width="10" height="2" fill="#24352b"/><rect x="58" y="57" width="14" height="8" rx="1.5" fill="#e6dfcb" stroke="#a99f86" stroke-width="1"/><rect x="60" y="60" width="10" height="2" fill="#24352b"/>
+    <path d="M14 34h4M14 64h4" stroke="#cfc6ad" stroke-width="3"/>
+  </g></g>
+</svg>
