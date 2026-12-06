@@ -22,6 +22,12 @@
    - 確認送達視窗的位置代碼沿用進貨單據提示的連結（開啟唯讀配置圖並定位到該層），送達視窗保持開啟；未指定位置且帳號有 inventory 新增權限時顯示「指定位置」，在視窗上方以下拉選單指定。
    - 品項明細（修改品項視窗）只顯示、不新增表單欄位，儲存內容不變；點位置代碼切到「倉儲配置」並開啟該層，有未儲存的修改時先確認。
    - 不改 migration 與 Gateway：資料沿用 `inventory`／`transactions` 快照附帶的倉儲資料。
+7. **餘料箱逐箱指定位置（2026-12-06，分支 `fix/inventory-storage-cable-meters`，原列第三階段，提前實作）**：案場餘料入庫的散料（每列一箱，`site_return_lines.is_remnant_box`）可以逐箱指定到層，見 [驗收報告](../驗收報告/20261206_倉儲配置餘料箱逐箱指定位置.md)；尚未發布正式站。與 §4.3、§11.6 原構想不同之處：
+   - 不在 `inventory_storage_assignments` 加 `remnant_line_id`，改用獨立的 `inventory_storage_remnant_placements`（一箱一個位置，`unique(remnant_line_id)`），既有上架表、主要位置規則與「同一品項同層只能一筆」都不受影響；剩餘米數仍由既有 `inventory_remnant_balance_v1` 計算，本表不記數量。
+   - 新 migration `20261206200000_inventory_storage_remnant_placements.sql`：新表＋`inventory_storage_read_v2`（呼叫 v1 後加上 `remnants`）＋`save_storage_remnant_placement_v1`／`delete_storage_remnant_placement_v1`；不修改任何既有表或函式。Gateway 三處讀取改呼叫 v2，新增 `create／update／delete_storage_remnant_placement`（沿用 inventory CREATE／UPDATE／DELETE）。
+   - 列出範圍：入庫單有效且仍有剩餘米數的箱，以及已指定位置的箱（已用完或入庫單取消後仍列出，提示「可移除位置」，不自動刪除）。歷史未分箱散料與原單位（整箱）列不列入。
+   - 畫面：配置圖「未上架」多一段「未上架餘料箱」（可用箱號、入庫單號搜尋）；層面板多一段「餘料箱（N）」（剩餘米數、移架、備註、移除）；搜尋入庫單號會標示箱所在的層；品項明細與案場餘料入庫單每列散料顯示放置位置，未指定可直接「指定位置」。
+   - 讀取資料不帶案名（避免只能看配置圖的帳號看到案場資訊），以箱號與入庫單號辨識。
 
 ---
 
@@ -508,6 +514,7 @@ U = T − L   （未上架數量）
 
 - 第一階段：線材品項照常指定位置，不區分整捲或散料。配置圖（層內清單、未上架清單、指定品項視窗）的庫存文字在原單位後面加上散料米數（含餘料箱，例如「0 箱＋散料 1090 米」）；「架上應已無貨，可移除位置」要原單位與散料米數都沒有庫存才提示（2026-12-06 補正，見[驗收報告](../驗收報告/20261206_倉儲配置線材散料米數顯示.md)）。
 - 第三階段：上架紀錄可以加上選填的 `remnant_line_id`，把某一個餘料箱（`site_return_lines.is_remnant_box`）指定到某一層，取用餘料時就知道是哪一箱、放在哪裡。
+  （2026-12-06 已提前實作，改用獨立的 `inventory_storage_remnant_placements`，見文首差異第 7 項；取貨選擇餘料箱時顯示位置仍待後續。）
 
 ---
 
