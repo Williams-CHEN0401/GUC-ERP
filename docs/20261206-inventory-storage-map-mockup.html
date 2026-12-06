@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>倉儲配置（示意稿）｜GUC ERP 庫存管理</title>
+<style>
+:root{--ink:#303b34;--muted:#62685b;--line:#dcded2;--surface:#fffefa;--canvas:#f5f3ed;--accent:#a08059;--green:#11745a;--green-50:#eff9f5;--danger:#bc3a3a;--amber:#b7791f;--shadow:0 12px 36px rgba(53,62,42,.06);
+ --c0:#3274b9;--c1:#11745a;--c2:#b7791f;--c3:#7053ba;--c4:#bc3a3a;--c5:#2a8f86;--c6:#8a6d3b}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.55 Inter,"Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;color:var(--ink);background:var(--canvas)}
+header.top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 24px;background:var(--surface);border-bottom:1px solid var(--line)}
+header.top h1{margin:0;font:600 22px/1.2 "Noto Serif TC",Georgia,serif}
+.note{font-size:12px;color:var(--muted)}
+.switch{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:#fff}
+.switch button{border:0;background:none;padding:6px 14px;font:inherit;cursor:pointer;color:var(--muted)}
+.switch button.on{background:var(--ink);color:#fff}
+main{padding:18px 24px 40px;max-width:1400px;margin:0 auto}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;flex-wrap:wrap}
+.tabs span{padding:8px 14px;border-radius:8px 8px 0 0;color:var(--muted);font-size:14px}
+.tabs span.on{background:var(--surface);border:1px solid var(--line);border-bottom-color:var(--surface);margin-bottom:-1px;color:var(--ink);font-weight:600}
+.tabs span.new::after{content:"新";margin-left:6px;font-size:11px;background:var(--accent);color:#fff;border-radius:6px;padding:0 5px}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+.toolbar input[type=search]{flex:1 1 260px;min-width:200px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:#fff;font-size:13px;cursor:pointer;white-space:nowrap}
+.chip i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.chip.off{opacity:.35}
+.btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:7px 12px;font:inherit;font-size:14px;cursor:pointer}
+.btn.primary{background:var(--green);border-color:var(--green);color:#fff}
+.btn.warn{color:var(--danger)}
+.btn.small{padding:3px 8px;font-size:12px;border-radius:8px}
+.badge{display:inline-block;min-width:20px;padding:0 6px;border-radius:999px;background:var(--ink);color:#fff;font-size:12px;text-align:center}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;align-items:start}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+.plan{padding:16px 18px}
+.plan-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.plan-head h2{margin:0;font:600 18px/1.3 "Noto Serif TC",Georgia,serif}
+.warehouse{border:2px solid #b9b5a6;border-radius:10px;padding:14px;background:repeating-linear-gradient(45deg,#faf8f2,#faf8f2 10px,#f6f3ea 10px,#f6f3ea 20px)}
+.row{display:grid;grid-template-columns:54px repeat(3,minmax(0,1fr));gap:12px;align-items:stretch}
+.row-label{display:flex;flex-direction:column;justify-content:center;align-items:center;font-weight:700;font-size:20px;color:var(--muted)}
+.row-label small{font-weight:400;font-size:11px}
+.aisle{margin:8px 0 8px 66px;height:26px;border:1px dashed #c9c4b2;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:12px;color:#9a9483;background:#fffdf7}
+.bay{background:#fff;border:1px solid #cfcab9;border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px}
+.bay-title{font-size:12px;color:var(--muted);display:flex;justify-content:space-between}
+.tier{position:relative;display:grid;grid-template-columns:8px 1fr auto;gap:8px;align-items:center;min-height:44px;padding:4px 8px 4px 0;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer;text-align:left;font:inherit;font-size:13px;color:var(--ink);overflow:hidden}
+.tier:hover{border-color:#9d9884}
+.tier:focus-visible{outline:3px solid #f0c36d;outline-offset:1px}
+.tier.sel{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink) inset}
+.tier.hit{animation:pulse 1.2s ease-in-out 3;border-color:#e0a100;box-shadow:0 0 0 3px #f7d774}
+.tier.dim{opacity:.28}
+.tier .strip{align-self:stretch;display:flex;flex-direction:column;border-radius:5px 0 0 5px;overflow:hidden}
+.tier .strip i{flex:1}
+.tier .strip.none{background:repeating-linear-gradient(0deg,#eee,#eee 3px,#fff 3px,#fff 6px)}
+.tier .lbl{display:flex;flex-direction:column;line-height:1.25;min-width:0}
+.tier .lbl b{font-size:12px;color:var(--muted);font-weight:600}
+.tier .lbl span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tier .flags{font-size:12px}
+.tier.empty .lbl span{color:#a7a28f}
+@keyframes pulse{50%{box-shadow:0 0 0 6px #fbe7a6}}
+.edit-only{display:none}
+body.editing .edit-only{display:inline-flex}
+.add-ghost{border:1px dashed #b9b5a6;background:transparent;border-radius:6px;color:var(--muted);font-size:12px;padding:4px;cursor:pointer;justify-content:center}
+.panel{padding:16px 18px;position:sticky;top:12px}
+.crumb{font-size:13px;color:var(--muted)}
+.panel h3{margin:4px 0 8px;font:600 20px/1.3 "Noto Serif TC",Georgia,serif;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.code{font-family:ui-monospace,Consolas,monospace;background:#f1efe7;border-radius:6px;padding:1px 6px;font-size:13px}
+.sec{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.sec-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-weight:600}
+.item{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:8px 0;border-bottom:1px dashed var(--line)}
+.item:last-child{border-bottom:0}
+.item .nm{font-weight:600}
+.item .meta{grid-column:1/2;font-size:12px;color:var(--muted)}
+.item .qty{text-align:right;font-weight:600;white-space:nowrap}
+.item .acts{grid-column:1/3;display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:6px;margin-left:4px;vertical-align:1px}
+.tag.primary{background:#fff3d6;color:#8a5a00}
+.tag.mismatch{background:#fdecea;color:var(--danger)}
+.tag.inactive{background:#eee;color:#777}
+.hint{font-size:12px;color:var(--muted)}
+.results{margin-top:10px;font-size:13px}
+.results a{color:var(--green);cursor:pointer;text-decoration:underline}
+.unassigned{margin-top:16px;padding:14px 18px}
+.unassigned ul{margin:6px 0 0;padding-left:18px;columns:2;font-size:13px}
+/* 手機 */
+.mobile-wrap{display:none;gap:28px;justify-content:center;flex-wrap:wrap}
+body.mobile .mobile-wrap{display:flex}
+body.mobile .desktop{display:none}
+.phone{width:390px;height:780px;border:10px solid #222;border-radius:38px;background:var(--canvas);overflow:hidden;position:relative;box-shadow:0 20px 50px rgba(0,0,0,.18);display:flex;flex-direction:column}
+.phone-bar{background:var(--surface);border-bottom:1px solid var(--line);padding:10px 12px 8px}
+.phone-bar .t{font-weight:700;font-size:16px;margin-bottom:6px}
+.phone-bar input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font:inherit;margin-top:6px}
+.phone .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.phone .seg button{flex:1;border:0;background:#fff;padding:7px;font:inherit;font-weight:600}
+.phone .seg button.on{background:var(--ink);color:#fff}
+.phone .chips{flex-wrap:nowrap;overflow-x:auto;padding:8px 12px;background:var(--surface);border-bottom:1px solid var(--line)}
+.phone-body{flex:1;overflow:auto;padding:10px 12px 20px}
+.acc{background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:10px;overflow:hidden}
+.acc>button{width:100%;display:flex;justify-content:space-between;align-items:center;border:0;background:none;padding:12px 14px;font:inherit;font-weight:700;cursor:pointer}
+.acc>button small{font-weight:400;color:var(--muted)}
+.acc .bays{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:0 10px 12px}
+.acc .bay{padding:5px}
+.acc .tier{grid-template-columns:6px 1fr;min-height:48px;font-size:12px;padding-right:4px}
+.acc .tier .flags{display:none}
+.acc .tier .lbl span{font-size:11px}
+.sheet{position:absolute;left:0;right:0;bottom:0;height:86%;background:var(--surface);border-radius:18px 18px 0 0;box-shadow:0 -10px 30px rgba(0,0,0,.18);transform:translateY(105%);transition:transform .25s;display:flex;flex-direction:column}
+.sheet.open{transform:none}
+.sheet .grab{width:44px;height:5px;border-radius:3px;background:#ccc;margin:8px auto}
+.sheet .sb{flex:1;overflow:auto;padding:0 16px 12px}
+.sheet .sf{display:flex;gap:8px;padding:10px 16px 14px;border-top:1px solid var(--line)}
+.sheet .sf .btn{flex:1;min-height:44px}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .25s}
+.scrim.open{opacity:1;pointer-events:auto}
+.mcard{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px;background:#fff}
+.caption{text-align:center;font-size:13px;color:var(--muted);margin-top:8px}
+/* 對話框示意 */
+.dialogs{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin-top:22px}
+.dlg{padding:16px 18px}
+.dlg h4{margin:0 0 10px;font:600 17px/1.3 "Noto Serif TC",Georgia,serif}
+.dlg label{display:block;font-size:13px;color:var(--muted);margin:8px 0 3px}
+.dlg .f{border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:#fff;font-size:14px;color:var(--ink)}
+.dlg .warnbox{background:#fff6e6;border:1px solid #f1d29b;color:#7a5200;border-radius:8px;padding:8px 10px;font-size:13px;margin-top:10px}
+.dlg .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.legend-note{margin-top:8px;font-size:12px;color:var(--muted)}
+@media(max-width:1100px){.layout{grid-template-columns:1fr}.panel{position:static}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>庫存管理｜倉儲配置（示意稿）</h1>
+    <div class="note">設計審閱用的靜態示意，資料皆為虛構範例；不連線、不寫入任何資料。</div>
+  </div>
+  <div class="switch" role="group" aria-label="切換示意版面">
+    <button class="on" data-view="desktop">桌機版</button><button data-view="mobile">手機版</button>
+  </div>
+</header>
+<main>
+  <nav class="tabs" aria-label="庫存頁分頁"><span>即時庫存</span><span class="on new">倉儲配置</span><span>新增品項</span><span>貨品種類</span><span>盤點校正</span></nav>
+
+  <section class="desktop">
+    <div class="toolbar">
+      <div class="switch" role="group" aria-label="倉庫"><button class="on" data-wh="1F">1F 倉庫</button><button data-wh="2F">2F 倉庫</button></div>
+      <input type="search" id="q" placeholder="搜尋品項編號、品名、品牌、型號或位置代碼（例：CAT6、1F-A-2）" aria-label="搜尋">
+      <button class="btn" id="unassignedBtn">未上架 <span class="badge" id="unassignedCount">0</span></button>
+      <button class="btn" id="editBtn">編輯配置</button>
+    </div>
+    <div class="chips" id="legend" aria-label="種類篩選"></div>
+    <div class="legend-note">點種類標籤可只看該種類；色條＝該層規劃種類（多種類時分段）；⚠＝有種類不符的品項；⛔＝位置已停用。</div>
+    <div class="layout" style="margin-top:12px">
+      <div>
+        <div class="card plan">
+          <div class="plan-head"><h2 id="planTitle">1F 倉庫</h2><span class="hint">3 排 × 3 組 × 3 層　點任一層查看內容</span></div>
+          <div class="warehouse" id="plan"></div>
+          <div class="results" id="results"></div>
+        </div>
+        <div class="card unassigned" id="unassignedBox" hidden>
+          <div class="sec-head">未上架品項（尚未指定位置）<button class="btn small" id="closeUnassigned">收合</button></div>
+          <div class="hint">可依種類篩選；點「指定位置」後，配置圖上可放的層會亮起，點選即完成指定。</div>
+          <ul id="unassignedList"></ul>
+        </div>
+      </div>
+      <aside class="card panel" id="panel" aria-live="polite"></aside>
+    </div>
+
+    <div class="dialogs">
+      <div class="card dlg">
+        <h4>＋ 指定品項到 1F-A-2-3</h4>
+        <label>貨品種類（預設為本層規劃種類）</label><div class="f">監控設備 ▾</div>
+        <label>搜尋並勾選品項（最多 20 筆，只列出尚未放在本層的品項）</label>
+        <div class="f">☑ CM014 攝影機 2MP 半球｜品牌A D-120<br>☑ CM021 攝影機支架 L 型｜品牌C BK-3<br>☐ NW004 PoE 交換器 8 埠｜品牌B S8P</div>
+        <label><input type="checkbox" checked> 尚未有位置的品項，自動設為主要位置</label>
+        <div class="warnbox">⚠ 「NW004 PoE 交換器 8 埠」的種類是「網路設備」，不在本層的規劃種類（監控設備）內。確定仍要放入？</div>
+        <div class="actions"><button class="btn">取消</button><button class="btn primary">指定 2 個品項</button></div>
+      </div>
+      <div class="card dlg">
+        <h4>＋ 快速建立倉庫</h4>
+        <label>倉庫代碼／名稱</label><div class="f">2F　／　2F 倉庫</div>
+        <label>排代碼（逗號分隔）</label><div class="f">A, B, C</div>
+        <label>每排組數／每組層數</label><div class="f">3　／　3　（層由下往上編號 1→3）</div>
+        <div class="warnbox" style="background:var(--green-50);border-color:#bfe3d3;color:#0d604b">預覽：將建立 1 個倉庫、3 排、9 組、27 層。代碼範例：2F-A-1-1 … 2F-C-3-3。<br>若倉庫已存在，只會補建缺少的節點、不會覆蓋。</div>
+        <div class="actions"><button class="btn">取消</button><button class="btn primary">建立</button></div>
+      </div>
+      <div class="card dlg">
+        <h4>刪除 1F-B-3（第 3 組）</h4>
+        <div class="warnbox" style="background:#fdecea;border-color:#f3c2bd;color:#8f2a2a">無法刪除：以下層仍有品項，請先移出或移到其他層。<br>• 1F-B-3-1（2 個品項）<br>• 1F-B-3-3（1 個品項）</div>
+        <div class="hint" style="margin-top:8px">清空後再刪除，會一併刪除本組 3 層，並留下稽核紀錄。若這些層有過位置歷程，會改為「停用」。</div>
+        <div class="actions"><button class="btn">關閉</button><button class="btn">改為停用</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="mobile-wrap">
+    <div>
+      <div class="phone" id="phone">
+        <div class="phone-bar">
+          <div class="t">倉儲配置</div>
+          <div class="seg"><button class="on" data-mwh="1F">1F 倉庫</button><button data-mwh="2F">2F 倉庫</button></div>
+          <input type="search" id="mq" placeholder="搜尋品項或位置">
+        </div>
+        <div class="chips" id="mlegend"></div>
+        <div class="phone-body" id="mbody"></div>
+        <div class="scrim" id="scrim"></div>
+        <div class="sheet" id="sheet" role="dialog" aria-label="層內容"><div class="grab"></div><div class="sb" id="sheetBody"></div><div class="sf"><button class="btn">編輯層</button><button class="btn primary">＋ 指定品項</button></div></div>
+      </div>
+      <div class="caption">手機：倉庫 → 排（手風琴）→ 組卡片 → 點層，由底部滑出內容</div>
+    </div>
+  </section>
+</main>
+<script>
+const CATS=[{id:'cam',name:'監控設備',c:'var(--c0)'},{id:'net',name:'網路設備',c:'var(--c1)'},{id:'cab',name:'弱電線材',c:'var(--c2)'},{id:'hw',name:'五金耗材',c:'var(--c3)'},{id:'acc',name:'門禁對講',c:'var(--c4)'},{id:'pa',name:'廣播設備',c:'var(--c5)'}];
+const ITEMS=[
+ ['CM012','cam','攝影機 4MP 槍型','品牌A X-200',18,'台'],['CM014','cam','攝影機 2MP 半球','品牌A D-120',25,'台'],['CM021','cam','攝影機支架 L 型','品牌C BK-3',40,'個'],['CM030','cam','NVR 16 路','品牌A N16',3,'台'],
+ ['NW004','net','PoE 交換器 8 埠','品牌B S8P',6,'台'],['NW010','net','光纖收發器','品牌D FT-1',12,'對'],['NW015','net','無線 AP 吸頂','品牌B AP6',4,'台'],['NW020','net','機櫃 12U','品牌E R12',2,'座'],
+ ['CB001','cab','CAT6 網路線','品牌F 305m',14,'箱'],['CB003','cab','RG6 同軸線','品牌F 300m',5,'捲'],['CB008','cab','光纖跳線 3m','品牌D LC-LC',60,'條'],['CB012','cab','電源線 2C','品牌G 100m',7,'捲'],
+ ['HW002','hw','PVC 線槽 1 號','品牌H 2m',120,'支'],['HW005','hw','束帶 200mm','品牌H 100入',35,'包'],['HW009','hw','膨脹螺絲 6mm','品牌H 100入',22,'盒'],['HW011','hw','防水接線盒','品牌H 8x8',48,'個'],
+ ['AC001','acc','門禁讀卡機','品牌J RD-1',9,'台'],['AC004','acc','電磁鎖 600 磅','品牌J ML6',7,'組'],['AC006','acc','對講門口機','品牌K IP-2',2,'台'],
+ ['PA002','pa','吸頂喇叭 6W','品牌L CS6',30,'個'],['PA005','pa','擴大機 240W','品牌L A240',2,'台'],
+ ['HW020','hw','熱縮套管組','品牌H 綜合',0,'組'],['CB020','cab','HDMI 線 10m','品牌F H10',11,'條'],['NW030','net','網路模組 RJ45','品牌B KJ',200,'個'],['CM040','cam','攝影機電源供應器','品牌A PS12',15,'台']
+].map(([code,cat,name,bm,qty,unit])=>({code,cat,name,bm,qty,unit}));
+// 層規劃種類與上架（示意）：key = 倉庫-排-組-層
+const PLAN={},ASG={},INACTIVE=new Set(['2F-C-3-3']);
+function setPlan(k,cats){PLAN[k]=cats}
+function put(k,code,primary=false){(ASG[k]=ASG[k]||[]).push({code,primary})}
+['1','2','3'].forEach(t=>{setPlan('1F-A-1-'+t,['cam']);setPlan('1F-A-2-'+t,['cam']);setPlan('1F-A-3-'+t,['net']);setPlan('1F-B-1-'+t,['cab']);setPlan('1F-B-2-'+t,['cab']);setPlan('1F-B-3-'+t,['hw']);setPlan('1F-C-1-'+t,['hw']);setPlan('1F-C-2-'+t,['acc','pa']);});
+['1','2','3'].forEach(t=>{setPlan('2F-A-1-'+t,['net']);setPlan('2F-A-2-'+t,['cam','net']);setPlan('2F-B-1-'+t,['cab']);setPlan('2F-C-1-'+t,['pa']);});
+put('1F-A-1-3','CM012',true);put('1F-A-1-2','CM014',true);put('1F-A-1-1','CM030',true);put('1F-A-2-3','CM021',true);put('1F-A-2-3','CM040',true);put('1F-A-2-3','NW004');put('1F-A-2-2','CM014');
+put('1F-A-3-3','NW004',true);put('1F-A-3-2','NW010',true);put('1F-A-3-1','NW020',true);put('1F-B-1-1','CB001',true);put('1F-B-1-2','CB003',true);put('1F-B-2-3','CB008',true);put('1F-B-2-1','CB012',true);
+put('1F-B-3-1','HW002',true);put('1F-B-3-1','HW005',true);put('1F-B-3-3','HW009',true);put('1F-C-1-2','HW011',true);put('1F-C-1-1','HW020',true);put('1F-C-2-3','AC001',true);put('1F-C-2-2','AC004',true);put('1F-C-2-1','PA002',true);
+put('2F-A-1-2','NW015',true);put('2F-A-2-2','CM012');put('2F-B-1-2','CB001');put('2F-B-1-1','CB008');put('2F-C-1-1','PA005',true);put('2F-C-3-3','NW030',true);
+const byCode=c=>ITEMS.find(i=>i.code===c),cat=id=>CATS.find(c=>c.id===id);
+const locsOf=code=>Object.entries(ASG).filter(([,a])=>a.some(x=>x.code===code)).map(([k,a])=>({k,primary:a.find(x=>x.code===code).primary}));
+let wh='1F',sel='1F-A-2-3',hidden=new Set(),hits=new Set();
+const ROWS=['A','B','C'],BAYS=['1','2','3'],TIERS=['3','2','1'];
+function tierInfo(k){const cats=PLAN[k]||[],items=(ASG[k]||[]).map(a=>({...byCode(a.code),primary:a.primary}));const mismatch=items.some(i=>cats.length&&!cats.includes(i.cat));return{cats,items,mismatch,inactive:INACTIVE.has(k)}}
+function tierHTML(k,mobile=false){const t=tierInfo(k),dim=hidden.size&&!t.cats.some(c=>!hidden.has(c))&&t.cats.length;const strip=t.cats.length?`<span class="strip">${t.cats.map(c=>`<i style="background:${cat(c).c}"></i>`).join('')}</span>`:'<span class="strip none"></span>';
+ const label=t.cats.map(c=>cat(c).name).join('・')||'未規劃';const tierNo=k.split('-')[3];
+ return `<button class="tier${k===sel?' sel':''}${hits.has(k)?' hit':''}${dim?' dim':''}${t.items.length?'':' empty'}" data-k="${k}" aria-label="${k}，${label}，${t.items.length} 個品項">${strip}<span class="lbl"><b>第 ${tierNo} 層${mobile?'':'　'+(t.items.length?t.items.length+' 項':'空')}</b><span>${mobile?(t.items.length?t.items.length+' 項｜':'')+label:label}</span></span>${mobile?'':`<span class="flags">${t.inactive?'⛔':''}${t.mismatch?'⚠':''}${t.items.length?` <span class="badge">${t.items.length}</span>`:''}</span>`}</button>`}
+function renderLegend(el){el.innerHTML=CATS.map(c=>`<span class="chip${hidden.has(c.id)?' off':''}" data-cat="${c.id}"><i style="background:${c.c}"></i>${c.name}</span>`).join('')}
+function renderPlan(){document.getElementById('planTitle').textContent=wh+' 倉庫';
+ document.getElementById('plan').innerHTML=ROWS.map((r,ri)=>`<div class="row"><div class="row-label">${r}<small>排</small></div>${BAYS.map(b=>`<div class="bay"><div class="bay-title"><span>第 ${b} 組</span><span class="edit-only"><button class="btn small">✎</button><button class="btn small warn">🗑</button></span></div>${TIERS.map(t=>tierHTML(`${wh}-${r}-${b}-${t}`)).join('')}<button class="add-ghost edit-only">＋ 新增層</button></div>`).join('')}</div>${ri<ROWS.length-1?'<div class="aisle">走　道</div>':''}`).join('')+'<div class="edit-only" style="gap:8px;margin:10px 0 0 66px"><button class="add-ghost" style="padding:6px 12px">＋ 新增排</button><button class="add-ghost" style="padding:6px 12px">＋ 新增組（選排）</button></div>';}
+function crumb(k){const [w,r,b,t]=k.split('-');return `${w} 倉庫 › ${r} 排 › 第 ${b} 組 › 第 ${t} 層`}
+function itemsHTML(k,compact=false){const t=tierInfo(k);if(!t.items.length)return '<div class="hint">此層目前沒有品項。</div>';
+ return t.items.map(i=>{const others=locsOf(i.code).filter(l=>l.k!==k).map(l=>l.k+(l.primary?'★':''));const mis=t.cats.length&&!t.cats.includes(i.cat);
+  return `<div class="${compact?'mcard':'item'}"><div><span class="nm">${i.name}</span>${i.primary?'<span class="tag primary">★主要</span>':''}${mis?'<span class="tag mismatch">種類不符</span>':''}${i.qty===0?'<span class="tag inactive">庫存 0，可移除</span>':''}</div><div class="qty">${i.qty} ${i.unit}</div><div class="meta"><span class="code">${i.code}</span>　${cat(i.cat).name}｜${i.bm}${others.length?`<br>也放在：${others.join('、')}`:''}</div>${compact?'':`<div class="acts"><button class="btn small">移架</button>${i.primary?'':'<button class="btn small">設為主要</button>'}<button class="btn small">備註</button><button class="btn small warn">移除</button></div>`}</div>`}).join('')}
+function renderPanel(){const k=sel,t=tierInfo(k);document.getElementById('panel').innerHTML=`<div class="crumb">${crumb(k)}</div><h3><span class="code" style="font-size:16px">${k}</span><button class="btn small">編輯層</button></h3>
+ ${t.inactive?'<div class="tag inactive" style="margin:0 0 8px">⛔ 此層已停用：不可新增指定，請將品項移架</div>':''}
+ <div class="sec" style="margin-top:4px"><div class="sec-head">規劃種類<button class="btn small">修改種類</button></div><div class="chips">${t.cats.length?t.cats.map(c=>`<span class="chip"><i style="background:${cat(c).c}"></i>${cat(c).name}</span>`).join(''):'<span class="hint">未規劃（不限種類）</span>'}</div></div>
+ <div class="sec"><div class="sec-head">品項（${t.items.length}）<button class="btn small primary">＋ 指定品項</button></div>${itemsHTML(k)}</div>
+ <div class="sec hint">數量為既有「即時庫存」總數（期初＋進貨−取貨＋盤點）。第二階段若啟用位置數量，這裡會多一欄「本層數量」與上架／取出按鈕。<br>最後異動：倉管 A　2026-12-05 14:20　<a style="color:var(--green)">查看歷程</a></div>`}
+function unassigned(){return ITEMS.filter(i=>!locsOf(i.code).length)}
+function renderUnassigned(){const u=unassigned();document.getElementById('unassignedCount').textContent=u.length;document.getElementById('unassignedList').innerHTML=u.map(i=>`<li><span class="code">${i.code}</span> ${i.name}（${cat(i.cat).name}，庫存 ${i.qty} ${i.unit}）<button class="btn small">指定位置</button></li>`).join('')}
+function search(q){hits=new Set();const r=document.getElementById('results');q=q.trim().toLowerCase();if(!q){r.innerHTML='';return}
+ const found=[];Object.entries(ASG).forEach(([k,a])=>{a.forEach(x=>{const i=byCode(x.code);if([i.code,i.name,i.bm].join(' ').toLowerCase().includes(q)||k.toLowerCase().startsWith(q)){found.push({k,i});if(k.startsWith(wh))hits.add(k)}})});
+ Object.keys(PLAN).forEach(k=>{if(k.toLowerCase().startsWith(q)&&k.startsWith(wh))hits.add(k)});
+ r.innerHTML=found.length?'搜尋結果：'+found.map(f=>`${f.i.name} → <a data-go="${f.k}">${f.k}</a>`).join('；'):'找不到符合的品項或位置。'}
+function refresh(){renderLegend(document.getElementById('legend'));renderPlan();renderPanel();renderUnassigned();renderMobile()}
+document.addEventListener('click',e=>{const tier=e.target.closest('.tier');if(tier){sel=tier.dataset.k;if(tier.closest('#phone')){openSheet(sel)}else{refresh()}return}
+ const chip=e.target.closest('[data-cat]');if(chip){const id=chip.dataset.cat;hidden.size===0?CATS.forEach(c=>c.id!==id&&hidden.add(c.id)):hidden.has(id)?hidden.delete(id):hidden.add(id);if(hidden.size===CATS.length)hidden.clear();refresh();return}
+ const w=e.target.closest('[data-wh]');if(w){wh=w.dataset.wh;document.querySelectorAll('[data-wh]').forEach(b=>b.classList.toggle('on',b===w));sel=wh+'-A-1-3';search(document.getElementById('q').value);refresh();return}
+ const mw=e.target.closest('[data-mwh]');if(mw){wh=mw.dataset.mwh;document.querySelectorAll('[data-mwh]').forEach(b=>b.classList.toggle('on',b===mw));renderMobile();return}
+ const go=e.target.closest('[data-go]');if(go){const k=go.dataset.go;wh=k.slice(0,2);document.querySelectorAll('[data-wh]').forEach(b=>b.classList.toggle('on',b.dataset.wh===wh));sel=k;search(document.getElementById('q').value);refresh();return}
+ const v=e.target.closest('[data-view]');if(v){document.body.classList.toggle('mobile',v.dataset.view==='mobile');document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('on',b===v));return}
+ const acc=e.target.closest('.acc>button');if(acc){acc.parentElement.classList.toggle('closed');acc.nextElementSibling.hidden=!acc.nextElementSibling.hidden;return}
+ if(e.target.id==='scrim')closeSheet();
+});
+document.getElementById('q').addEventListener('input',e=>{search(e.target.value);renderPlan()});
+document.getElementById('editBtn').addEventListener('click',e=>{document.body.classList.toggle('editing');e.target.classList.toggle('primary')});
+document.getElementById('unassignedBtn').addEventListener('click',()=>{document.getElementById('unassignedBox').hidden=false});
+document.getElementById('closeUnassigned').addEventListener('click',()=>{document.getElementById('unassignedBox').hidden=true});
+// 手機
+function renderMobile(){renderLegend(document.getElementById('mlegend'));const q=(document.getElementById('mq')?.value||'').trim().toLowerCase();
+ document.getElementById('mbody').innerHTML=(q?`<div class="mcard">${Object.entries(ASG).flatMap(([k,a])=>a.map(x=>({k,i:byCode(x.code)}))).filter(f=>[f.i.code,f.i.name,f.i.bm,f.k].join(' ').toLowerCase().includes(q)).map(f=>`<div style="padding:6px 0;border-bottom:1px dashed var(--line)">${f.i.name}<br><span class="code">${f.k}</span></div>`).join('')||'找不到符合項目'}</div>`:'')+
+ ROWS.map((r,ri)=>{const keys=BAYS.flatMap(b=>TIERS.map(t=>`${wh}-${r}-${b}-${t}`)),n=keys.reduce((s,k)=>s+(ASG[k]||[]).length,0);
+  return `<div class="acc"><button>${r} 排 <small>${keys.length} 層・${n} 個品項 ${ri===0?'▴':'▾'}</small></button><div class="bays"${ri===0?'':' hidden'}>${BAYS.map(b=>`<div class="bay"><div class="bay-title"><span>第 ${b} 組</span></div>${TIERS.map(t=>tierHTML(`${wh}-${r}-${b}-${t}`,true)).join('')}</div>`).join('')}</div></div>`}).join('')}
+function openSheet(k){const t=tierInfo(k);document.getElementById('sheetBody').innerHTML=`<div class="crumb">${crumb(k)}</div><h3 style="margin:4px 0 8px;font-size:18px"><span class="code">${k}</span></h3><div class="chips" style="margin-bottom:10px">${t.cats.map(c=>`<span class="chip"><i style="background:${cat(c).c}"></i>${cat(c).name}</span>`).join('')||'<span class="hint">未規劃（不限種類）</span>'}</div>${itemsHTML(k,true)}`;
+ document.getElementById('sheet').classList.add('open');document.getElementById('scrim').classList.add('open')}
+function closeSheet(){document.getElementById('sheet').classList.remove('open');document.getElementById('scrim').classList.remove('open')}
+document.getElementById('mq').addEventListener('input',renderMobile);
+refresh();
+</script>
+</body>
+</html>
