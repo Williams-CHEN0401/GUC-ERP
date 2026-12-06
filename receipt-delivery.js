@@ -50,6 +50,7 @@ async function openReceiptDelivery(id){
  first.querySelector('[data-delivery-number]').textContent=`進貨單：${receiptDocument(id)?.documentNo||id}`;
  first.querySelector('[name="deliveryDate"]').value=today();
  first.querySelector('[data-delivery-site]').disabled=!['customers','projects'].every(m=>canModule(m,'VIEW'))||!canModule('pickups','CREATE')||!canModule('pickups','VIEW');
+ if(typeof refreshReceiptDeliveryStorage==='function')refreshReceiptDeliveryStorage();
  if(site.open)site.close();if(!first.open)first.showModal();
 }
 (()=>{

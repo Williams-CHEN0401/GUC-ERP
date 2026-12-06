@@ -7,7 +7,7 @@
 | 工作樹 | `F:\GUC-Docker\workspaces\inventory-location-design\erp`（分支 `docs/inventory-location-design`，從 origin/main 建立） |
 | 狀態 | **只做評估與設計**：未改程式、未建 migration、未發布 |
 | 畫面示意 | [20261206-inventory-storage-map-mockup.html](20261206-inventory-storage-map-mockup.html)（可直接用瀏覽器開啟，含桌機與手機版） |
-| 實作狀態（2026-12-06 補註） | 第一階段（只記位置）已依本文件實作於分支 `feature/inventory-storage-map`（基準 main `0150cc4`），測試站驗收見 [驗收報告](../驗收報告/20261206_倉儲配置第一階段.md)；尚未發布正式站。 |
+| 實作狀態（2026-12-06 補註） | 第一階段（只記位置）已依本文件實作於分支 `feature/inventory-storage-map`（基準 main `0150cc4`），測試站驗收見 [驗收報告](../驗收報告/20261206_倉儲配置第一階段.md)，已於 main `b0fccff`（#160）合併。第一階段補完（確認送達公司位置提示、品項明細全部位置）見下方差異第 6 項。 |
 
 ### 第一階段實作與本文件的差異（2026-12-06 補註）
 
@@ -18,7 +18,10 @@
 3. **§8 讀取**：`inventory` 與 `transactions` scope 不另做輕量的 `storage_assignments`，而是同樣附加 `inventory_storage`（與 `scope=inventory_storage` 同一支 `inventory_storage_read_v1`）；取貨或進貨專用帳號的交易資料也附加（只讀選單的 `options_only` 不附加）。`permissions` 多一個 `manage`（＝inventory VIEW，用來顯示管理畫面）。
 4. **§17 的決定**：層由下往上編號；需要主要位置；種類不符先警告、確認後可放；一層可規劃多個種類；取貨與進貨人員可唯讀查看；沿用 inventory 權限；結構以「快速建立」產生，測試站重置時以 `scripts/test-env-inventory-storage-demo.sql` 產生 1F／2F 示範結構；既有品項逐一指定；平面圖自動排列。
 5. **畫面**：網站 CSP 為 `style-src 'self'`，所以種類顏色改用 CSS 類別（`.storage-tone-N`），組數以 CSSOM 設定，不使用 HTML `style` 屬性。
-6. **尚未做**：「確認送達公司」視窗內的位置提示、品項明細視窗列出全部位置（目前在即時庫存「存放位置」欄與倉儲配置搜尋可看到）。
+6. **第一階段補完（2026-12-06，分支 `feature/inventory-storage-phase1b`，基準 main `b0fccff`）**：「確認送達公司」視窗內的位置提示、品項明細視窗列出全部位置，已實作並在測試站驗收，見 [驗收報告](../驗收報告/20261206_倉儲配置第一階段補完.md)；尚未發布正式站。實作細節：
+   - 確認送達視窗的位置代碼沿用進貨單據提示的連結（開啟唯讀配置圖並定位到該層），送達視窗保持開啟；未指定位置且帳號有 inventory 新增權限時顯示「指定位置」，在視窗上方以下拉選單指定。
+   - 品項明細（修改品項視窗）只顯示、不新增表單欄位，儲存內容不變；點位置代碼切到「倉儲配置」並開啟該層，有未儲存的修改時先確認。
+   - 不改 migration 與 Gateway：資料沿用 `inventory`／`transactions` 快照附帶的倉儲資料。
 
 ---
 

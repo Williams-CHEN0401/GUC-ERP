@@ -112,6 +112,24 @@
 .storage-hint-line{display:block;font-size:12px;line-height:1.6;color:var(--muted,#62685b);white-space:normal}
 .transaction-storage{flex-basis:100%;grid-column:1/-1}
 .storage-adjust-hint .storage-link,.transaction-storage .storage-link{color:#11745a;text-decoration:underline;border:0;background:none;padding:0;font:inherit;cursor:pointer}
+/* 確認送達公司：各品項的建議上架位置（清單過長時捲動，送達按鈕維持可見） */
+.receipt-delivery-storage{border:1px solid var(--line,#dcded2);border-radius:8px;padding:10px 12px;margin:0 0 16px;background:var(--canvas,#f7f6f0)}
+.receipt-delivery-storage h3{margin:0;font-size:15px}
+.receipt-delivery-dialog .receipt-delivery-storage p{margin:4px 0;line-height:1.5}
+.receipt-delivery-storage ul{list-style:none;margin:6px 0 0;padding:0;max-height:min(38vh,320px);overflow:auto;overscroll-behavior:contain}
+.receipt-delivery-storage li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:7px 0;border-top:1px dashed var(--line,#dcded2)}
+.receipt-delivery-storage li .storage-hint-line{grid-column:1/-1}
+.storage-delivery-item{min-width:0;overflow-wrap:anywhere}
+.storage-delivery-qty{font-weight:600;white-space:nowrap;text-align:right}
+.receipt-delivery-dialog .receipt-delivery-storage .storage-link{min-height:0;color:#11745a;text-decoration:underline;border:0;background:none;padding:2px 0;font:inherit;cursor:pointer}
+/* 品項明細（修改品項視窗）：全部存放位置 */
+.storage-item-detail{border:1px solid var(--line,#dcded2);border-radius:8px;padding:10px 12px;background:var(--canvas,#f7f6f0);color:var(--ink,#303b34);font-size:13px}
+.storage-item-detail-head{font-size:14px;margin-bottom:2px}
+.storage-item-detail ul{list-style:none;margin:4px 0 0;padding:0}
+.storage-item-detail li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;padding:6px 0;border-top:1px dashed var(--line,#dcded2)}
+.storage-item-detail li small{flex-basis:100%;color:var(--muted,#62685b);font-size:12px;overflow-wrap:anywhere}
+.storage-item-detail .storage-tag{margin-left:0}
+.storage-item-detail .storage-hint,.receipt-delivery-storage .storage-hint{color:var(--muted,#62685b)}
 /* 對話框 */
 .storage-dialog{width:min(760px,calc(100vw - 32px));max-height:90vh;box-sizing:border-box;border:1px solid var(--line,#dcded2);border-radius:10px;background:var(--surface,#fffefa);color:var(--ink,#303b34);padding:0 0 20px;overflow:auto;box-shadow:0 24px 80px #303b3433}
 .storage-dialog-wide{width:min(1360px,calc(100vw - 24px));height:calc(100vh - 40px)}
@@ -185,5 +203,7 @@
  .storage-dialog-wide{height:calc(100vh - 12px)}
  .storage-dialog-body{margin:0 12px}
  .storage-form .form-submit button{flex:1 1 140px;min-height:44px}
+ .storage-item-detail .storage-cell-link,.storage-item-detail .storage-link,.receipt-delivery-dialog .receipt-delivery-storage .storage-link{padding:6px 2px}
+ .receipt-delivery-storage ul{max-height:none;overflow:visible}
 }
 @media(prefers-reduced-motion:reduce){.storage-panel,.storage-scrim{transition:none}}
