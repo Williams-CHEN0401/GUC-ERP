@@ -27,18 +27,73 @@ function updateConstructionDrawingPathHint() {
 function constructionDrawingFields() {
   const context = constructionDrawingContext;
   const project = byId(state.projects, context?.project_id);
-  // 同一視窗分成「工程圖與點位」「上傳工程圖」兩個分頁；沒有上傳權限時只顯示檢視。
-  const tabs = context?.can_upload ? `<nav class="span-2 drawing-window-tabs" role="tablist" aria-label="工程圖視窗"><button type="button" role="tab" class="outline" data-drawing-tab="view" aria-selected="true">工程圖與點位</button><button type="button" role="tab" class="outline" data-drawing-tab="upload" aria-selected="false">上傳工程圖</button></nav>` : '';
+  // 同一視窗分成「工程圖與點位」「上傳工程圖」「設備進度紀錄」分頁；沒有上傳權限時不顯示上傳分頁。
+  const tabs = `<nav class="span-2 drawing-window-tabs" role="tablist" aria-label="工程圖視窗"><button type="button" role="tab" class="outline" data-drawing-tab="view" aria-selected="true">工程圖與點位</button>${context?.can_upload ? '<button type="button" role="tab" class="outline" data-drawing-tab="upload" aria-selected="false">上傳工程圖</button>' : ''}<button type="button" role="tab" class="outline" data-drawing-tab="history" aria-selected="false">設備進度紀錄</button></nav>`;
   return `<section class="span-2 construction-drawing-heading"><h3>${esc(project?.code || '')}｜${esc(project?.name || '')}</h3>${globalThis.GUC_PUBLIC_CONFIG?.constructionDrawingsIsolated ? '<p class="nas-upload-guard"><b>隔離測試：上傳檔案只保留在測試服務，不會寫入正式 NAS。</b></p>' : ''}</section>${tabs}
     <section class="span-2 drawing-tab-panel" data-drawing-pane="view" role="tabpanel"><div class="construction-drawing-toolbar"><h3>已上傳工程圖</h3><button type="button" class="outline" data-drawing-reload>重新讀取</button></div>${drawingDeviceSearchField()}<p id="constructionDrawingStatus" role="status" aria-live="polite"></p><div id="drawingServiceTabs"></div><div id="drawingPager"></div><div id="drawingAnnotationViewer" hidden></div><div id="constructionDrawingList"></div></section>
-    ${context?.can_upload ? `<section class="span-2 construction-drawing-upload drawing-tab-panel" data-drawing-pane="upload" role="tabpanel" hidden><h3>上傳工程圖</h3>${drawingUploadPlanField()}${constructionDrawingContextFields()}<label class="attachment-dropzone"><span>選擇工程圖（可多選）</span><input name="drawingFiles" type="file" multiple required accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.dwg,.dxf"><small>每次最多 ${MAX_WORKLOG_ATTACHMENT_FILES} 個檔案，每個最多 ${formatBytes(MAX_ATTACHMENT_BYTES)}，合計最多 ${formatBytes(MAX_WORKLOG_ATTACHMENT_FILES * MAX_ATTACHMENT_BYTES)}。同名檔案會詢問覆蓋、另存或取消。</small><output id="constructionDrawingFileSummary">尚未選擇檔案</output></label><label>工程圖說明<textarea name="drawingDescription" maxlength="1000" rows="2"></textarea></label><div id="attachmentUploadProgress" class="attachment-upload-progress" role="status" aria-live="polite" hidden></div><div class="construction-drawing-toolbar"><button type="submit" class="primary">檢查並上傳工程圖</button><button type="button" class="outline" data-drawing-new-batch hidden>選擇其他檔案</button></div></section>` : '<p class="span-2 form-sync-hint">您可查看與下載此施工規劃的工程圖；上傳由具管理權限的人員操作。</p>'}
+    ${context?.can_upload ? `<section class="span-2 construction-drawing-upload drawing-tab-panel" data-drawing-pane="upload" role="tabpanel" hidden><h3>上傳工程圖</h3>${drawingUploadPlanField()}${constructionDrawingContextFields()}<label class="attachment-dropzone"><span>選擇工程圖（可多選）</span><input name="drawingFiles" type="file" multiple required accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.dwg,.dxf"><small>每次最多 ${MAX_WORKLOG_ATTACHMENT_FILES} 個檔案，每個最多 ${formatBytes(MAX_ATTACHMENT_BYTES)}，合計最多 ${formatBytes(MAX_WORKLOG_ATTACHMENT_FILES * MAX_ATTACHMENT_BYTES)}。同名檔案會詢問覆蓋、另存或取消。</small><output id="constructionDrawingFileSummary">尚未選擇檔案</output></label><label>工程圖說明<textarea name="drawingDescription" maxlength="1000" rows="2"></textarea></label><div id="attachmentUploadProgress" class="attachment-upload-progress" role="status" aria-live="polite" hidden></div><div class="construction-drawing-toolbar"><button type="submit" class="primary">檢查並上傳工程圖</button><button type="button" class="outline" data-drawing-new-batch hidden>選擇其他檔案</button></div></section>` : '<p class="span-2 form-sync-hint drawing-tab-panel" data-drawing-pane="view">您可查看與下載此施工規劃的工程圖；上傳由具管理權限的人員操作。</p>'}
+    ${drawingProgressHistoryPanel()}
     <div class="span-2"><button type="button" class="outline" data-construction-project="${esc(context?.project_id || '')}">返回施工規劃</button></div>`;
 }
 
 function showConstructionDrawingTab(name) {
   for (const tab of document.querySelectorAll('#modalForm [data-drawing-tab]')) tab.setAttribute('aria-selected', String(tab.dataset.drawingTab === name));
   for (const panel of document.querySelectorAll('#modalForm [data-drawing-pane]')) panel.hidden = panel.dataset.drawingPane !== name;
+  if (name === 'history') loadDrawingProgressHistory().catch(() => {});
 }
+
+// 「設備進度紀錄」分頁：本案在工程圖或儲存工作日誌後更新的設備進度（不建立工作日誌），以及施工日誌填報的設備進度。
+// 切換到分頁時讀取；在工程圖更新設備進度後標示需重新讀取（分頁開啟中則立即重新讀取）。
+let drawingProgressHistory = {projectId:null,data:null,stale:true,request:0};
+function drawingProgressHistoryPanel() {
+  const plans = constructionDrawingContext?.plans || [];
+  return `<section class="span-2 drawing-tab-panel progress-history" data-drawing-pane="history" role="tabpanel" hidden><div class="construction-drawing-toolbar"><h3>設備進度紀錄</h3><button type="button" class="outline" data-progress-history-reload>重新讀取</button></div>
+    <p class="form-sync-hint">在工程圖（設備註解「修改進度」、「更新本圖設備進度」）或儲存工作日誌後更新的設備進度記錄於此，不會新增工作日誌，也不計入施工人數；施工日誌填報的設備進度一併列出。</p>
+    <div class="progress-history-filters"><label>搜尋<input type="search" data-progress-history-search placeholder="設備編號、主項目、子項目"></label>
+      <label>來源<select data-progress-history-source><option value="">全部來源</option>${Object.entries(PROGRESS_HISTORY_SOURCES).map(([key,label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
+      <label>主項目<select data-progress-history-plan><option value="">全部主項目</option>${plans.map(plan => `<option value="${esc(plan.id)}">${esc(plan.content)}</option>`).join('')}</select></label></div>
+    <p data-progress-history-status role="status" aria-live="polite"></p><div data-progress-history-list></div></section>`;
+}
+async function loadDrawingProgressHistory(force = false) {
+  const panel = document.querySelector('#modalForm [data-drawing-pane="history"]'), projectId = constructionDrawingContext?.project_id;
+  if (!panel || !projectId) return;
+  if (!force && !drawingProgressHistory.stale && drawingProgressHistory.projectId === projectId && drawingProgressHistory.data) { renderDrawingProgressHistory(); return; }
+  const request = ++drawingProgressHistory.request, session = constructionDrawingSession, status = panel.querySelector('[data-progress-history-status]');
+  status.textContent = '正在讀取設備進度紀錄…';
+  try {
+    const data = await apiRequest({method:'GET',scope:'construction_equipment_progress',projectId});
+    if (request !== drawingProgressHistory.request || session !== constructionDrawingSession || constructionDrawingContext?.project_id !== projectId) return;
+    drawingProgressHistory = {...drawingProgressHistory,projectId,data:data.progress || {entries:[],total:0},stale:false};
+    renderDrawingProgressHistory();
+  } catch (error) {
+    if (request === drawingProgressHistory.request && status.isConnected) status.textContent = `設備進度紀錄讀取失敗：${error.message}`;
+    throw error;
+  }
+}
+function renderDrawingProgressHistory() {
+  const panel = document.querySelector('#modalForm [data-drawing-pane="history"]');
+  if (!panel || !drawingProgressHistory.data) return;
+  const {entries = [], total = 0} = drawingProgressHistory.data;
+  const rows = progressHistoryRows(entries,{keyword:panel.querySelector('[data-progress-history-search]').value,source:panel.querySelector('[data-progress-history-source]').value,plan:panel.querySelector('[data-progress-history-plan]').value});
+  panel.querySelector('[data-progress-history-list]').innerHTML = rows.map(progressHistoryEntryHtml).join('') || `<p class="progress-history-empty">${entries.length ? '沒有符合條件的設備進度紀錄。' : '尚無設備進度紀錄。'}</p>`;
+  panel.querySelector('[data-progress-history-status]').textContent = `共 ${total} 筆紀錄${total > entries.length ? `，顯示最近 ${entries.length} 筆` : ''}${rows.length !== entries.length ? `；符合條件 ${rows.length} 筆` : ''}。`;
+}
+function markDrawingProgressHistoryStale() {
+  drawingProgressHistory.stale = true;
+  const panel = document.querySelector('#modalForm [data-drawing-pane="history"]');
+  if (panel && !panel.hidden) loadDrawingProgressHistory(true).catch(() => {});
+}
+document.addEventListener('input', event => {
+  if (event.target.matches?.('#modalForm [data-progress-history-search]')) renderDrawingProgressHistory();
+});
+document.addEventListener('change', event => {
+  if (event.target.matches?.('#modalForm [data-progress-history-source],#modalForm [data-progress-history-plan]')) renderDrawingProgressHistory();
+});
+document.addEventListener('click', event => {
+  if (!event.target.closest('#modalForm [data-progress-history-reload]')) return;
+  event.preventDefault();
+  loadDrawingProgressHistory(true).catch(error => showToast(error.message,'設備進度紀錄讀取失敗'));
+});
 document.addEventListener('click', event => {
   const tab = event.target.closest('#modalForm [data-drawing-tab]');
   if (!tab) return;
@@ -359,6 +414,7 @@ async function openProjectDrawings(projectId,planId) {
   const data = await projectDrawingContext(projectId,planId);
   if (generation !== constructionDrawingRequest) return;
   constructionDrawingContext = data;
+  drawingProgressHistory.stale = true;
   closeDrawingAnnotations();
   openModal('constructionDrawingModal', data.construction_plan_id);
   document.querySelector('#modalHint').textContent = '查看及上傳依施工規劃權限驗證；上傳完成後會重新讀取工程圖清單。';
@@ -486,6 +542,7 @@ window.addEventListener('guc:session-changed',() => {
   for (const download of constructionDrawingDownloads) { download.controller.abort(); download.viewer?.close(); }
   constructionDrawingDownloads.clear();
   constructionDrawingBatches.clear(); constructionDrawingContext = null; constructionDrawingRequest++;
+  drawingProgressHistory = {projectId:null,data:null,stale:true,request:drawingProgressHistory.request + 1};
   const modal = document.querySelector('#simpleModal');
   if (modal?.dataset.type === 'constructionDrawingModal') {
     const form = document.querySelector('#modalForm');
@@ -755,6 +812,7 @@ function applyDrawingProgress(view,plans){
 async function openDrawingProgress(view,codes){
   const projectId=constructionDrawingContext.project_id;
   await openEquipmentProgressBatch({projectId,source:'drawing',codes,onSaved:async()=>{
+    markDrawingProgressHistoryStale();
     if(activeDrawingAnnotation!==view)return;
     const note=view.host.querySelector('.drawing-note');
     if(note&&!note.hidden&&view.noteCode){await openMarkerNote(view,view.noteCode,view.notePos);return;}
@@ -786,13 +844,14 @@ async function openMarkerNote(view,code,pos){
       (editable?`<p><button type="button" class="outline" data-note-progress="${esc(code)}">修改進度</button></p>`:'')+
       visible.map(p=>`<strong>${esc(p.content)}</strong><ul>${(p.items||[]).filter(i=>itemAppliesTo(i,code,p)||(p.equipment_state||[]).some(e=>e.code===code&&e.item===i.id)).map(i=>{
         const record=(p.equipment_state||[]).find(e=>e.code===code&&e.item===i.id);
-        return `<li>${esc(i.title)}　${esc(equipmentStates[record?.status]||'未填報')}${record?.log_date?`（${esc(record.log_date)}）`:''}</li>`;
+        const day=record?.log_date||record?.record_date;
+        return `<li>${esc(i.title)}　${esc(equipmentStates[record?.status]||'未填報')}${day?`（${esc(day)}）`:''}</li>`;
       }).join('')||'<li>未指派施工子項目</li>'}</ul>`).join('');
   }catch(error){if(activeDrawingAnnotation===view&&seq===view.lookup)note.textContent=error.message;}
 }
 
 document.addEventListener('keydown',event=>{
-  if(event.key!=='Enter'||!event.target.matches?.('[data-device-search],[data-drawing-filter],[data-panel-search],[data-drawing-edit] input'))return;
+  if(event.key!=='Enter'||!event.target.matches?.('[data-device-search],[data-drawing-filter],[data-panel-search],[data-drawing-edit] input,[data-progress-history-search]'))return;
   event.preventDefault();
   if(event.target.matches('[data-device-search]')){const first=event.target.closest('.drawing-device-search').querySelector('[data-locate-device]');if(first)first.click();}
 });

@@ -92,6 +92,62 @@ test('套用到 lists only the sub-items the devices belong to, grouped by main 
   assert.match(readFileSync(new URL('../construction-progress-batch.js',import.meta.url),'utf8'),/const basis=selected\.size\?rows\.filter\(row=>selected\.has\(row\.code\)\):listed\(\);/);
 });
 
+test('saving no longer creates work logs: the dialog and toast point to the drawing progress history tab',()=>{
+  const source=readFileSync(new URL('../construction-progress-batch.js',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/新增一篇|進度日誌/);
+  assert.doesNotMatch(source,/loadedScopes\.delete\('worklogs'\)/);
+  assert.match(source,/不會新增工作日誌，也不計入施工人數/);
+  assert.match(source,/可在工程圖「設備進度紀錄」分頁查看/);
+});
+
+// 工程圖「設備進度紀錄」分頁：一次儲存（或一篇施工日誌）一筆。
+const historyEntries=()=>[
+  {kind:'record',id:'r1',source:'drawing',date:'2026-12-07',created_at:'2026-12-07T09:31:27Z',actor:'Williams',cell_count:3,source_log:null,
+    changes:[{plan_id:'p-cam',plan:'設備安裝',item_id:'cam-mount',item:'監視器安裝',code:'CAM10',status:'done',before:null},
+      {plan_id:'p-cam',plan:'設備安裝',item_id:'cam-mount',item:'監視器安裝',code:'CAM11',status:'working',before:'pending'},
+      {plan_id:'p-pipe',plan:'配管作業',item_id:'parking',item:'停車場配管施工',code:'CAM10',status:'done',before:'working'}]},
+  {kind:'record',id:'r2',source:'work_log',date:'2026-12-06',created_at:'2026-12-06T08:00:00Z',actor:'王小明',cell_count:1,
+    source_log:{id:'log-9',date:'2026-12-06',title:'停車場施工',can_open:true},
+    changes:[{plan_id:'p-pipe',plan:'配管作業',item_id:'parking',item:'停車場配管施工',code:'CAM27',status:'done',before:null}]},
+  {kind:'log',id:'log-1',source:'log',date:'2026-12-05',created_at:'2026-12-05T08:00:00Z',actor:null,cell_count:1,log:{id:'log-1',can_open:false},
+    changes:[{plan_id:'p-cam',plan:'設備安裝',item_id:'cam-mount',item:'監視器安裝',code:'CAM12',status:'na'}]},
+];
+
+test('progress history filters by source, main item and keyword, keeping only matching cells',()=>{
+  const c=load(),entries=historyEntries(),ids=rows=>plain(rows.map(r=>[r.id,r.changes.map(x=>x.code+'@'+x.plan_id)]));
+  assert.equal(c.progressHistoryRows(entries).length,3);
+  assert.deepEqual(ids(c.progressHistoryRows(entries,{source:'log'})),[['log-1',['CAM12@p-cam']]]);
+  assert.deepEqual(ids(c.progressHistoryRows(entries,{plan:'p-pipe'})),[['r1',['CAM10@p-pipe']],['r2',['CAM27@p-pipe']]]);
+  assert.deepEqual(ids(c.progressHistoryRows(entries,{keyword:' cam10 '})),[['r1',['CAM10@p-cam','CAM10@p-pipe']]]);
+  assert.deepEqual(ids(c.progressHistoryRows(entries,{keyword:'停車場'})),[['r1',['CAM10@p-pipe']],['r2',['CAM27@p-pipe']]]);
+  assert.deepEqual(plain(c.progressHistoryRows(entries,{keyword:'CAM99'})),[]);
+  // 篩選不會改動原始資料。
+  assert.equal(entries[0].changes.length,3);
+});
+
+test('progress history entries show before → after for records, the source log and an open button only when visible',()=>{
+  const c=load(),[drawing,afterLog,log]=historyEntries();
+  const html=c.progressHistoryEntryHtml(drawing);
+  assert.match(html,/<strong>2026-12-07<\/strong>/);
+  assert.match(html,/data-source="drawing">工程圖</);
+  assert.match(html,/未填報 → <\/span><b class="progress-history-state" data-state="done">已完成/);
+  assert.match(html,/未開始 → <\/span><b class="progress-history-state" data-state="working">施工中/);
+  assert.match(html,/3 格/);
+  assert.doesNotMatch(html,/data-construction-open-log/);
+  const filtered=c.progressHistoryEntryHtml(c.progressHistoryRows([drawing],{keyword:'CAM11'})[0]);
+  assert.match(filtered,/符合 1／3 格/);
+  const linked=c.progressHistoryEntryHtml(afterLog);
+  assert.match(linked,/工作日誌後填報/);
+  assert.match(linked,/來源：2026-12-06 工作日誌「停車場施工」/);
+  assert.match(linked,/data-construction-open-log="log-9"/);
+  const fromLog=c.progressHistoryEntryHtml(log);
+  assert.match(fromLog,/data-source="log">施工日誌</);
+  assert.doesNotMatch(fromLog,/→/);
+  assert.doesNotMatch(fromLog,/data-construction-open-log/);
+  assert.match(fromLog,/data-state="na">不適用/);
+  assert.match(c.progressHistoryEntryHtml({...log,changes:[{...log.changes[0],item:null,code:'<b>x</b>'}]}),/（子項目已刪除）.*&lt;b&gt;x&lt;\/b&gt;|&lt;b&gt;x&lt;\/b&gt;.*（子項目已刪除）/s);
+});
+
 test('changes group by main item, skip unchanged cells and carry the previous status for conflict checks',()=>{
   const c=load(),rows=c.equipmentProgressRows(fixture()),draft=new Map();
   c.applyProgressBatch(rows,draft,new Set(['CAM15']),{target:'all',status:'done'});
