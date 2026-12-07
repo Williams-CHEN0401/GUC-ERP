@@ -14,7 +14,8 @@ const migration=read('../supabase/migrations/20261206100000_inventory_storage_lo
 const frontend=read('../inventory-storage.js');
 const id=n=>`30000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const permission=(module,...actions)=>({module,...Object.fromEntries(['view','create','update','delete'].map(action=>['can_'+action,actions.includes(action)]))});
-const STORAGE_RPCS=/^(generate_storage_layout|save_storage_location|delete_storage_location|set_storage_location_categories|save_storage_assignment|delete_storage_assignment|inventory_storage_read)_v1$/;
+const remnantMigration=read('../supabase/migrations/20261206200000_inventory_storage_remnant_placements.sql');
+const STORAGE_RPCS=/^((generate_storage_layout|save_storage_location|delete_storage_location|set_storage_location_categories|save_storage_assignment|delete_storage_assignment|save_storage_remnant_placement|delete_storage_remnant_placement)_v1|inventory_storage_read_v2)$/;
 
 function gateway(permissions){
  let handler;const calls=[];
@@ -22,7 +23,7 @@ function gateway(permissions){
  const c=vm.createContext({AsyncLocalStorage,performance,URL,URLSearchParams,Request,Response,Headers,AbortController,setTimeout,clearTimeout,crypto,console,Deno:{env:{get:()=>''},serve:fn=>handler=fn}});
  vm.runInContext(gatewaySource,c);c.currentUser=withWebsiteAccess(async()=>user);
  c.get=c.getAll=async()=>[];c.db=async()=>Response.json([],{status:201});
- c.rpc=async(name,args)=>{calls.push({name,args:JSON.parse(JSON.stringify(args))});return name==='inventory_storage_read_v1'?{locations:[],categories:[],assignments:[],permissions:{manage:true}}:{ok:true};};
+ c.rpc=async(name,args)=>{calls.push({name,args:JSON.parse(JSON.stringify(args))});return name==='inventory_storage_read_v2'?{locations:[],categories:[],assignments:[],permissions:{manage:true}}:{ok:true};};
  const send=async(operation,payload)=>{const r=await handler(new Request('https://example.test/inventory-gateway',{method:'POST',body:JSON.stringify({operation,payload})}));return {status:r.status,body:await r.json()};};
  const get=async(query,headers={})=>{const r=await handler(new Request('https://example.test/inventory-gateway?'+query,{headers}));return {status:r.status,body:await r.json()};};
  return {c,send,get,storageCalls:()=>calls.filter(call=>STORAGE_RPCS.test(call.name))};
@@ -31,7 +32,7 @@ const manager=()=>gateway([permission('inventory','view','create','update','dele
 
 test('storage operations reuse inventory CREATE/UPDATE/DELETE and pass the acting user id to SQL',async()=>{
  const g=manager();
- for(const [operation,action] of [['create_storage_layout','CREATE'],['create_storage_location','CREATE'],['update_storage_location','UPDATE'],['delete_storage_location','DELETE'],['update_storage_location_categories','UPDATE'],['create_storage_assignment','CREATE'],['update_storage_assignment','UPDATE'],['delete_storage_assignment','DELETE']])
+ for(const [operation,action] of [['create_storage_layout','CREATE'],['create_storage_location','CREATE'],['update_storage_location','UPDATE'],['delete_storage_location','DELETE'],['update_storage_location_categories','UPDATE'],['create_storage_assignment','CREATE'],['update_storage_assignment','UPDATE'],['delete_storage_assignment','DELETE'],['create_storage_remnant_placement','CREATE'],['update_storage_remnant_placement','UPDATE'],['delete_storage_remnant_placement','DELETE']])
   assert.deepEqual({...g.c.operationPermission(operation,{id:id(2)})},{module:'inventory',action},operation);
  const result=await g.send('create_storage_layout',{warehouse_code:' 1f ',warehouse_name:'1F 倉庫',row_codes:['a','b','c'],bays_per_row:3,tiers_per_bay:3});
  assert.equal(result.status,201,JSON.stringify(result.body));
@@ -39,7 +40,7 @@ test('storage operations reuse inventory CREATE/UPDATE/DELETE and pass the actin
 });
 
 test('view-only inventory users and other modules cannot change storage',async()=>{
- const payloads={create_storage_layout:{warehouse_code:'1F',row_codes:['A'],bays_per_row:1,tiers_per_bay:1},create_storage_location:{kind:'warehouse',code:'1F'},update_storage_location:{id:id(2),row_version:1,name:'x'},delete_storage_location:{id:id(2),row_version:1},update_storage_location_categories:{location_ids:[id(2)],category_ids:[]},create_storage_assignment:{location_id:id(2),inventory_item_ids:[id(3)]},update_storage_assignment:{id:id(2),row_version:1,is_primary:true},delete_storage_assignment:{id:id(2),row_version:1}};
+ const payloads={create_storage_layout:{warehouse_code:'1F',row_codes:['A'],bays_per_row:1,tiers_per_bay:1},create_storage_location:{kind:'warehouse',code:'1F'},update_storage_location:{id:id(2),row_version:1,name:'x'},delete_storage_location:{id:id(2),row_version:1},update_storage_location_categories:{location_ids:[id(2)],category_ids:[]},create_storage_assignment:{location_id:id(2),inventory_item_ids:[id(3)]},update_storage_assignment:{id:id(2),row_version:1,is_primary:true},delete_storage_assignment:{id:id(2),row_version:1},create_storage_remnant_placement:{remnant_line_id:id(3),location_id:id(2)},update_storage_remnant_placement:{id:id(2),row_version:1,location_id:id(4)},delete_storage_remnant_placement:{id:id(2),row_version:1}};
  for(const permissions of [[permission('inventory','view')],[permission('pickups','view','create','update','delete'),permission('purchases','view','create','update','delete')]]){
   const g=gateway(permissions);
   for(const [operation,payload] of Object.entries(payloads)){const r=await g.send(operation,payload);assert.equal(r.status,403,operation);}
@@ -49,6 +50,9 @@ test('view-only inventory users and other modules cannot change storage',async()
  assert.equal((await updater.send('delete_storage_assignment',payloads.delete_storage_assignment)).status,403);
  assert.equal((await updater.send('create_storage_assignment',payloads.create_storage_assignment)).status,403);
  assert.equal((await updater.send('update_storage_assignment',payloads.update_storage_assignment)).status,201);
+ assert.equal((await updater.send('create_storage_remnant_placement',payloads.create_storage_remnant_placement)).status,403);
+ assert.equal((await updater.send('delete_storage_remnant_placement',payloads.delete_storage_remnant_placement)).status,403);
+ assert.equal((await updater.send('update_storage_remnant_placement',payloads.update_storage_remnant_placement)).status,201);
 });
 
 test('malformed codes, ids, versions and oversized batches are rejected before SQL',async()=>{
@@ -83,7 +87,16 @@ test('malformed codes, ids, versions and oversized batches are rejected before S
   ['create_storage_assignment',{location_id:id(2),inventory_item_ids:[id(3)],note:'備'.repeat(201)}],
   ['create_storage_assignment',{location_id:id(2),inventory_item_ids:[id(3)],confirm_category_mismatch:'true'}],
   ['update_storage_assignment',{id:id(2),row_version:1,location_id:'1F-A-1-1'}],
-  ['delete_storage_assignment',{id:id(2),row_version:'x'}]
+  ['delete_storage_assignment',{id:id(2),row_version:'x'}],
+  ['create_storage_remnant_placement',{location_id:id(2)}],
+  ['create_storage_remnant_placement',{remnant_line_id:'RET-20261204',location_id:id(2)}],
+  ['create_storage_remnant_placement',{remnant_line_id:id(3),location_id:'1F-A-1-1'}],
+  ['create_storage_remnant_placement',{remnant_line_id:id(3),location_id:id(2),note:'備'.repeat(201)}],
+  ['create_storage_remnant_placement',{remnant_line_id:id(3),location_id:id(2),confirm_category_mismatch:1}],
+  ['update_storage_remnant_placement',{id:id(2),row_version:0,location_id:id(4)}],
+  ['update_storage_remnant_placement',{id:'bad',row_version:1}],
+  ['update_storage_remnant_placement',{id:id(2),row_version:1,location_id:''}],
+  ['delete_storage_remnant_placement',{id:id(2)}]
  ];
  for(const [operation,payload] of cases){const g=manager(),r=await g.send(operation,payload);assert.ok([400,404].includes(r.status),`${operation} ${JSON.stringify(payload).slice(0,80)} → ${JSON.stringify(r.body)}`);assert.deepEqual(g.storageCalls(),[],operation);}
 });
@@ -108,10 +121,24 @@ test('valid writes are normalized and only include fields the user sent',async()
  ]);
 });
 
+test('remnant box placements are normalized: one box per call, the line id cannot be changed, note only when sent',async()=>{
+ const g=manager();
+ assert.equal((await g.send('create_storage_remnant_placement',{remnant_line_id:id(20),location_id:id(7),note:' 左側 ',inventory_item_id:id(9)})).status,201);
+ assert.equal((await g.send('update_storage_remnant_placement',{id:id(21),row_version:2,location_id:id(8),confirm_category_mismatch:true,remnant_line_id:id(99)})).status,201);
+ assert.equal((await g.send('update_storage_remnant_placement',{id:id(21),row_version:3,note:''})).status,201);
+ assert.equal((await g.send('delete_storage_remnant_placement',{id:id(21),row_version:4})).status,201);
+ assert.deepEqual(g.storageCalls().map(call=>[call.name,call.args]),[
+  ['save_storage_remnant_placement_v1',{p_actor:id(1),p_payload:{confirm_category_mismatch:false,note:'左側',remnant_line_id:id(20),location_id:id(7)}}],
+  ['save_storage_remnant_placement_v1',{p_actor:id(1),p_payload:{confirm_category_mismatch:true,id:id(21),row_version:2,location_id:id(8)}}],
+  ['save_storage_remnant_placement_v1',{p_actor:id(1),p_payload:{confirm_category_mismatch:false,note:'',id:id(21),row_version:3}}],
+  ['delete_storage_remnant_placement_v1',{p_actor:id(1),p_id:id(21),p_row_version:4}]
+ ]);
+});
+
 test('pickup and purchase viewers can read the map; history needs inventory; other modules are denied',async()=>{
  for(const module of ['pickups','purchases','inventory']){
   const g=gateway([permission(module,'view')]),r=await g.get('scope=inventory_storage');
-  assert.equal(r.status,200,module);assert.deepEqual(g.storageCalls(),[{name:'inventory_storage_read_v1',args:{p_actor:id(1),p_filters:{}}}]);
+  assert.equal(r.status,200,module);assert.deepEqual(g.storageCalls(),[{name:'inventory_storage_read_v2',args:{p_actor:id(1),p_filters:{}}}]);
   assert.ok(Array.isArray(r.body.inventory_storage.locations));
  }
  const pickup=gateway([permission('pickups','view')]);
@@ -131,11 +158,11 @@ test('inventory and transactions snapshots carry storage data from the same read
  for(const module of ['pickups','purchases']){
   const p=gateway([permission(module,'view','create')]),transactions=await p.get('scope=transactions');
   assert.equal(transactions.status,200,module);assert.deepEqual(transactions.body.inventory_storage.permissions,{manage:true},module);
-  assert.deepEqual(p.storageCalls(),[{name:'inventory_storage_read_v1',args:{p_actor:id(1),p_filters:{}}}],module);
+  assert.deepEqual(p.storageCalls(),[{name:'inventory_storage_read_v2',args:{p_actor:id(1),p_filters:{}}}],module);
   const options=gateway([permission(module,'view','create')]),choices=await options.get('scope=transactions&options_only=1');
   assert.equal(choices.status,200);assert.ok(!Object.hasOwn(choices.body,'inventory_storage'),'option refresh stays reference-only');assert.deepEqual(options.storageCalls(),[]);
  }
- const failing=gateway([permission('pickups','view')]);failing.c.rpc=async name=>{if(name==='inventory_storage_read_v1')throw Error('relation does not exist');return {};};
+ const failing=gateway([permission('pickups','view')]);failing.c.rpc=async name=>{if(name==='inventory_storage_read_v2')throw Error('relation does not exist');return {};};
  const degraded=await failing.get('scope=transactions');assert.equal(degraded.status,200);assert.ok(degraded.body.errors.some(error=>error.dataset==='inventory_storage'));
 });
 
@@ -145,11 +172,12 @@ test('audit grouping and labels cover the new tables without changing existing m
  assert.equal(g.c.auditOperation('update_storage_location_categories',{}).entityType,'inventory_storage_location_categories');
  assert.equal(g.c.auditOperation('create_storage_layout',{}).entityType,'inventory_storage_locations');
  assert.equal(g.c.auditOperation('save_item_alias',{}).entityType,'supplier_item_aliases');
+ for(const operation of ['create_storage_remnant_placement','update_storage_remnant_placement','delete_storage_remnant_placement'])assert.equal(g.c.auditOperation(operation,{}).entityType,'inventory_storage_remnant_placements',operation);
  const gatewayEntities=JSON.parse(gatewayTs.match(/const AUDIT_ENTITIES:Record<string,string\[\]>=(\{.*?\});/)[1]);
  const ui=read('../audit-ui.js'),uiModules=JSON.parse(ui.match(/exports\.AUDIT_MODULES = (\{.*?\});/)[1]);
  assert.deepEqual(uiModules,gatewayEntities);
- for(const table of ['inventory_storage_locations','inventory_storage_location_categories','inventory_storage_assignments'])assert.ok(gatewayEntities.inventory.includes(table));
- for(const label of ['倉儲位置','層規劃種類','品項上架位置','快速建立倉庫','移除品項位置'])assert.ok(ui.includes(label),label);
+ for(const table of ['inventory_storage_locations','inventory_storage_location_categories','inventory_storage_assignments','inventory_storage_remnant_placements'])assert.ok(gatewayEntities.inventory.includes(table));
+ for(const label of ['倉儲位置','層規劃種類','品項上架位置','快速建立倉庫','移除品項位置','餘料箱位置','指定餘料箱位置','修改餘料箱位置','移除餘料箱位置'])assert.ok(ui.includes(label),label);
 });
 
 function frontendContext(inventoryStorage){
@@ -258,6 +286,22 @@ test('item detail lists every location with the primary mark, notes and inactive
  assert.doesNotMatch(c.storageItemDetailHtml(index,{id:'none',stockStatus:'inactive'}),/data-storage-place/);
 });
 
+test('storage stock text adds cable loose metres, and the empty-shelf hint needs both units at zero',()=>{
+ const c=frontendContext(sampleStorage());
+ assert.equal(c.storageStockText({quantity:5,unit:'台'}),'5 台');
+ assert.equal(c.storageStockText({quantity:5,unit:'台',looseMeters:0}),'5 台','items without loose metres read the same as before');
+ assert.equal(c.storageStockText({quantity:0,unit:'箱',looseMeters:120}),'0 箱＋散料 120 米');
+ assert.equal(c.storageStockText({quantity:2,unit:'箱',looseMeters:12.25}),'2 箱＋散料 12.25 米');
+ assert.equal(c.storageStockText({quantity:3,unit:''}),'3');
+ assert.equal(c.storageOutOfStock({quantity:0,unit:'台'}),true);
+ assert.equal(c.storageOutOfStock({quantity:0,unit:'箱',looseMeters:0}),true);
+ assert.equal(c.storageOutOfStock({quantity:0,unit:'箱',looseMeters:120}),false,'a cable with only loose metres left is still on the shelf');
+ assert.equal(c.storageOutOfStock({quantity:1,unit:'箱'}),false);
+ assert.equal(c.storageOutOfStock(undefined),false);
+ for(const pattern of [/｜庫存 \$\{esc\(storageStockText\(i\)\)\}<\/small><\/span>\$\{canPlace\?/,/｜庫存 \$\{esc\(storageStockText\(i\)\)\}\$\{where\?/,/<div class="storage-item-qty">\$\{it\?esc\(storageStockText\(it\)\):''\}<\/div>/,/\$\{storageOutOfStock\(it\)\?'<span class="storage-tag is-inactive">架上應已無貨，可移除位置<\/span>':''\}/])assert.match(frontend,pattern);
+ assert.doesNotMatch(frontend,/esc\(i\.quantity\)|esc\(it\.quantity\)|Number\(it\.quantity\)===0/,'unassigned list, tier panel and assign dialog all use the shared stock text');
+});
+
 function fakeNode(extra={}){const node={dataset:{},attributes:{},innerHTML:'',hidden:false,setAttribute(name,value){this.attributes[name]=value;},...extra};return node;}
 test('delivery dialog and item modal blocks are inserted once, refreshed in place and hidden without data',()=>{
  const c=frontendContext(sampleStorage()),receiptSource=read('../receipt-documents.js');
@@ -327,4 +371,103 @@ test('storage markup is CSP-safe: no style attributes, category colours come fro
  const palette=JSON.parse(js.match(/const STORAGE_PALETTE=(\[[^\]]+\])/)[1].replaceAll("'",'"'));
  palette.forEach((color,i)=>assert.ok(css.includes(`.storage-tone-${i}{background:${color}}`),`missing .storage-tone-${i}`));
  assert.match(css,/repeat\(var\(--bays,3\),minmax\(150px,1fr\)\)/);
+ for(const rule of ['.storage-badge.is-remnant{','.storage-tag.is-remnant{','.storage-boxes{','.storage-item-detail-boxes{'])assert.ok(css.includes(rule),rule);
+});
+
+// 餘料箱：案場餘料入庫的散料，每列一箱（read_v2 的 remnants），逐箱指定放置的層。
+const remnantBox=(n,extra={})=>({id:id(n),inventory_item_id:'i2',label:`RET-20261204／第${n-60}箱`,document_id:id(90),document_no:'RET-20261204',return_date:'2026-12-04',line_no:n-60,status:'active',received_meters:100,remaining_meters:80,placement:null,...extra});
+function remnantStorage(){
+ const s=sampleStorage();
+ s.remnants=[remnantBox(61),remnantBox(62,{remaining_meters:35.5,placement:{id:id(71),location_id:id(5),note:'靠牆 <箱>',row_version:2}}),remnantBox(63,{remaining_meters:0,placement:{id:id(72),location_id:id(4),note:'',row_version:1}}),remnantBox(64,{status:'cancelled',placement:{id:id(73),location_id:id(5),note:'',row_version:1}}),remnantBox(65,{remaining_meters:0})];
+ return s;
+}
+const cable={id:'i2',code:'CB001',name:'Cat6 網路線',brand:'',model:'',stockStatus:'active'};
+
+test('remnant boxes are indexed per tier and per item; only active boxes with metres left are unplaced',()=>{
+ const c=frontendContext(remnantStorage()),index=c.storageCurrentIndex();
+ assert.equal(index.box(id(62)).label,'RET-20261204／第2箱');
+ assert.deepEqual(Array.from(index.boxesAt(id(5)),r=>r.id),[id(62),id(64)]);
+ assert.deepEqual(Array.from(index.boxesAt(id(4)),r=>r.id),[id(63)]);
+ assert.equal(index.boxesOf('i2').length,5);
+ assert.deepEqual(Array.from(index.unplacedBoxes(),r=>r.id),[id(61)],'used-up, cancelled and already placed boxes are not offered');
+ assert.equal(c.storageRemnantText(index.box(id(62))),'RET-20261204／第2箱｜剩 35.5 米');
+ assert.equal(c.storageRemnantState(index.box(id(62))),'');
+ assert.equal(c.storageRemnantState(index.box(id(63))),'已用完，可移除位置');
+ assert.equal(c.storageRemnantState(index.box(id(64))),'入庫單已取消，可移除位置');
+ assert.equal(c.storageCanPlaceBox(index,index.box(id(61))),true);
+ assert.equal(c.storageCanPlaceBox(index,index.box(id(62))),false,'placed boxes are moved, not placed again');
+ const viewer=remnantStorage();viewer.permissions={manage:false};
+ assert.equal(c.storageCanPlaceBox(c.storageIndex(viewer),index.box(id(61))),false,'needs inventory CREATE');
+ assert.equal(c.storageIndex(sampleStorage()).unplacedBoxes().length,0,'read_v1 data without remnants still works');
+});
+
+test('search finds placed remnant boxes by item, receipt number, box label or tier code',()=>{
+ const c=frontendContext(remnantStorage()),index=c.storageCurrentIndex(),items=[{id:'i1',code:'CM012',name:'攝影機',brand:'',model:''},cable];
+ const byDoc=c.storageSearch(index,items,'ret-20261204');
+ assert.equal(byDoc.results.length,1);assert.equal(byDoc.results[0].item.id,'i2');
+ assert.deepEqual(Array.from(byDoc.results[0].boxes,r=>r.id),[id(62),id(63),id(64)],'unplaced boxes are listed under 未上架 instead');
+ assert.deepEqual([...byDoc.tiers].sort(),[id(4),id(5)].sort());
+ const byLabel=c.storageSearch(index,items,'RET-20261204/第2箱');assert.deepEqual(Array.from(byLabel.results[0].boxes,r=>r.id),[id(62)],'full-width slash matches after NFKC');
+ const byItem=c.storageSearch(index,items,'cat6');assert.equal(byItem.results[0].boxes.length,3);assert.equal(byItem.results[0].assignments.length,0);
+ const byPath=c.storageSearch(index,items,'1F-A-1-2');assert.deepEqual(Array.from(byPath.results,r=>[r.item.id,Array.from(r.assignments,a=>a.id),Array.from(r.boxes,b=>b.id)]),[['i2',[],[id(62),id(64)]],['i1',[id(40)],[]]],'sorted by item code (CB001, CM012)');
+});
+
+test('item detail and site-return lines show each box with its shelf, remaining metres and a place shortcut',()=>{
+ const c=frontendContext(remnantStorage()),index=c.storageCurrentIndex(),html=c.storageItemDetailHtml(index,cable);
+ assert.ok(html.includes('餘料箱（5）'));
+ assert.ok(html.includes(`<button type="button" class="storage-link" data-storage-place-box="${id(61)}">指定位置</button>`));
+ assert.equal(html.match(/data-storage-place-box=/g).length,1,'only the unplaced box with metres left gets a shortcut');
+ assert.ok(html.includes(`data-storage-jump="${id(5)}"`)&&html.includes(`data-storage-jump="${id(4)}"`));
+ assert.ok(html.includes('RET-20261204／第2箱｜剩 35.5 米｜2026-12-04 入庫'));assert.ok(html.includes('備註：靠牆 &lt;箱&gt;'));assert.ok(!html.includes('<箱>'));
+ assert.ok(html.includes('已用完，可移除位置')&&html.includes('入庫單已取消，可移除位置'));
+ assert.doesNotMatch(html,/<(input|select|textarea)\b|\bname=|type="submit"|style=/);
+ assert.ok(!c.storageItemDetailHtml(index,{id:'i1',stockStatus:'active'}).includes('餘料箱'),'items without boxes look the same as before');
+ assert.equal(c.storageSiteReturnHintHtml(index,index.box(id(62))),`<small class="storage-hint-line">放置位置：<button type="button" class="storage-link" data-storage-open="${id(5)}">1F-A-1-2</button>（RET-20261204／第2箱｜剩 35.5 米）　備註：靠牆 &lt;箱&gt;</small>`);
+ assert.equal(c.storageSiteReturnHintHtml(index,index.box(id(61))),`<small class="storage-hint-line">放置位置：尚未指定（RET-20261204／第1箱｜剩 80 米）　<button type="button" class="storage-link" data-storage-place-box="${id(61)}">指定位置</button></small>`);
+ assert.ok(c.storageSiteReturnHintHtml(index,index.box(id(63))).includes('；已用完，可移除位置'));
+});
+
+test('site-return dialog rows get a placement line only for saved meter boxes of the same item',()=>{
+ const c=frontendContext(remnantStorage());
+ const row=(lineId,mode,itemId,originalMode)=>{const fields={'[data-return-mode]':{value:mode},'[data-return-item]':{value:itemId}},node=fakeNode({dataset:{lineId,originalMode},output:null});node.append=child=>{node.output=child;};node.querySelector=s=>s==='[data-return-storage]'?node.output:fields[s]||null;return node;};
+ const rows=[row(id(62),'meter','i2','meter'),row(id(62),'meter','i1','meter'),row('new-1','meter','i2',''),row('new-2','package','i2',''),row(id(66),'meter','i2','meter'),row(id(61),'package','i2','meter')];
+ const dialog=fakeNode({querySelectorAll:s=>s==='.site-return-line'?rows:[]});
+ c.document={querySelector:s=>s==='#siteReturnDialog'?dialog:null,createElement:()=>fakeNode()};
+ c.refreshSiteReturnStorage();
+ assert.equal(rows[0].output.className,'transaction-storage return-storage span-2');assert.ok(rows[0].output.innerHTML.includes('放置位置：<button')&&rows[0].output.innerHTML.includes('1F-A-1-2'));
+ assert.equal(rows[1].output,null,'changing the item makes a new box on save, so the old shelf is not shown');
+ assert.equal(rows[2].output.innerHTML,'<small class="storage-hint-line">放置位置：儲存後可逐箱指定</small>');
+ assert.equal(rows[3].output,null,'package rows are placed with the item, not per box');
+ assert.equal(rows[4].output,null,'legacy or fully used boxes without a shelf show nothing');
+ assert.equal(rows[5].output,null,'switching a box back to package units hides its line');
+ rows[0].dataset.lineId=id(61);c.state.inventoryStorage=remnantStorage();c.refreshSiteReturnStorage();
+ assert.ok(rows[0].output.innerHTML.includes(`data-storage-place-box="${id(61)}"`),'the same block is refreshed in place');
+ c.state.inventoryStorage=undefined;c.refreshSiteReturnStorage();assert.equal(rows[0].output.hidden,true);assert.equal(rows[2].output.hidden,true,'nothing is shown before storage data loads');
+});
+
+test('remnant placement wiring reuses the storage shortcuts and the site-return dialog only gains a refresh call',()=>{
+ const siteReturns=read('../site-returns.js');
+ assert.match(siteReturns,/for\(const l of d\?\.lines\|\|\[\{\}\]\)addLine\(l\);\r?\n  if\(typeof refreshSiteReturnStorage==='function'\)refreshSiteReturnStorage\(\);\r?\n/);
+ assert.match(siteReturns,/is_remnant_box:quantity_unit==='meter'&&!legacy/,'each saved meter row is still its own box');
+ assert.match(frontend,/refreshReceiptDeliveryStorage\(\);refreshItemModalStorage\(\);refreshSiteReturnStorage\(\);/);
+ assert.match(frontend,/if\(placeBox\.closest\('dialog'\)\|\|!onInventoryPage\(\)\)\{openBoxPlaceDialog\(mainView,placeBox\.dataset\.storagePlaceBox\);return;\}/,'a shortcut inside the return dialog opens the dropdown picker on top');
+ assert.match(frontend,/event\.target\.closest\('#siteReturnForm \.site-return-line'\)\)queueMicrotask\(refreshSiteReturnStorage\)/);
+ assert.match(frontend,/await write\('create_storage_remnant_placement',\{remnant_line_id:/);
+});
+
+test('remnant migration adds one private placement table and new functions without replacing existing ones',()=>{
+ assert.doesNotMatch(remnantMigration,/create\s+or\s+replace|security\s+definer|drop\s+(table|function)|alter\s+table\s+public\.(site_return|inventory_items|inventory_storage_(locations|assignments))/i);
+ assert.match(remnantMigration,/remnant_line_id uuid not null references public\.site_return_lines\(id\) on delete cascade/);
+ assert.match(remnantMigration,/constraint inventory_storage_remnant_placements_line_key unique \(remnant_line_id\)/);
+ assert.match(remnantMigration,/alter table public\.inventory_storage_remnant_placements enable row level security;\r?\nrevoke all on public\.inventory_storage_remnant_placements from public, anon, authenticated;\r?\ngrant select, insert, update, delete on public\.inventory_storage_remnant_placements to service_role;/);
+ assert.match(remnantMigration,/create trigger inventory_storage_remnant_placements_form_audit after insert or update or delete on public\.inventory_storage_remnant_placements\r?\n for each row execute function audit_internal\.capture_form\('id'\);/);
+ const functions=[...remnantMigration.matchAll(/create function (public\.[a-z0-9_]+)\(/g)].map(m=>m[1]);
+ assert.deepEqual(functions,['public.guard_inventory_storage_remnant_placement_v1','public.inventory_storage_read_v2','public.save_storage_remnant_placement_v1','public.delete_storage_remnant_placement_v1']);
+ for(const block of remnantMigration.split(/(?=create function )/).slice(1)){const head=block.slice(0,block.indexOf('$$'));assert.match(head,/security invoker set search_path=''/,head.slice(0,80));}
+ assert.match(remnantMigration,/grant execute on function public\.inventory_storage_read_v2\(uuid,jsonb\), public\.save_storage_remnant_placement_v1\(uuid,jsonb\),\r?\n public\.delete_storage_remnant_placement_v1\(uuid,uuid,integer\)\r?\n to service_role;/);
+ assert.match(remnantMigration,/perform public\.inventory_storage_actor_v1\(p_actor, case when v_id is null then 'CREATE' else 'UPDATE' end\);/);
+ assert.match(remnantMigration,/perform public\.inventory_storage_actor_v1\(p_actor,'DELETE'\);/);
+ assert.match(remnantMigration,/v_base jsonb := public\.inventory_storage_read_v1\(p_actor, p_filters\)/,'read permissions come from read_v1');
+ assert.match(remnantMigration,/raise exception '種類不符：% 不在 % 的規劃種類內，請確認後再放入。'/,'the front end reuses the same confirm-and-retry flow');
+ assert.ok(!/inventory_storage_read_v1/.test(gatewayTs),'the gateway reads through v2 everywhere');
 });

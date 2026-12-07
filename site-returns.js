@@ -66,6 +66,7 @@
   form.elements.category.innerHTML=options([...new Set(data.customers.map(c=>c.category))].map(id=>({id})),customer(d?.customer_id)?.category||'',r=>customerCategoryLabel(r.id),'請選擇客戶分類');
   form.elements.customer.innerHTML=options(data.customers,d?.customer_id||'',c=>c.name,'請選擇客戶');form.elements.project.innerHTML=options(data.projects,d?.project_id||'',p=>p.name,'請選擇工作案名');formChoices();form.elements.note.value=d?.note||'';
   form.querySelector('[data-return-lines]').replaceChildren();for(const l of d?.lines||[{}])addLine(l);
+  if(typeof refreshSiteReturnStorage==='function')refreshSiteReturnStorage();
   form.querySelector('[data-return-item-search]').hidden=editor.readonly;renderItemSearch();form.querySelector('[data-return-save]').hidden=editor.readonly;dialog.showModal();
  }
  async function save(action,payload){const signature=JSON.stringify({action,payload});if(signature!==requestSignature){requestSignature=signature;requestKey=uid();}

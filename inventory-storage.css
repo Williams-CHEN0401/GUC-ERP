@@ -130,6 +130,15 @@
 .storage-item-detail li small{flex-basis:100%;color:var(--muted,#62685b);font-size:12px;overflow-wrap:anywhere}
 .storage-item-detail .storage-tag{margin-left:0}
 .storage-item-detail .storage-hint,.receipt-delivery-storage .storage-hint{color:var(--muted,#62685b)}
+/* 餘料箱（案場餘料入庫的散料，每列一箱，各自記剩餘米數） */
+.storage-badge.is-remnant{background:#e3f1ea;color:#0d604b}
+.storage-tag.is-remnant{background:#e3f1ea;color:#0d604b}
+.storage-boxes{margin-top:14px;padding-top:8px;border-top:1px solid var(--storage-line)}
+.storage-box-item .storage-item-qty{white-space:nowrap}
+.storage-item-detail-boxes{margin-top:10px}
+.storage-item-detail .storage-muted{color:var(--muted,#62685b)}
+.storage-item-detail .storage-link{color:#11745a}
+.return-storage .storage-hint-line{overflow-wrap:anywhere}
 /* 對話框 */
 .storage-dialog{width:min(760px,calc(100vw - 32px));max-height:90vh;box-sizing:border-box;border:1px solid var(--line,#dcded2);border-radius:10px;background:var(--surface,#fffefa);color:var(--ink,#303b34);padding:0 0 20px;overflow:auto;box-shadow:0 24px 80px #303b3433}
 .storage-dialog-wide{width:min(1360px,calc(100vw - 24px));height:calc(100vh - 40px)}
@@ -203,7 +212,7 @@
  .storage-dialog-wide{height:calc(100vh - 12px)}
  .storage-dialog-body{margin:0 12px}
  .storage-form .form-submit button{flex:1 1 140px;min-height:44px}
- .storage-item-detail .storage-cell-link,.storage-item-detail .storage-link,.receipt-delivery-dialog .receipt-delivery-storage .storage-link{padding:6px 2px}
+ .storage-item-detail .storage-cell-link,.storage-item-detail .storage-link,.receipt-delivery-dialog .receipt-delivery-storage .storage-link,.return-storage .storage-link{padding:6px 2px}
  .receipt-delivery-storage ul{max-height:none;overflow:visible}
 }
 @media(prefers-reduced-motion:reduce){.storage-panel,.storage-scrim{transition:none}}
