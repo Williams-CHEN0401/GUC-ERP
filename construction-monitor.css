@@ -361,7 +361,8 @@
 .drawing-viewport:focus-visible { outline:3px solid #0055aa; }
 .drawing-viewport .drawing-stage { position:absolute; left:0; top:0; transform-origin:0 0; will-change:transform; }
 .drawing-viewport .drawing-stage img { width:100%; height:100%; pointer-events:none; -webkit-user-drag:none; }
-.drawing-viewport .drawing-marker, .drawing-stage .drawing-marker[data-point-state] { width:40px; height:40px; min-width:0; min-height:0; padding:0; display:grid; place-items:center; border-radius:50%; border:3px solid var(--point-color,#126445); background:rgba(255,255,255,.92); box-shadow:0 1px 4px #0005; transform:translate(-50%,-50%) scale(var(--marker-scale,1)); transform-origin:center; pointer-events:auto; overflow:visible; }
+/* 點位圓圈內透明，只留狀態色外圈，圖示直接疊在工程圖上（使用者要求，2026-12-07）。 */
+.drawing-viewport .drawing-marker, .drawing-stage .drawing-marker[data-point-state] { width:40px; height:40px; min-width:0; min-height:0; padding:0; display:grid; place-items:center; border-radius:50%; border:3px solid var(--point-color,#126445); background:transparent; box-shadow:0 1px 4px #0005; transform:translate(-50%,-50%) scale(var(--marker-scale,1)); transform-origin:center; pointer-events:auto; overflow:visible; }
 .drawing-viewport .drawing-marker img { width:28px; height:28px; object-fit:contain; pointer-events:none; }
 .drawing-viewport .drawing-marker span { position:absolute; top:100%; left:50%; transform:translateX(-50%); margin-top:2px; padding:0 4px; border-radius:3px; background:var(--point-color,#126445); color:#fff; font-size:11px; font-weight:700; line-height:16px; white-space:nowrap; pointer-events:none; }
 .drawing-viewport .drawing-marker[data-anchor="label"] { width:30px; height:20px; border-radius:4px; background:transparent; border-style:dashed; }
