@@ -4,10 +4,10 @@ do $verify$
 declare
   v_actor uuid; v_plan public.construction_plans; v_other public.construction_plans; v_visible jsonb; v_item public.construction_plan_items;
   v_code text; v_code2 text; v_before text; v_status text; v_request uuid:=gen_random_uuid(); v_result jsonb; v_cell jsonb;
-  v_logs bigint; v_workers bigint; v_kpis jsonb; v_worked jsonb; v_count integer; v_msg text; v_log public.site_work_logs;
+  v_logs bigint; v_workers bigint; v_records bigint; v_kpis jsonb; v_worked jsonb; v_count integer; v_msg text; v_log public.site_work_logs;
   v_today date:=(now() at time zone 'Asia/Taipei')::date; v_history jsonb; v_versions jsonb;
 begin
-  -- 0. 套用 migration 後，既有設備進度（尚無設備進度紀錄）與 migration 前完全相同。
+  -- 0. 套用 migration 後，既有設備進度與 migration 前完全相同（已套用的資料庫以目前進度為基準）。
   select count(*) into v_count from (
     (select * from pg_temp.progress_state_before except
      select (p->>'id')::uuid,e->>'code',e->>'item',e->>'status',e->>'log_id' from jsonb_array_elements(public.construction_scope_v1((select actor from pg_temp.progress_state_actor),null)->'construction_plans') p
@@ -52,6 +52,8 @@ begin
   -- 2. 工程圖填報：只建立設備進度紀錄，不新增工作日誌、施工人員，工作內容統計報表與已施工天數不變。
   select count(*) into v_logs from public.site_work_logs;
   select count(*) into v_workers from public.site_work_log_workers;
+  -- 已轉換既有日誌的資料庫，本案可能已有設備進度紀錄：以儲存前的筆數為基準。
+  select count(*) into v_records from public.construction_equipment_progress where project_id=v_plan.project_id;
   v_kpis:=public.work_content_report_v1(v_actor,v_plan.project_id,null,null,null,false)#>'{report,kpis}';
   v_worked:=jsonb_build_object('plan',v_visible->'worked_days','items',(select jsonb_agg(i->'worked_days' order by i->>'id') from jsonb_array_elements(v_visible->'items') i));
   v_result:=public.save_construction_equipment_progress_v1(v_actor,v_plan.project_id,jsonb_build_object('request_id',v_request,'source','drawing','log_date',v_today,
@@ -97,7 +99,7 @@ begin
       'plans',jsonb_build_array(jsonb_build_object('plan_id',v_plan.id,'changes',jsonb_build_array(jsonb_build_object('code',v_code,'item',v_item.id,'status','na','before',v_status))))));
     raise exception 'unknown user was accepted';
   exception when others then get stacked diagnostics v_msg=message_text; if v_msg not like '%權限%' then raise; end if; end;
-  if (select count(*) from public.construction_equipment_progress where project_id=v_plan.project_id)<>1 then raise exception 'rejected saves left records'; end if;
+  if (select count(*) from public.construction_equipment_progress where project_id=v_plan.project_id)<>v_records+1 then raise exception 'rejected saves left records'; end if;
   raise notice 'replay idempotent; stale, future, earlier-date and unauthorized saves rejected';
 
   -- 5. 工作日誌後填報：紀錄來源日誌與日期。
