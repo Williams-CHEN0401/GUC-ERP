@@ -455,6 +455,50 @@ test('remnant placement wiring reuses the storage shortcuts and the site-return 
  assert.match(frontend,/await write\('create_storage_remnant_placement',\{remnant_line_id:/);
 });
 
+// 未上架清單勾選多筆，一次指定到同一層：品項一次送出（gateway 每次最多 20 筆），餘料箱逐箱送出。
+test('ticked items and boxes are summarised, pruned after reload and checked per tier like single placement',()=>{
+ const c=frontendContext(remnantStorage()),index=c.storageCurrentIndex(),limit=vm.runInContext('STORAGE_SELECT_LIMIT',c);
+ assert.equal(limit,20);
+ assert.equal(Number(gatewayTs.match(/storageIds\(payload\.inventory_item_ids,1,(\d+),"品項"\)/)[1]),limit,'the selection limit matches the gateway batch limit');
+ assert.equal(c.storageSelectionText(3,2),'3 個品項、2 箱餘料');assert.equal(c.storageSelectionText(1,0),'1 個品項');assert.equal(c.storageSelectionText(0,4),'4 箱餘料');assert.equal(c.storageSelectionText(0,0),'');
+ const items=[{id:'i1',stockStatus:'active'},{id:'i3',stockStatus:'active'},{id:'i4',stockStatus:'inactive'}];
+ const selected={items:new Set(['i1','i3','i4','gone']),boxes:new Set([id(61),id(62),id(65),'missing'])};
+ c.storagePruneSelection(index,items,selected);
+ assert.deepEqual([...selected.items],['i3'],'placed, inactive and deleted items drop out');
+ assert.deepEqual([...selected.boxes],[id(61)],'placed, used-up and missing boxes drop out');
+ assert.equal(c.storageTierPlaceState(index,id(4),[],['cam']),'suggested');
+ assert.equal(c.storageTierPlaceState(index,id(4),['i3'],['cam','net']),'placeable','one mismatching category still allows placing after a warning');
+ assert.equal(c.storageTierPlaceState(index,id(5),[],['net']),'suggested','unplanned tier accepts any category');
+ assert.equal(c.storageTierPlaceState(index,id(5),['i3','i1'],['cam']),'blocked','a tier that already holds one of the items is blocked');
+ assert.equal(c.storageTierPlaceState(index,id(6),[],[]),'blocked','inactive locations are blocked');
+});
+
+test('unplaced lists get checkboxes, a select-all and one batch placement path shared with the dropdown picker',()=>{
+ assert.match(frontend,/const check=\(kind,id\)=>canPlace\?`<label class="storage-select"><input type="checkbox" data-st-select="\$\{kind\}"/,'checkboxes only with the place permission');
+ assert.match(frontend,/<li>\$\{check\('items',i\.id\)\}/);assert.match(frontend,/<li>\$\{it\?check\('boxes',r\.id\):''\}/);
+ assert.match(frontend,/data-st-select-all="items"/);assert.match(frontend,/data-st-select-all="boxes"/);
+ assert.match(frontend,/<div class="storage-select-scope"><label class="storage-select-all"[^`]*<div class="storage-select-bar" data-st-select-bar hidden>[^`]*<\/div><\/div><\/section>/,'the sticky action bar only covers the lists, never the section title or filters');
+ assert.match(frontend,/if\(set\.size>=STORAGE_SELECT_LIMIT\)\{input\.checked=false;limitToast\(kind\);return;\}/,'ticking past the limit is refused');
+ assert.match(frontend,/await write\('create_storage_assignment',\{location_id:tierId,inventory_item_ids:pl\.items,confirm_category_mismatch:mismatch\}\)/,'items go in one call (one transaction)');
+ assert.match(frontend,/for\(const id of pl\.boxes\)\{await write\('create_storage_remnant_placement',\{remnant_line_id:id,location_id:tierId,confirm_category_mismatch:mismatch\}\);done\.boxes\+\+;view\.selected\.boxes\.delete\(id\);\}/,'boxes one by one; placed boxes leave the selection');
+ assert.match(frontend,/if\(!done\.items&&!done\.boxes\)throw failure;/,'nothing written keeps the picker open with the error');
+ assert.match(frontend,/function openPlaceDialog\(view,itemId\)\{openSelectionDialog\(view,\{items:\[itemId\],boxes:\[\]\}\);\}/);
+ assert.match(frontend,/function openBoxPlaceDialog\(view,boxId\)\{openSelectionDialog\(view,\{items:\[\],boxes:\[boxId\]\}\);\}/);
+ assert.match(frontend,/if\(action==='select-place'\)\{const placing=selectionPlacing\(view\);if\(placing\)startSelection\(view,placing\);\}/);
+ assert.doesNotMatch(frontend,/remnantId|placing\.itemId/,'single placements use the same items/boxes shape');
+});
+
+test('storage form controls follow the site form styles (fields, focus ring, 20px green checkboxes, selected rows)',()=>{
+ const css=read('../inventory-storage.css');
+ assert.match(css,/\.storage-form input:not\(\[type=checkbox\]\):not\(\[type=radio\]\),\.storage-form select,\.storage-form textarea\{[^}]*min-height:46px;padding:9px 11px;border:1px solid #cdd2c3;border-radius:5px;/);
+ assert.match(css,/\.storage-form :is\(input:not\(\[type=checkbox\]\):not\(\[type=radio\]\),select,textarea\):focus\{border-color:#849573;box-shadow:0 0 0 3px #e7ecdd\}/);
+ assert.match(css,/\.storage-view input\[type=checkbox\],\.storage-dialog :is\(input\[type=checkbox\],input\[type=radio\]\)\{[^}]*width:20px;height:20px;[^}]*accent-color:var\(--green-800,#4b6047\)/);
+ assert.match(css,/\.storage-unassigned-filters select\{[^}]*border:1px solid #cdd2c3;border-radius:5px;/);
+ assert.match(css,/\.storage-unassigned-list li:has\(input:checked\),\.storage-pick:has\(input:checked\)\{background:#eaf0e1\}/);
+ assert.doesNotMatch(css,/#cfd5c6|\{width:auto\}/,'no leftover browser-default sizing or off-palette borders');
+ assert.match(frontend,/<label class="search storage-unassigned-search">⌕<input type="search" data-st-unassigned-q/,'the unplaced search uses the site search field');
+});
+
 test('remnant migration adds one private placement table and new functions without replacing existing ones',()=>{
  assert.doesNotMatch(remnantMigration,/create\s+or\s+replace|security\s+definer|drop\s+(table|function)|alter\s+table\s+public\.(site_return|inventory_items|inventory_storage_(locations|assignments))/i);
  assert.match(remnantMigration,/remnant_line_id uuid not null references public\.site_return_lines\(id\) on delete cascade/);
