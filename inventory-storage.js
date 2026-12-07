@@ -33,6 +33,22 @@ function storageBoxPlaceable(r){return !!r&&!r.placement&&r.status==='active'&&s
 function storageRemnantState(r){return r.status!=='active'?'入庫單已取消，可移除位置':storageMeters(r.remaining_meters)<=0?'已用完，可移除位置':'';}
 function storageRemnantText(r){return `${r.label}｜剩 ${storageMeters(r.remaining_meters)} 米`;}
 function storageCanPlaceBox(index,r){return storageBoxPlaceable(r)&&!!index.data.permissions.create&&index.kids('').length>0;}
+// 未上架清單可以勾選多筆，一次指定到同一層：品項沿用每次最多 20 筆的上架規則（gateway 同樣檢查），餘料箱也是每次最多 20 箱。
+const STORAGE_SELECT_LIMIT=20;
+// 已選項目的摘要，例如「3 個品項、2 箱餘料」。
+function storageSelectionText(itemCount,boxCount){return [itemCount?`${itemCount} 個品項`:'',boxCount?`${boxCount} 箱餘料`:''].filter(Boolean).join('、');}
+// 重新讀取後，已上架、已停用、已用完或入庫單已取消的項目不再算在已選內。
+function storagePruneSelection(index,items,selected){
+ const open=new Set(items.filter(i=>i.stockStatus==='active'&&!index.of(i.id).length).map(i=>i.id));
+ for(const id of [...selected.items])if(!open.has(id))selected.items.delete(id);
+ for(const id of [...selected.boxes])if(!storageBoxPlaceable(index.box(id)))selected.boxes.delete(id);
+ return selected;
+}
+// 指定位置時層的狀態：停用或已有其中一個品項＝blocked；每個項目的種類都在規劃內（或不限種類）＝suggested；其餘仍可放，但會先提醒種類不符。
+function storageTierPlaceState(index,tierId,itemIds,categoryIds){
+ if(!storageActive(index.byId.get(tierId))||itemIds.some(id=>index.at(tierId).some(a=>a.inventory_item_id===id)))return 'blocked';
+ const cats=index.cats(tierId);return !cats.length||categoryIds.every(c=>cats.includes(c))?'suggested':'placeable';
+}
 function storageActive(location){return !!location&&location.effective_active!==false&&location.is_active!==false;}
 function storageAncestors(index,id){const out=[];let l=index.byId.get(id);while(l){out.unshift(l);l=l.parent_id?index.byId.get(l.parent_id):null;}return out;}
 function storageCrumbText(index,id){return storageAncestors(index,id).map(l=>l.kind==='warehouse'?(l.name||l.code+' 倉庫'):l.kind==='row'?`${l.code} 排`:l.kind==='bay'?`第 ${l.code} 組`:`第 ${l.code} 層`).join(' › ');}
@@ -271,14 +287,14 @@ function refreshSiteReturnStorage(){
  window.renderInventoryStorage=()=>refreshAll(false);
 
  function createView(root,{readonly=false}={}){
-  const view={root,readonly,warehouseId:'',tierId:'',query:'',focusCat:'',editing:false,placing:null,collapsed:new Set(),collapsedFor:'',showUnassigned:false,sheet:false,inspect:null,search:{results:[],tiers:new Set()}};
+  const view={root,readonly,warehouseId:'',tierId:'',query:'',focusCat:'',editing:false,placing:null,selected:{items:new Set(),boxes:new Set()},collapsed:new Set(),collapsedFor:'',showUnassigned:false,sheet:false,inspect:null,search:{results:[],tiers:new Set()}};
   root.classList.add('storage-view');root.classList.toggle('storage-readonly',readonly);
   root.innerHTML=`<div class="page-actions storage-head"><div><h2>倉儲配置</h2><p>記錄品項放在哪一層；數量仍以即時庫存（期初＋進貨－取貨＋盤點）為準。</p></div><div class="storage-head-actions" data-st-region="actions"></div></div>
 <div class="storage-toolbar"><div class="storage-seg" role="group" aria-label="切換倉庫" data-st-region="warehouses"></div><label class="search storage-search">⌕<input type="search" data-st-search placeholder="搜尋品項編號、品名、品牌、型號或位置代碼（例：1F-A-2）" aria-label="搜尋品項或位置" autocomplete="off"></label><div class="storage-toolbar-actions" data-st-region="tools"></div></div>
 <div class="storage-legend" data-st-region="legend"></div>
 <div class="storage-banner" data-st-region="banner" role="status" hidden></div>
 <div class="storage-layout"><div class="storage-main"><section class="storage-plan" data-st-region="plan" aria-label="平面配置圖"></section><div class="storage-results" data-st-region="results" aria-live="polite"></div>
-<section class="storage-unassigned" data-st-region="unassigned" hidden><div class="storage-sec-head"><b data-st-unassigned-title>未上架品項</b><button type="button" class="outline" data-st="toggle-unassigned">收合</button></div><p class="storage-hint">尚未指定任何位置的啟用品項。點「指定位置」後，配置圖上可以放的層會亮起，點選即可指定；手機改用下拉選單選擇。</p><div class="storage-unassigned-filters"><select data-st-unassigned-cat aria-label="未上架品項的貨品種類"></select><input type="search" data-st-unassigned-q placeholder="搜尋未上架品項" aria-label="搜尋未上架品項" autocomplete="off"></div><ul class="storage-unassigned-list" data-st-unassigned-list></ul><div class="storage-boxes" data-st-boxes hidden><div class="storage-sec-head"><b data-st-boxes-title>未上架餘料箱</b></div><p class="storage-hint">案場餘料入庫的散料，每列一箱，各自記剩餘米數；可逐箱指定放置的層。</p><ul class="storage-unassigned-list" data-st-boxes-list></ul></div></section></div>
+<section class="storage-unassigned" data-st-region="unassigned" hidden><div class="storage-sec-head"><b data-st-unassigned-title>未上架品項</b><button type="button" class="outline" data-st="toggle-unassigned">收合</button></div><p class="storage-hint">尚未指定任何位置的啟用品項。點「指定位置」後，配置圖上可以放的層會亮起，點選即可指定；手機改用下拉選單選擇。<span data-st-select-tip>也可以勾選多筆（品項、餘料箱各最多 ${STORAGE_SELECT_LIMIT}），按「指定到同一層」一次放入。</span></p><div class="storage-unassigned-filters"><select data-st-unassigned-cat aria-label="未上架品項的貨品種類"></select><label class="search storage-unassigned-search">⌕<input type="search" data-st-unassigned-q placeholder="搜尋未上架品項" aria-label="搜尋未上架品項" autocomplete="off"></label></div><div class="storage-select-scope"><label class="storage-select-all" hidden><input type="checkbox" data-st-select-all="items"><span data-st-select-all-text></span></label><ul class="storage-unassigned-list" data-st-unassigned-list></ul><div class="storage-boxes" data-st-boxes hidden><div class="storage-sec-head"><b data-st-boxes-title>未上架餘料箱</b></div><p class="storage-hint">案場餘料入庫的散料，每列一箱，各自記剩餘米數；可逐箱指定放置的層。</p><label class="storage-select-all" hidden><input type="checkbox" data-st-select-all="boxes"><span data-st-select-all-text></span></label><ul class="storage-unassigned-list" data-st-boxes-list></ul></div><div class="storage-select-bar" data-st-select-bar hidden><span data-st-select-count role="status"></span><span class="storage-select-actions"><button type="button" class="outline" data-st="select-clear">清除選取</button><button type="button" class="primary" data-st="select-place">指定到同一層</button></span></div></div></section></div>
 <aside class="storage-panel" data-st-region="panel" aria-live="polite" aria-label="層詳細內容"></aside></div>
 <div class="storage-scrim" data-st="close-sheet" aria-hidden="true"></div>`;
   views.add(view);bind(view);return view;
@@ -295,6 +311,7 @@ function refreshSiteReturnStorage(){
   }
   if(!canEdit)view.editing=false;
   if(view.inspect&&view.inspect.tierId!==view.tierId)view.inspect=null;
+  storagePruneSelection(index,items(),view.selected);
   view.root.classList.toggle('storage-editing',view.editing);
   region(view,'actions').innerHTML=(p.create?'<button type="button" class="primary" data-st="layout">＋ 快速建立倉庫</button>':'')+(canEdit&&warehouses.length?`<button type="button" class="outline${view.editing?' is-on':''}" data-st="edit" aria-pressed="${view.editing}">${view.editing?'完成編輯':'編輯配置'}</button>`:'');
   region(view,'warehouses').innerHTML=warehouses.map(w=>`<button type="button" class="${w.id===view.warehouseId?'is-on':''}${storageActive(w)?'':' is-inactive'}" data-st-warehouse="${esc(w.id)}" aria-pressed="${w.id===view.warehouseId}">${esc(w.name||w.code+' 倉庫')}${storageActive(w)?'':'（停用）'}</button>`).join('');
@@ -309,12 +326,21 @@ function refreshSiteReturnStorage(){
   if(view.focusCat&&!used.includes(view.focusCat))view.focusCat='';
   region(view,'legend').innerHTML=used.length?`<div class="storage-chips" role="group" aria-label="依規劃種類篩選">${used.map(id=>`<button type="button" class="storage-chip${view.focusCat===id?' is-on':view.focusCat?' is-off':''}" data-st-cat="${esc(id)}" aria-pressed="${view.focusCat===id}">${storageCategorySwatch(id)}${esc(catName(id))}</button>`).join('')}</div><p class="storage-hint">點種類只看該種類；色條＝該層規劃種類；⚠＝有種類不符的品項；⛔＝位置已停用。</p>`:'';
  }
+ // 指定中的項目（view.placing＝{items:[品項 id],boxes:[餘料箱 id]}）：已刪除、已上架或已用完的項目先剔除，全部剔除時結束指定。
+ function livePlacing(pl){
+  if(!pl)return null;
+  const items=pl.items.filter(id=>item(id)),boxes=pl.boxes.filter(id=>storageBoxPlaceable(index.box(id))&&item(index.box(id).inventory_item_id));
+  return items.length||boxes.length?{...pl,items,boxes}:null;
+ }
+ // 指定中項目的品項（種類比對用；同一品項多箱只算一次）。
+ const placingItems=pl=>[...new Map([...pl.items.map(item),...pl.boxes.map(id=>item(index.box(id)?.inventory_item_id))].filter(Boolean).map(it=>[it.id,it])).values()];
+ const selectionPlacing=view=>{const items=[...view.selected.items],boxes=[...view.selected.boxes];return items.length||boxes.length?{items,boxes,selection:true}:null;};
  function renderBanner(view){
-  const banner=region(view,'banner'),it=view.placing&&item(view.placing.itemId);
-  const box=view.placing?.remnantId?index.box(view.placing.remnantId):null;
-  if(!it||(view.placing.remnantId&&!box)){view.placing=null;banner.hidden=true;banner.innerHTML='';return;}
+  const banner=region(view,'banner'),pl=view.placing=livePlacing(view.placing);
+  if(!pl){banner.hidden=true;banner.innerHTML='';return;}
+  const it=pl.items.length?item(pl.items[0]):null,box=pl.boxes.length?index.box(pl.boxes[0]):null,boxItem=box&&item(box.inventory_item_id),single=pl.items.length+pl.boxes.length===1;
   banner.hidden=false;
-  banner.innerHTML=`<span>${box?`請點選要放入餘料箱「${esc(box.label)}」（${esc(it.code)} ${esc(it.name)}，剩 ${esc(storageMeters(box.remaining_meters))} 米）的層。綠框＝規劃種類相符或不限種類，灰色＝已停用。`:`請點選要放入「${esc(it.code)} ${esc(it.name)}」的層。綠框＝規劃種類相符或不限種類，灰色＝已停用或已放在該層。`}</span><span class="storage-banner-actions"><button type="button" class="outline" data-st="place-select">改用下拉選單</button><button type="button" class="outline" data-st="place-cancel">取消</button></span>`;
+  banner.innerHTML=`<span>${!single?`請點選要放入已選 ${esc(storageSelectionText(pl.items.length,pl.boxes.length))}的層。綠框＝規劃種類都相符或不限種類，灰色＝已停用${pl.items.length?'或已放有其中的品項':''}。`:box?`請點選要放入餘料箱「${esc(box.label)}」（${esc(boxItem.code)} ${esc(boxItem.name)}，剩 ${esc(storageMeters(box.remaining_meters))} 米）的層。綠框＝規劃種類相符或不限種類，灰色＝已停用。`:`請點選要放入「${esc(it.code)} ${esc(it.name)}」的層。綠框＝規劃種類相符或不限種類，灰色＝已停用或已放在該層。`}</span><span class="storage-banner-actions"><button type="button" class="outline" data-st="place-select">改用下拉選單</button><button type="button" class="outline" data-st="place-cancel">取消</button></span>`;
  }
  function tools(view,l,siblings){
   const p=perms(view),i=siblings.indexOf(l),horizontal=l.kind==='bay';
@@ -322,8 +348,8 @@ function refreshSiteReturnStorage(){
  }
  function tierHtml(view,t){
   const cats=index.cats(t.id),list=index.at(t.id),boxes=index.boxesAt(t.id),active=storageActive(t),mismatch=list.some(a=>storageIsMismatch(index,t.id,item(a.inventory_item_id)))||boxes.some(r=>storageIsMismatch(index,t.id,item(r.inventory_item_id)));
-  const placing=view.placing&&item(view.placing.itemId),already=placing&&!view.placing.remnantId&&list.some(a=>a.inventory_item_id===placing.id),count=list.length+boxes.length;
-  const cls=['storage-tier',t.id===view.tierId?'is-selected':'',view.search.tiers.has(t.id)?'is-hit':'',view.focusCat&&!cats.includes(view.focusCat)?'is-dim':'',count?'':'is-empty',active?'':'is-inactive',placing?(active&&!already?(cats.length&&!cats.includes(placing.categoryId)?'is-placeable':'is-placeable is-suggested'):'is-blocked'):''].filter(Boolean).join(' ');
+  const pl=view.placing,place=pl?storageTierPlaceState(index,t.id,pl.items,placingItems(pl).map(it=>it.categoryId)):'',count=list.length+boxes.length;
+  const cls=['storage-tier',t.id===view.tierId?'is-selected':'',view.search.tiers.has(t.id)?'is-hit':'',view.focusCat&&!cats.includes(view.focusCat)?'is-dim':'',count?'':'is-empty',active?'':'is-inactive',place==='blocked'?'is-blocked':place==='suggested'?'is-placeable is-suggested':place?'is-placeable':''].filter(Boolean).join(' ');
   return `<button type="button" class="${cls}" data-st-tier="${esc(t.id)}" aria-pressed="${t.id===view.tierId}" aria-label="${esc(t.path_code)}，${esc(catsLabel(cats))}，${list.length} 個品項${boxes.length?`、${boxes.length} 個餘料箱`:''}${active?'':'，已停用'}${mismatch?'，有種類不符的品項':''}"><span class="storage-strip${cats.length?'':' is-none'}">${cats.map(id=>`${storageCategorySwatch(id)}`).join('')}</span><span class="storage-tier-label"><b>${esc(tierLabel(t))}</b><span>${esc(catsLabel(cats))}</span></span><span class="storage-tier-flags">${active?'':'<span aria-hidden="true">⛔</span>'}${mismatch?'<span aria-hidden="true">⚠</span>':''}${count?`<span class="storage-badge">${count}</span>`:''}</span></button>`;
  }
  function renderPlan(view){
@@ -355,14 +381,45 @@ function refreshSiteReturnStorage(){
   const boxesAll=index.unplacedBoxes();
   const cats=[...new Set([...all.map(i=>i.categoryId),...boxesAll.map(r=>item(r.inventory_item_id)?.categoryId).filter(Boolean)])].map(id=>({id,name:catName(id)})).sort((a,b)=>a.name.localeCompare(b.name,'zh-Hant'));
   select.innerHTML='<option value="">所有種類</option>'+cats.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');if(cats.some(c=>c.id===chosen))select.value=chosen;
-  const q=box.querySelector('[data-st-unassigned-q]').value,rows=all.filter(i=>(!select.value||i.categoryId===select.value)&&storageMatch([i.code,i.name,i.brand,i.model,...aliasTerms(i.id)],q)).sort(byCode),canPlace=perms(view).create&&index.kids('').length;
+  const q=box.querySelector('[data-st-unassigned-q]').value,rows=all.filter(i=>(!select.value||i.categoryId===select.value)&&storageMatch([i.code,i.name,i.brand,i.model,...aliasTerms(i.id)],q)).sort(byCode),canPlace=perms(view).create&&index.kids('').length,sel=view.selected;
+  // 有指定權限時每列前面加勾選框（整列文字都可點選），勾選多筆後按「指定到同一層」。
+  const check=(kind,id)=>canPlace?`<label class="storage-select"><input type="checkbox" data-st-select="${kind}" value="${esc(id)}" ${sel[kind].has(id)?'checked':''}>`:'';
+  box.querySelector('[data-st-select-tip]').hidden=!canPlace;
   box.querySelector('[data-st-unassigned-title]').textContent=`未上架品項（${all.length}）`;
-  box.querySelector('[data-st-unassigned-list]').innerHTML=rows.slice(0,100).map(i=>`<li><span><span class="storage-code">${esc(i.code)}</span> ${esc(i.name)}<small>${esc(i.category)}｜${esc([i.brand,i.model].filter(Boolean).join(' '))}｜庫存 ${esc(storageStockText(i))}</small></span>${canPlace?`<button type="button" class="outline" data-st-place="${esc(i.id)}">指定位置</button>`:''}</li>`).join('')+(rows.length>100?`<li class="storage-hint">另有 ${rows.length-100} 筆，請用種類或搜尋縮小範圍。</li>`:'')||'<li class="storage-hint">沒有符合的未上架品項。</li>';
+  box.querySelector('[data-st-unassigned-list]').innerHTML=rows.slice(0,100).map(i=>`<li>${check('items',i.id)}<span><span class="storage-code">${esc(i.code)}</span> ${esc(i.name)}<small>${esc(i.category)}｜${esc([i.brand,i.model].filter(Boolean).join(' '))}｜庫存 ${esc(storageStockText(i))}</small></span>${canPlace?`</label><button type="button" class="outline" data-st-place="${esc(i.id)}">指定位置</button>`:''}</li>`).join('')+(rows.length>100?`<li class="storage-hint">另有 ${rows.length-100} 筆，請用種類或搜尋縮小範圍。</li>`:'')||'<li class="storage-hint">沒有符合的未上架品項。</li>';
   // 未上架餘料箱：同一個種類與搜尋條件（也可搜箱號、入庫單號），依入庫日期與列序排列。
   const boxes=boxesAll.filter(r=>{const it=item(r.inventory_item_id);return (!select.value||it?.categoryId===select.value)&&storageMatch([it?.code,it?.name,it?.brand,it?.model,r.label,r.document_no,...aliasTerms(r.inventory_item_id)],q);});
   box.querySelector('[data-st-boxes]').hidden=!boxesAll.length;
   box.querySelector('[data-st-boxes-title]').textContent=`未上架餘料箱（${boxesAll.length}）`;
-  box.querySelector('[data-st-boxes-list]').innerHTML=boxes.slice(0,100).map(r=>{const it=item(r.inventory_item_id);return `<li><span><span class="storage-code">${esc(it?.code||'—')}</span> ${esc(it?.name||'已刪除的品項')}<small>${esc(storageRemnantText(r))}｜入庫 ${esc(meters(r.received_meters))} 米｜${esc(r.return_date||'')}</small></span>${canPlace?`<button type="button" class="outline" data-st-place-box="${esc(r.id)}">指定位置</button>`:''}</li>`;}).join('')+(boxes.length>100?`<li class="storage-hint">另有 ${boxes.length-100} 箱，請用種類或搜尋縮小範圍。</li>`:'')||'<li class="storage-hint">沒有符合的未上架餘料箱。</li>';
+  box.querySelector('[data-st-boxes-list]').innerHTML=boxes.slice(0,100).map(r=>{const it=item(r.inventory_item_id);return `<li>${it?check('boxes',r.id):''}<span><span class="storage-code">${esc(it?.code||'—')}</span> ${esc(it?.name||'已刪除的品項')}<small>${esc(storageRemnantText(r))}｜入庫 ${esc(meters(r.received_meters))} 米｜${esc(r.return_date||'')}</small></span>${canPlace?`${it?'</label>':''}<button type="button" class="outline" data-st-place-box="${esc(r.id)}">指定位置</button>`:''}</li>`;}).join('')+(boxes.length>100?`<li class="storage-hint">另有 ${boxes.length-100} 箱，請用種類或搜尋縮小範圍。</li>`:'')||'<li class="storage-hint">沒有符合的未上架餘料箱。</li>';
+  const shown={items:Math.min(rows.length,100),boxes:Math.min(boxes.length,100)};
+  for(const kind of ['items','boxes']){const wrap=box.querySelector(`[data-st-select-all="${kind}"]`).closest('label');wrap.hidden=!canPlace||!shown[kind];const noun=kind==='boxes'?'餘料箱':'品項';wrap.querySelector('[data-st-select-all-text]').textContent=shown[kind]>STORAGE_SELECT_LIMIT?`勾選列出的前 ${STORAGE_SELECT_LIMIT} 個${noun}（共列出 ${shown[kind]}）`:`全選列出的${noun}（${shown[kind]}）`;}
+  renderSelection(view);
+ }
+ // 勾選摘要與「全選」狀態（只更新這些元素，不重畫清單，勾選時捲動位置與焦點不變）。
+ function renderSelection(view){
+  const box=region(view,'unassigned'),sel=view.selected,count=sel.items.size+sel.boxes.size;
+  box.querySelector('[data-st-select-bar]').hidden=!count;
+  box.querySelector('[data-st-select-count]').textContent=count?`已選 ${storageSelectionText(sel.items.size,sel.boxes.size)}`:'';
+  for(const kind of ['items','boxes']){const all=box.querySelector(`[data-st-select-all="${kind}"]`),list=[...box.querySelectorAll(`[data-st-select="${kind}"]`)],on=list.filter(x=>x.checked).length;all.checked=!!list.length&&on===list.length;all.indeterminate=on>0&&on<list.length;}
+ }
+ const limitToast=kind=>showToast(`每次最多選 ${STORAGE_SELECT_LIMIT} ${kind==='boxes'?'箱餘料':'個品項'}，請分批指定。`,'已達上限');
+ // 指定中（「指定到同一層」）又改了勾選時，配置圖與提示跟著更新。
+ function selectionChanged(view){
+  renderSelection(view);
+  if(view.placing?.selection){view.placing=selectionPlacing(view);renderBanner(view);renderPlan(view);}
+ }
+ function toggleSelect(view,input){
+  const kind=input.dataset.stSelect,set=view.selected[kind];if(!set)return;
+  if(input.checked){if(set.size>=STORAGE_SELECT_LIMIT){input.checked=false;limitToast(kind);return;}set.add(input.value);}else set.delete(input.value);
+  selectionChanged(view);
+ }
+ // 全選：勾選目前列出的列（到上限為止）；已全部勾選時改為全部取消。
+ function toggleSelectAll(view,kind){
+  const set=view.selected[kind],list=[...region(view,'unassigned').querySelectorAll(`[data-st-select="${kind}"]`)];if(!set)return;
+  if(list.length&&list.every(x=>x.checked))for(const x of list){x.checked=false;set.delete(x.value);}
+  else{let capped=false;for(const x of list){if(x.checked)continue;if(set.size>=STORAGE_SELECT_LIMIT){capped=true;break;}x.checked=true;set.add(x.value);}if(capped)limitToast(kind);}
+  selectionChanged(view);
  }
  function itemRow(view,t,a){
   const p=perms(view),it=item(a.inventory_item_id),others=index.of(a.inventory_item_id).filter(x=>x.id!==a.id),mismatch=storageIsMismatch(index,t.id,it),inactive=!it||it.stockStatus!=='active',inspect=view.inspect;
@@ -401,34 +458,43 @@ ${boxes.length?`<section class="storage-sec storage-boxes-sec"><div class="stora
   render(view);
   view.root.querySelector(`[data-st-tier="${CSS.escape(id)}"]`)?.scrollIntoView({block:'nearest',behavior:'smooth'});
  }
- function startPlacing(view,itemId){
-  if(!item(itemId))return;
-  if(mobile()){openPlaceDialog(view,itemId);return;}
-  view.placing={itemId};view.showUnassigned=true;render(view);
+ // 開始指定（單一品項、單一餘料箱或勾選的多筆）：桌機在配置圖上點層，手機改用下拉選單。
+ function startSelection(view,placing){
+  const pl=livePlacing(placing);if(!pl)return;
+  if(mobile()){openSelectionDialog(view,pl);return;}
+  view.placing=pl;view.showUnassigned=true;render(view);
   region(view,'plan').scrollIntoView({block:'start',behavior:'smooth'});
  }
- function startPlacingBox(view,boxId){
-  const r=index.box(boxId);if(!storageBoxPlaceable(r))return;
-  if(mobile()){openBoxPlaceDialog(view,boxId);return;}
-  view.placing={itemId:r.inventory_item_id,remnantId:r.id};view.showUnassigned=true;render(view);
-  region(view,'plan').scrollIntoView({block:'start',behavior:'smooth'});
- }
- async function placeBoxInto(view,tierId){
-  const r=index.box(view.placing?.remnantId),it=item(r?.inventory_item_id),t=index.byId.get(tierId);if(!r||!t)return;
-  if(!storageActive(t)){showToast('此層已停用，不能放入餘料箱。','無法指定');return;}
-  const mismatch=storageIsMismatch(index,tierId,it);
-  if(!confirm(`將餘料箱「${r.label}」（${it?`${it.code} ${it.name}，`:''}剩 ${storageMeters(r.remaining_meters)} 米）放到 ${t.path_code}？${mismatch?`\n\n⚠ 種類不符：${it.category} 不在本層規劃種類（${catsLabel(index.cats(tierId))}）內，仍要放入。`:''}`))return;
-  try{await write('create_storage_remnant_placement',{remnant_line_id:r.id,location_id:tierId,confirm_category_mismatch:mismatch});view.placing=null;view.tierId=tierId;await reload();showToast(`已將餘料箱 ${r.label} 指定到 ${t.path_code}`);}
-  catch(error){showToast(error.message,'指定失敗');}
+ function startPlacing(view,itemId){startSelection(view,{items:[itemId],boxes:[]});}
+ function startPlacingBox(view,boxId){startSelection(view,{items:[],boxes:[boxId]});}
+ // 種類不符的提示（單一項目只列種類，多筆列出品項與種類）。
+ const mismatchNote=(its,tierId)=>{const bad=its.filter(it=>storageIsMismatch(index,tierId,it));return bad.length?`\n\n⚠ 種類不符：${its.length===1?bad[0].category:bad.map(it=>`${it.name}（${it.category}）`).join('、')} 不在本層規劃種類（${catsLabel(index.cats(tierId))}）內，仍要放入。`:'';};
+ // 寫入：品項一次送出（同一筆交易），餘料箱逐箱送出；部分失敗時保留已完成的，未完成的仍勾選著，可以再指定一次。
+ // 完全沒有寫入時丟出錯誤（下拉選單視窗會留著並顯示錯誤）。
+ async function placeSelection(view,pl,tierId,mismatch){
+  const path=index.path(tierId),done={items:0,boxes:0},single=pl.items.length+pl.boxes.length===1,it=single&&pl.items.length?item(pl.items[0]):null,box=single&&pl.boxes.length?index.box(pl.boxes[0]):null;
+  let failure=null;
+  try{
+   if(pl.items.length){await write('create_storage_assignment',{location_id:tierId,inventory_item_ids:pl.items,confirm_category_mismatch:mismatch});done.items=pl.items.length;pl.items.forEach(id=>view.selected.items.delete(id));}
+   for(const id of pl.boxes){await write('create_storage_remnant_placement',{remnant_line_id:id,location_id:tierId,confirm_category_mismatch:mismatch});done.boxes++;view.selected.boxes.delete(id);}
+  }catch(error){failure=error;}
+  if(!done.items&&!done.boxes)throw failure;
+  view.placing=null;view.tierId=tierId;await reload();
+  if(failure)showToast(`已將 ${storageSelectionText(done.items,done.boxes)}指定到 ${path}；其餘沒有指定：${failure.message}`,'部分指定未完成');
+  else showToast(it?`已將 ${it.name} 指定到 ${path}`:box?`已將餘料箱 ${box.label} 指定到 ${path}`:`已將 ${storageSelectionText(done.items,done.boxes)}指定到 ${path}`);
  }
  async function placeInto(view,tierId){
-  if(view.placing?.remnantId)return placeBoxInto(view,tierId);
-  const it=item(view.placing?.itemId),t=index.byId.get(tierId);if(!it||!t)return;
-  if(!storageActive(t)){showToast('此層已停用，不能放入品項。','無法指定');return;}
-  if(index.at(tierId).some(a=>a.inventory_item_id===it.id)){showToast(`此品項已在 ${t.path_code}。`,'無法指定');return;}
-  const mismatch=storageIsMismatch(index,tierId,it);
-  if(!confirm(`將「${it.code} ${it.name}」放到 ${t.path_code}？${mismatch?`\n\n⚠ 種類不符：${it.category} 不在本層規劃種類（${catsLabel(index.cats(tierId))}）內，仍要放入。`:''}`))return;
-  try{await write('create_storage_assignment',{location_id:tierId,inventory_item_ids:[it.id],confirm_category_mismatch:mismatch});view.placing=null;view.tierId=tierId;await reload();showToast(`已將 ${it.name} 指定到 ${t.path_code}`);}
+  const pl=livePlacing(view.placing),t=index.byId.get(tierId);if(!pl||!t)return;
+  const its=placingItems(pl),single=pl.items.length+pl.boxes.length===1;
+  if(!storageActive(t)){showToast(`此層已停用，不能放入${pl.items.length?'品項':'餘料箱'}。`,'無法指定');return;}
+  if(storageTierPlaceState(index,tierId,pl.items,[])==='blocked'){showToast(`${single?'此品項':'已選的品項'}已在 ${t.path_code}。`,'無法指定');return;}
+  const mismatch=its.some(it=>storageIsMismatch(index,tierId,it));
+  let question;
+  if(single&&pl.items.length){const it=item(pl.items[0]);question=`將「${it.code} ${it.name}」放到 ${t.path_code}？`;}
+  else if(single){const r=index.box(pl.boxes[0]),it=item(r.inventory_item_id);question=`將餘料箱「${r.label}」（${it?`${it.code} ${it.name}，`:''}剩 ${storageMeters(r.remaining_meters)} 米）放到 ${t.path_code}？`;}
+  else{const lines=[...pl.items.map(id=>{const it=item(id);return `・${it.code} ${it.name}`;}),...pl.boxes.map(id=>{const r=index.box(id),it=item(r.inventory_item_id);return `・餘料箱 ${r.label}（${it?.code||''}，剩 ${storageMeters(r.remaining_meters)} 米）`;})];question=`將 ${storageSelectionText(pl.items.length,pl.boxes.length)}放到 ${t.path_code}？\n${lines.slice(0,12).join('\n')}${lines.length>12?`\n…另有 ${lines.length-12} 項`:''}`;}
+  if(!confirm(question+mismatchNote(its,tierId)))return;
+  try{await placeSelection(view,pl,tierId,mismatch);}
   catch(error){showToast(error.message,'指定失敗');}
  }
 
@@ -534,44 +600,46 @@ ${boxes.length?`<section class="storage-sec storage-boxes-sec"><div class="stora
    d.close();view.tierId=t.id;await reload();showToast(`已指定 ${selected.size} 個品項到 ${t.path_code}`);
   });};
  }
- // 倉庫／排／組／層連動下拉選單：手機指定位置與移架共用。
- // remnant：指定或移動餘料箱；同一層可以放多箱，也可以和同品項的上架紀錄放在同一層。
- function openPickDialog({title,itemId,currentId='',submitLabel,onPick,remnant=null}){
-  const it=item(itemId),start=storageAncestors(index,currentId);
-  const d=dialog(title,`<form class="storage-form"><p class="storage-hint">${it?`<span class="storage-code">${esc(it.code)}</span> ${esc(it.name)}（${esc(it.category)}）`:''}${remnant?`｜餘料箱 ${esc(storageRemnantText(remnant))}`:''}${currentId?`｜目前位置：${esc(index.path(currentId))}`:''}</p><div class="storage-pick-selects"><label>倉庫<select name="warehouse" required></select></label><label>排<select name="row" required></select></label><label>組<select name="bay" required></select></label><label>層<select name="tier" required></select></label></div><p class="storage-hint" data-st-pick-hint role="status"></p><p class="storage-error" data-st-error role="alert"></p><div class="form-submit"><button type="submit" class="primary">${esc(submitLabel)}</button></div></form>`);
-  const f=d.querySelector('form'),levels=['warehouse','row','bay','tier'];
+ // 倉庫／排／組／層連動下拉選單：手機指定位置（單一或勾選的多筆）與移架共用。
+ // itemIds：要上架的品項（已有其中任一品項的層不能選）；boxIds：餘料箱，同一層可以放多箱，也可以和同品項的上架紀錄放在同一層。
+ function openPickDialog({title,itemIds=[],boxIds=[],currentId='',submitLabel,onPick}){
+  const boxes=boxIds.map(id=>index.box(id)).filter(Boolean),its=[...new Map([...itemIds.map(item),...boxes.map(r=>item(r.inventory_item_id))].filter(Boolean).map(it=>[it.id,it])).values()],start=storageAncestors(index,currentId);
+  const single=itemIds.length+boxes.length===1,it=single?its[0]:null,names=[...itemIds.map(id=>item(id)?.code).filter(Boolean),...boxes.map(r=>r.label)];
+  const intro=single?`${it?`<span class="storage-code">${esc(it.code)}</span> ${esc(it.name)}（${esc(it.category)}）`:''}${boxes.length?`｜餘料箱 ${esc(storageRemnantText(boxes[0]))}`:''}`:`已選 ${esc(storageSelectionText(itemIds.length,boxes.length))}：${esc(names.slice(0,10).join('、'))}${names.length>10?' 等':''}`;
+  const d=dialog(title,`<form class="storage-form"><p class="storage-hint">${intro}${currentId?`｜目前位置：${esc(index.path(currentId))}`:''}</p><div class="storage-pick-selects"><label>倉庫<select name="warehouse" required></select></label><label>排<select name="row" required></select></label><label>組<select name="bay" required></select></label><label>層<select name="tier" required></select></label></div><p class="storage-hint" data-st-pick-hint role="status"></p><p class="storage-error" data-st-error role="alert"></p><div class="form-submit"><button type="submit" class="primary">${esc(submitLabel)}</button></div></form>`);
+  const f=d.querySelector('form'),levels=['warehouse','row','bay','tier'],bad=tid=>its.filter(x=>storageIsMismatch(index,tid,x));
   const fill=(level,parentId,preferred)=>{
    const select=f.elements[level],list=level==='warehouse'?index.kids(''):parentId?index.kids(parentId):[];
-   select.innerHTML=list.length?list.map(l=>{const usable=storageActive(l)&&(level!=='tier'||(l.id!==currentId&&(!!remnant||!index.at(l.id).some(a=>a.inventory_item_id===itemId))));const suggested=level==='tier'&&it&&index.cats(l.id).includes(it.categoryId);return `<option value="${esc(l.id)}" ${usable?'':'disabled'}>${esc(level==='warehouse'?(l.name||l.code):level==='row'?l.code+' 排':level==='bay'?'第 '+l.code+' 組':`第 ${l.code} 層${l.code==='1'?'（最下層）':''}`)}${storageActive(l)?'':'（停用）'}${l.id===currentId?'（目前位置）':''}${suggested?'　✓ 種類相符':''}</option>`;}).join(''):'<option value="">（尚未建立）</option>';
+   select.innerHTML=list.length?list.map(l=>{const usable=storageActive(l)&&(level!=='tier'||(l.id!==currentId&&!itemIds.some(id=>index.at(l.id).some(a=>a.inventory_item_id===id))));const suggested=level==='tier'&&its.length>0&&its.every(x=>index.cats(l.id).includes(x.categoryId));return `<option value="${esc(l.id)}" ${usable?'':'disabled'}>${esc(level==='warehouse'?(l.name||l.code):level==='row'?l.code+' 排':level==='bay'?'第 '+l.code+' 組':`第 ${l.code} 層${l.code==='1'?'（最下層）':''}`)}${storageActive(l)?'':'（停用）'}${l.id===currentId?'（目前位置）':''}${suggested?'　✓ 種類相符':''}</option>`;}).join(''):'<option value="">（尚未建立）</option>';
    const usable=[...select.options].filter(o=>!o.disabled&&o.value);
    select.value=usable.some(o=>o.value===preferred)?preferred:(usable.find(o=>/種類相符/.test(o.textContent))||usable[0])?.value||'';
   };
   const cascade=from=>{for(let i=levels.indexOf(from)+1;i<levels.length;i++)fill(levels[i],f.elements[levels[i-1]].value,start[i]?.id);hint();};
   const hint=()=>{const tid=f.elements.tier.value,t=index.byId.get(tid),box=f.querySelector('[data-st-pick-hint]');
-   if(!t){box.textContent=remnant?'請選擇可以放入的層（已停用的層不能選）。':'請選擇可以放入的層（已停用或已有此品項的層不能選）。';return;}
-   const cats=index.cats(tid);box.textContent=`${t.path_code}｜規劃種類：${catsLabel(cats)}｜目前 ${index.at(tid).length} 個品項${index.boxesAt(tid).length?`、${index.boxesAt(tid).length} 個餘料箱`:''}${it&&storageIsMismatch(index,tid,it)?'｜⚠ 種類不符，儲存時會再確認':''}`;};
+   if(!t){box.textContent=itemIds.length?'請選擇可以放入的層（已停用或已有此品項的層不能選）。':'請選擇可以放入的層（已停用的層不能選）。';return;}
+   const cats=index.cats(tid);box.textContent=`${t.path_code}｜規劃種類：${catsLabel(cats)}｜目前 ${index.at(tid).length} 個品項${index.boxesAt(tid).length?`、${index.boxesAt(tid).length} 個餘料箱`:''}${bad(tid).length?'｜⚠ 種類不符，儲存時會再確認':''}`;};
   fill('warehouse','',start[0]?.id);cascade('warehouse');
   f.addEventListener('change',event=>{if(levels.includes(event.target.name)&&event.target.name!=='tier')cascade(event.target.name);else hint();});
   f.onsubmit=event=>{event.preventDefault();void submitting(d,async()=>{
    const tid=f.elements.tier.value;if(!index.byId.get(tid))throw Error('請選擇要放入的層。');
-   const mismatch=it&&storageIsMismatch(index,tid,it);
-   if(mismatch&&!confirm(`種類不符：${it.name}（${it.category}）不在 ${index.path(tid)} 的規劃種類內。\n\n確定仍要放入嗎？`))return;
-   await onPick(tid,!!mismatch);d.close();
+   const wrong=bad(tid);
+   if(wrong.length&&!confirm(`種類不符：${wrong.map(x=>`${x.name}（${x.category}）`).join('、')} 不在 ${index.path(tid)} 的規劃種類內。\n\n確定仍要放入嗎？`))return;
+   await onPick(tid,wrong.length>0);d.close();
   });};
  }
- function openPlaceDialog(view,itemId){
-  const it=item(itemId);if(!it)return;view.placing=null;
-  openPickDialog({title:'指定位置',itemId,submitLabel:'指定到此層',onPick:async(tid,mismatch)=>{await write('create_storage_assignment',{location_id:tid,inventory_item_ids:[itemId],confirm_category_mismatch:mismatch});view.tierId=tid;await reload();showToast(`已將 ${it.name} 指定到 ${index.path(tid)}`);}});
+ // 下拉選單指定（手機、對話框內的捷徑、橫幅的「改用下拉選單」）：單一品項、單一餘料箱或勾選的多筆。
+ function openSelectionDialog(view,placing){
+  const pl=livePlacing(placing);if(!pl)return;view.placing=null;
+  const single=pl.items.length+pl.boxes.length===1;
+  openPickDialog({title:single?(pl.boxes.length?'指定餘料箱位置':'指定位置'):`指定到同一層（${storageSelectionText(pl.items.length,pl.boxes.length)}）`,itemIds:pl.items,boxIds:pl.boxes,submitLabel:single&&pl.boxes.length?'放到此層':'指定到此層',onPick:(tid,mismatch)=>placeSelection(view,pl,tid,mismatch)});
  }
- function openBoxPlaceDialog(view,boxId){
-  const r=index.box(boxId);if(!storageBoxPlaceable(r))return;view.placing=null;
-  openPickDialog({title:'指定餘料箱位置',itemId:r.inventory_item_id,remnant:r,submitLabel:'放到此層',onPick:async(tid,mismatch)=>{await write('create_storage_remnant_placement',{remnant_line_id:r.id,location_id:tid,confirm_category_mismatch:mismatch});view.tierId=tid;await reload();showToast(`已將餘料箱 ${r.label} 指定到 ${index.path(tid)}`);}});
- }
+ function openPlaceDialog(view,itemId){openSelectionDialog(view,{items:[itemId],boxes:[]});}
+ function openBoxPlaceDialog(view,boxId){openSelectionDialog(view,{items:[],boxes:[boxId]});}
  async function boxAction(view,placementId,act){
   const r=index.data.remnants.find(x=>x.placement?.id===placementId);if(!r)return;
   const pl=r.placement,path=index.path(pl.location_id),name=`餘料箱 ${r.label}`;
   try{
-   if(act==='move')openPickDialog({title:`移架：${r.label}`,itemId:r.inventory_item_id,remnant:r,currentId:pl.location_id,submitLabel:'移到此層',onPick:async(tid,mismatch)=>{await write('update_storage_remnant_placement',{id:pl.id,row_version:pl.row_version,location_id:tid,confirm_category_mismatch:mismatch});await reload();showToast(`已將${name}從 ${path} 移到 ${index.path(tid)}`);}});
+   if(act==='move')openPickDialog({title:`移架：${r.label}`,boxIds:[r.id],currentId:pl.location_id,submitLabel:'移到此層',onPick:async(tid,mismatch)=>{await write('update_storage_remnant_placement',{id:pl.id,row_version:pl.row_version,location_id:tid,confirm_category_mismatch:mismatch});await reload();showToast(`已將${name}從 ${path} 移到 ${index.path(tid)}`);}});
    if(act==='note'){
     const d=dialog(`備註：${r.label}（${path}）`,`<form class="storage-form"><label>備註<input name="note" maxlength="200" value="${esc(pl.note||'')}"></label><p class="storage-error" data-st-error role="alert"></p><div class="form-submit"><button type="submit" class="primary">儲存備註</button></div></form>`);
     const f=d.querySelector('form');f.elements.note.focus();
@@ -587,7 +655,7 @@ ${boxes.length?`<section class="storage-sec storage-boxes-sec"><div class="stora
   const a=index.data.assignments.find(x=>x.id===id);if(!a)return;
   const it=item(a.inventory_item_id),name=it?.name||'此品項',path=index.path(a.location_id);
   try{
-   if(act==='move')openPickDialog({title:`移架：${name}`,itemId:a.inventory_item_id,currentId:a.location_id,submitLabel:'移到此層',onPick:async(tid,mismatch)=>{await write('update_storage_assignment',{id:a.id,row_version:a.row_version,location_id:tid,confirm_category_mismatch:mismatch});await reload();showToast(`已將 ${name} 從 ${path} 移到 ${index.path(tid)}`);}});
+   if(act==='move')openPickDialog({title:`移架：${name}`,itemIds:[a.inventory_item_id],currentId:a.location_id,submitLabel:'移到此層',onPick:async(tid,mismatch)=>{await write('update_storage_assignment',{id:a.id,row_version:a.row_version,location_id:tid,confirm_category_mismatch:mismatch});await reload();showToast(`已將 ${name} 從 ${path} 移到 ${index.path(tid)}`);}});
    if(act==='primary'){await write('update_storage_assignment',{id:a.id,row_version:a.row_version,is_primary:true});await reload();showToast(`${path} 已設為 ${name} 的主要位置`);}
    if(act==='note'){
     const d=dialog(`備註：${name}（${path}）`,`<form class="storage-form"><label>備註<input name="note" maxlength="200" value="${esc(a.note||'')}"></label><p class="storage-error" data-st-error role="alert"></p><div class="form-submit"><button type="submit" class="primary">儲存備註</button></div></form>`);
@@ -682,9 +750,13 @@ ${boxes.length?`<section class="storage-sec storage-boxes-sec"><div class="stora
    if(action==='inspect-remove')void removeOffShelf(view);
    if(action==='history')void openHistory(view.tierId);
    if(action==='place-cancel'){view.placing=null;render(view);}
-   if(action==='place-select'){const placing=view.placing;view.placing=null;render(view);if(placing?.remnantId)openBoxPlaceDialog(view,placing.remnantId);else if(placing?.itemId)openPlaceDialog(view,placing.itemId);}
+   if(action==='place-select'){const placing=view.placing;view.placing=null;render(view);if(placing)openSelectionDialog(view,placing);}
+   if(action==='select-place'){const placing=selectionPlacing(view);if(placing)startSelection(view,placing);}
+   if(action==='select-clear'){view.selected.items.clear();view.selected.boxes.clear();if(view.placing?.selection)view.placing=null;render(view);}
   });
   root.addEventListener('change',event=>{
+   if(event.target.matches('[data-st-select]'))toggleSelect(view,event.target);
+   if(event.target.matches('[data-st-select-all]'))toggleSelectAll(view,event.target.dataset.stSelectAll);
    if(event.target.matches('[data-st-onshelf]')&&view.inspect){event.target.checked?view.inspect.off.delete(event.target.dataset.stOnshelf):view.inspect.off.add(event.target.dataset.stOnshelf);renderPanel(view);}
    if(event.target.matches('[data-st-unassigned-cat]'))renderUnassigned(view);
   });
