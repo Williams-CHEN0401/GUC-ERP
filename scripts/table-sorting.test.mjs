@@ -47,7 +47,8 @@ test('date/status keys match displayed values, and source sorting precedes pagin
   assert.match(html,/data-table-sort="worklog" data-key="pickupSummary"/);
   assert.match(read("receipt-documents.js"),/tablePage\('pickup',sortRows\(rows/);
   assert.match(read("receipt-documents.js"),/tablePage\(kind,sortRows\(rows/);
-  assert.match(app,/tablePage\("worklog",sortRows\(rows/);
+  // 工作日誌先排序，再把同日同工作內容合併成一列，最後分頁。
+  assert.match(app,/const sorted=sortRows\(rows,control\.sortKey\|\|"log_date",control\.direction\|\|"desc"\),page=tablePage\("worklog",workLogDayGroups\(sorted\)\)/);
   assert.match(app,/control.sortKey = key; control.page = 1; rerenderTable\(name\)/);
   assert.match(app,/auditPage.page = 1; return loadAuditPage\(\)/);
 });

@@ -83,6 +83,41 @@ test('matrix marks cells outside a sub-item assignment and keeps their totals ou
   const html=c.equipmentMatrix({items:[{id:'i',title:'總務處大樓配管施工',equipment_codes:['A']}],drawing_points:[{code:'A',location:''},{code:'B',location:''}],equipment_state:[{code:'A',item:'i',status:'done'}]});
   assert.match(html,/data-cell-status="unassigned"/);assert.match(html,/1／1/);
 });
+test('drawing point colour counts only sub-items assigned to that device (土庫國小)',()=>{
+  const c=load('../construction-v2.js','../construction-drawings.js');
+  const plans=[
+    {id:'pipe',drawing_points:[{code:'CAM01'},{code:'CAM02'},{code:'CAM03'},{code:'CAM04'},{code:'SPK01'}],
+      items:[{id:'cam',equipment_codes:['CAM01','CAM02','CAM03']},{id:'spk',equipment_codes:['SPK01']},{id:'later',equipment_codes:null}],
+      equipment_state:[{code:'CAM01',item:'cam',status:'done'},{code:'CAM02',item:'cam',status:'working'},{code:'SPK01',item:'spk',status:'na'},{code:'CAM03',item:'spk',status:'done'}]},
+    {id:'install',drawing_points:[{code:'CAM01'},{code:'CAM03'}],items:[{id:'mount',equipment_codes:['CAM01','CAM03']}],
+      equipment_state:[{code:'CAM01',item:'mount',status:'done'}]},
+    {id:'legacy',drawing_points:[{code:'OLD1'},{code:'OLD2'}],items:[{id:'x',equipment_codes:null},{id:'y'}],
+      equipment_state:[{code:'OLD1',item:'x',status:'done'},{code:'OLD1',item:'y',status:'done'},{code:'OLD2',item:'x',status:'done'}]},
+    {id:'empty',drawing_points:[{code:'BOX1'}],items:[],equipment_state:[]}];
+  const progress=c.drawingProgressByCode(plans);
+  assert.equal(progress.get('CAM01'),'done','done on every assigned sub-item in both main items, unassigned sub-items ignored');
+  assert.equal(progress.get('CAM02'),'working');
+  assert.equal(progress.get('CAM03'),'working','a recorded cell always counts, the other assigned sub-item is still open');
+  assert.equal(progress.get('CAM04'),'pending','a device no sub-item is assigned to stays 未開始');
+  assert.equal(progress.get('SPK01'),'na');
+  assert.equal(progress.get('OLD1'),'done','legacy plans without assignment still need every sub-item');
+  assert.equal(progress.get('OLD2'),'working');
+  assert.equal(progress.get('BOX1'),'na','a main item without sub-items keeps 不適用');
+});
+test('drawing markers use the transparent icon set generated from the type icons',async()=>{
+  const {plainEquipmentIcon,iconFiles,iconDir,plainDir}=await import('./build-plain-equipment-icons.mjs');
+  for(const name of iconFiles()){
+    const source=readFileSync(new URL(name,iconDir),'utf8'),plain=readFileSync(new URL(name,plainDir),'utf8');
+    assert.equal(plain,plainEquipmentIcon(source),name+' is up to date (run node scripts/build-plain-equipment-icons.mjs)');
+    assert.doesNotMatch(plain,/<rect x="3" y="3" width="90" height="90"|fill="url\(#tg\)"/,name+' has no plate');
+    assert.match(plain,/^<svg [^>]*viewBox="0 0 96 96"/);assert.doesNotMatch(plain,/<script|href="http/i);
+  }
+  const c=load('../construction-v2.js','../construction-drawings.js');
+  vm.runInContext(`constructionDrawingContext={plans:[{id:'p',content:'監視',drawing_points:[{code:'CAM1',type:'監視攝影機'}],items:[]}],contract_service_types:[],drawings:[]};`,c);
+  assert.equal(c.drawingMarkerIcon('CAM1',null),'/assets/equipment-icons/types/plain/camera.svg');
+  assert.equal(c.drawingIcon('CAM1',null),'/assets/equipment-icons/types/camera.svg','lists outside the drawing keep the plate');
+  assert.match(readFileSync(new URL('../construction-drawings.js',import.meta.url),'utf8'),/icon\.src=drawingMarkerIcon\(code,view\.row\)/);
+});
 test('roster import follows the file main item, finds a header below a title row and keeps parenthesised names distinct',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
   const plans=[{id:'one',content:'設備安裝（一樓）',can_manage:true,drawing_points:[],items:[]},{id:'two',content:'設備安裝（二樓）',can_manage:true,drawing_points:[],items:[{id:'i2',title:'二樓攝影機安裝'}]}];
