@@ -71,7 +71,7 @@ function equipmentTypeIconKey(text){
 function equipmentTypeIconUrl(key){return `/assets/equipment-icons/types/${key||'default'}.svg`;}
 function equipmentDeviceIconUrl(type){return equipmentTypeIconUrl(equipmentTypeIconKey(type));}
 // 配線節點：機房、配線架、機櫃、弱電箱、交換器、控制器與主機（昇位圖中作為線路匯集點）。
-function isWiringNodeType(type){return /(機房|電信室|配線架|機櫃|rack|\bmdf\b|\bidf\b|弱電箱|接線箱|收容箱|交換器|switch|集線器|控制器|控制主機|錄影主機|\bnvr\b|主機)/i.test(String(type||''));}
+function isWiringNodeType(type){return /(機房|電信室|配線架|機櫃|rack|\bmdf\b|\bidf\b|弱電箱|接線箱|收容箱|交換器|switch|集線器|控制器|控制主機|錄影主機|\bnvr\b|主機|擴大機)/i.test(String(type||''));}
 // 所屬樓層：優先使用清冊的「所屬樓層」，否則由設置區域辨識（例如「2F 走廊」「B1F」「RF」「屋頂」）。
 function equipmentFloor(point){
   const explicit=String(point?.floor||'').trim();if(explicit)return explicit.toUpperCase();

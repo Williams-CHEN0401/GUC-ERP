@@ -39,6 +39,12 @@ function progressFilterCounts(rows){
   }
   return {plans,items};
 }
+// 「套用到」選單：只列出這些設備所屬的子項目（依主項目分組），並顯示各子項目所屬的設備數；沒有子項目的主項目不列出。
+function progressTargetGroups(plans,rows,planFilter=''){
+  const counts=new Map();
+  for(const row of rows)for(const item of new Set(progressVisibleCells(row,planFilter).map(cell=>cell.item)))counts.set(item,(counts.get(item)||0)+1);
+  return plans.map(plan=>({plan,items:plan.items.filter(item=>counts.has(item.id)).map(item=>({item,count:counts.get(item.id)}))})).filter(group=>group.items.length);
+}
 // 批次套用：target 為 all、plan:<id> 或 item:<id>；只作用於勾選設備目前顯示的格子。回傳設定的格數。
 function applyProgressBatch(rows,draft,codes,{target='all',status,planFilter='',itemFilter=''}){
   let count=0;
@@ -127,10 +133,12 @@ async function openEquipmentProgressBatch(options){
       :filterPlans.map(p=>`<optgroup label="${esc(p.content)}">${options(p)}</optgroup>`).join('')}`;
     if([...select.options].some(o=>o.value===previous))select.value=previous;
   };
+  // 套用到：只列出設備所屬的子項目；有勾選設備時依勾選的設備，否則依目前列出的設備。
   const renderTargets=()=>{
     const plan=planFilter(),item=itemFilter(),target=$('[data-progress-target]'),previous=target.value;
     if(item){target.innerHTML='<option value="all">勾選設備的此子項目</option>';return;}
-    const groups=plans.filter(p=>!plan||p.id===plan).map(p=>`<optgroup label="${esc(p.content)}"><option value="plan:${esc(p.id)}">「${esc(p.content)}」全部子項目</option>${p.items.map(i=>`<option value="item:${esc(i.id)}">${esc(i.title)}</option>`).join('')}</optgroup>`).join('');
+    const basis=selected.size?rows.filter(row=>selected.has(row.code)):listed();
+    const groups=progressTargetGroups(plans,basis,plan).map(({plan:p,items})=>`<optgroup label="${esc(p.content)}"><option value="plan:${esc(p.id)}">「${esc(p.content)}」全部子項目</option>${items.map(({item:i,count})=>`<option value="item:${esc(i.id)}">${esc(i.title)}（${count} 台）</option>`).join('')}</optgroup>`).join('');
     target.innerHTML=`<option value="all">勾選設備${plan?'在此主項目':''}的全部子項目</option>${groups}`;
     if([...target.options].some(o=>o.value===previous))target.value=previous;
   };
@@ -144,6 +152,7 @@ async function openEquipmentProgressBatch(options){
     box.checked=!!list.length&&checked===list.length;box.indeterminate=checked>0&&checked<list.length;
     $('[data-progress-all-label]').textContent=`全選列出的設備（已勾選 ${selected.size} 台，列出 ${list.length} 台）`;
     $('[data-progress-apply]').disabled=!selected.size;
+    renderTargets();
   };
   const render=()=>{
     const plan=planFilter(),item=itemFilter(),list=listed();
@@ -170,11 +179,12 @@ async function openEquipmentProgressBatch(options){
   dialog.addEventListener('change',event=>{
     const t=event.target;
     // 切換主項目時子項目篩選回到「全部子項目」（子項目只屬於一個主項目）。
-    if(t.matches('[data-progress-plan]')){$('[data-progress-item]').value='';renderItems();renderTargets();render();}
+    // 「套用到」選單隨篩選與勾選重新產生（renderSelection）。
+    if(t.matches('[data-progress-plan]')){$('[data-progress-item]').value='';renderItems();render();}
     else if(t.matches('[data-progress-item]')){
       // 未選主項目時直接選子項目：主項目跟著切換到該子項目所屬的主項目。
       if(t.value&&!planFilter()){const value=t.value;$('[data-progress-plan]').value=itemPlan.get(value)||'';renderItems();t.value=value;}
-      renderTargets();render();
+      render();
     }
     else if(t.matches('[data-progress-show]'))render();
     else if(t.matches('[data-progress-all]')){for(const row of listed()){if(t.checked)selected.add(row.code);else selected.delete(row.code);}render();}
@@ -217,7 +227,7 @@ async function openEquipmentProgressBatch(options){
       onClose?.();
     }catch(error){saving=false;renderSummary();$('[data-progress-summary]').textContent=error.message;showToast(error.message,'設備進度未儲存');}
   });
-  renderItems();renderTargets();render();dialog.showModal();
+  renderItems();render();dialog.showModal();
   return true;
 }
 
