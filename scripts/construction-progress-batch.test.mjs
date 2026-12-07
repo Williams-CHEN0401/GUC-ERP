@@ -75,6 +75,23 @@ test('filtering by main item or sub-item lists only the devices that belong to i
   assert.deepEqual(plain([...draft.keys()]),['p-pipe|admin|CAM2','p-pipe|admin|CAM3']);
 });
 
+test('套用到 lists only the sub-items the devices belong to, grouped by main item with device counts',()=>{
+  const c=load(),plans=[
+    {id:'p-pipe',content:'配管作業',can_create_log:true,can_complete_items:true,drawing_points:[{code:'CAM1'},{code:'CAM2'},{code:'SPK1'}],
+      items:[{id:'parking',title:'停車場配管施工',equipment_codes:['CAM1']},{id:'admin',title:'行政大樓配管施工',equipment_codes:['CAM2']},{id:'outer',title:'圍牆配管施工',equipment_codes:['SPK1']}],equipment_state:[]},
+    {id:'p-install',content:'設備安裝',can_create_log:true,can_complete_items:true,drawing_points:[{code:'CAM1'},{code:'CAM2'},{code:'SPK1'}],
+      items:[{id:'cam',title:'監視器安裝',equipment_codes:['CAM1','CAM2']},{id:'spk',title:'廣播設備安裝',equipment_codes:['SPK1']}],equipment_state:[]},
+  ];
+  const rows=c.equipmentProgressRows(plans),groups=(list,plan='')=>plain(c.progressTargetGroups(plans,list,plan).map(g=>[g.plan.id,g.items.map(i=>i.item.id+':'+i.count)]));
+  // 只有廣播設備（例如喇叭的工程圖）：不列出攝影機的子項目。
+  assert.deepEqual(groups(rows.filter(r=>r.code==='SPK1')),[['p-pipe',['outer:1']],['p-install',['spk:1']]]);
+  // 兩台攝影機：各自的配管子項目與共同的安裝子項目（2 台）。
+  assert.deepEqual(groups(rows.filter(r=>r.code!=='SPK1')),[['p-pipe',['parking:1','admin:1']],['p-install',['cam:2']]]);
+  // 主項目篩選時只列該主項目。
+  assert.deepEqual(groups(rows,'p-install'),[['p-install',['cam:2','spk:1']]]);
+  assert.match(readFileSync(new URL('../construction-progress-batch.js',import.meta.url),'utf8'),/const basis=selected\.size\?rows\.filter\(row=>selected\.has\(row\.code\)\):listed\(\);/);
+});
+
 test('changes group by main item, skip unchanged cells and carry the previous status for conflict checks',()=>{
   const c=load(),rows=c.equipmentProgressRows(fixture()),draft=new Map();
   c.applyProgressBatch(rows,draft,new Set(['CAM15']),{target:'all',status:'done'});
