@@ -225,7 +225,8 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
 // 系統拓樸：依線路上下游分層（無上游的節點為核心層），終端設備群組排在所連節點下方；線路兩端標示連接埠。
 function riserTopology(devices,links,{system='',expanded=new Set(),overrides={}}={}){
   const visibleLinks=links.filter(l=>devices.has(l.from_equipment_id)&&devices.has(l.to_equipment_id)&&(!system||l.system===system));
-  const nodeIds=riserNodeIds(devices,visibleLinks),NODE_W=180,NODE_H=50,GROUP_W=230,SLOT=250,TOP=96,GAP=96,byCode=(a,b)=>naturalCompare(a.code,b.code);
+  // LEFT：左側保留層級標籤（核心層、第 N 層、尚未連線）的寬度，設備方塊不壓到標籤。
+  const nodeIds=riserNodeIds(devices,visibleLinks),NODE_W=180,NODE_H=50,GROUP_W=230,SLOT=250,TOP=96,GAP=96,LEFT=120,byCode=(a,b)=>naturalCompare(a.code,b.code);
   const linked=new Set(visibleLinks.flatMap(l=>[l.from_equipment_id,l.to_equipment_id]));
   const nodes=[...nodeIds].map(id=>devices.get(id)).filter(d=>d&&linked.has(d.id)).sort(byCode),nodeSet=new Set(nodes.map(n=>n.id));
   // 上游節點：第一條由此節點連到其他節點的線路（其餘線路仍會畫出）。
@@ -264,10 +265,10 @@ function riserTopology(devices,links,{system='',expanded=new Set(),overrides={}}
   if(level.size)for(let d=0;d<=depthMax;d++){rowY[d]=y+24;const h=rowH[d]+GAP;bands.push({floor:d===0?'核心層':`第 ${d+1} 層`,y,h});y+=h;}
   const boxes=new Map();
   for(const [id,d] of level){
-    const [w,h,open]=sizeOf(id),x=60+slot.get(id)*SLOT+(SLOT-w)/2,g=groups.get(id);
+    const [w,h,open]=sizeOf(id),x=LEFT+slot.get(id)*SLOT+(SLOT-w)/2,g=groups.get(id);
     boxes.set(id,g?{kind:'group',id,x,y:rowY[d],w,h,group:g,open}:{kind:'node',id,x,y:rowY[d],w,h,device:devices.get(id)});
   }
-  if(unlinked.length){unlinked.sort(byCode);bands.push({floor:'尚未連線',y,h:NODE_H+GAP});boxes.set('unlinked:topology',{kind:'unlinked',id:'unlinked:topology',label:'尚未連線',x:60,y:y+24,w:GROUP_W,h:NODE_H,devices:unlinked});y+=NODE_H+GAP;}
+  if(unlinked.length){unlinked.sort(byCode);bands.push({floor:'尚未連線',y,h:NODE_H+GAP});boxes.set('unlinked:topology',{kind:'unlinked',id:'unlinked:topology',label:'尚未連線',x:LEFT,y:y+24,w:GROUP_W,h:NODE_H,devices:unlinked});y+=NODE_H+GAP;}
   riserApplyOverrides(boxes,overrides,'topo:');
   const ports=list=>{const p=[...new Set(list.filter(Boolean))].sort(naturalCompare);return p.length<=1?p[0]||'':`${p[0]}～${p.at(-1)}`;};
   const path=(a,b)=>{const cx=a.x+a.w/2,cy=a.y,px=b.x+b.w/2,py=b.y+b.h,mid=Math.round(py+(cy-py)/2);return Math.abs(cx-px)<1?[[cx,cy],[cx,mid],[px,py]]:[[cx,cy],[cx,mid],[px,mid],[px,py]];};
@@ -283,7 +284,7 @@ function riserTopology(devices,links,{system='',expanded=new Set(),overrides={}}
     edges.push({id:'l:'+link.id,kind:'trunk',links:[link],color:cableColor(link.cable_type),status:link.status,label:riserCableLabel([link]),points,from:link.from_equipment_id,to:link.to_equipment_id,
       ports:[{x:px+6,y:py+14,text:link.to_port||''},{x:cx+6,y:cy-8,text:link.from_port||''}].filter(p=>p.text)});
   }
-  const [width,height]=riserBounds(boxes,Math.max(1,next)*SLOT+120,y+120);
+  const [width,height]=riserBounds(boxes,Math.max(1,next)*SLOT+LEFT+60,y+120);
   return {kind:'topology',width,height,buildings:[],bands,boxes,edges,groups,nodes,unlinked:new Map(unlinked.length?[['topology',unlinked]]:[]),links:visibleLinks,TOP,COL:SLOT};
 }
 // 上游／下游：線路方向為「終端 → 節點 → 上層節點」，to 為上游。
@@ -371,9 +372,13 @@ function riserFingerprint(devices,links,specs,layoutVersion){
   return riserHash(JSON.stringify([[...devices.values()].map(d=>[d.id,d.code,d.name||'',d.type||'',d.model||'',d.buildingLabel,d.floorLabel,d.location||'']).sort(byFirst),
     links.map(l=>[l.id,l.row_version]).sort(byFirst),[...specs.values()].map(s=>[s.equipment_id,s.row_version]).sort(byFirst),layoutVersion??0]));
 }
+// 文字寬度估計：中日韓與全形字約等於字級，其餘約 0.62 字級（用於圖面寬度，不需精確）。
+function riserTextWidth(text,size){let w=0;for(const ch of String(text))w+=ch.codePointAt(0)>0x2e7f?size:size*0.62;return Math.ceil(w);}
 // SVG：icons 為「圖示網址 → data URL」時，圖示只內嵌一次（defs），其餘以 use 引用，控制圖面大小。
+// 圖面寬度至少容納標題、說明與圖例，設備少的系統拓樸不會把標題與圖例切掉。
 function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,related=null,icons={}}={}){
-  const {width,height,bands,boxes,edges,buildings,COL}=layout,now=new Date().toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false});
+  const {height,bands,boxes,edges,buildings,COL}=layout,now=new Date().toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false});
+  const headline=`${title}｜${heading}`,summary=`產生時間 ${now}｜設備 ${layout.nodes.length} 個節點、${[...layout.groups.values()].reduce((n,g)=>n+g.devices.length,0)} 台終端｜線路 ${layout.links.length} 條｜系統產生之規劃輔助圖，非正式施工圖或竣工圖`;
   const dim=id=>selected&&related&&!(id===selected||related.up.has(id)||related.down.has(id)),used=new Map();
   const icon=(d,x,y)=>{
     const url=equipmentDeviceIconUrl(d?.type);
@@ -381,10 +386,12 @@ function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,relat
     return `<image href="${esc(url)}" x="${x}" y="${y}" width="30" height="30"/>`;
   };
   const legendTypes=[...new Set(edges.map(e=>e.links[0]?.cable_type||''))].filter(Boolean);
+  const legendWidth=Math.max((legendTypes.length||2)*110+40+riserTextWidth('未施工（虛線）',12),456+riserTextWidth('尚未指定配線目的地',12));
+  const width=Math.max(layout.width,48+riserTextWidth(headline,20),48+riserTextWidth(summary,13),48+legendWidth);
   const parts=[`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="'Noto Sans TC',sans-serif" font-size="13" class="riser-svg">`,
     `<rect width="${width}" height="${height}" fill="#fffefa"/>`,
-    `<text x="24" y="30" font-size="20" font-weight="700" fill="#303b34">${esc(title)}｜${esc(heading)}</text>`,
-    `<text x="24" y="52" fill="#66715b">產生時間 ${esc(now)}｜設備 ${layout.nodes.length} 個節點、${[...layout.groups.values()].reduce((n,g)=>n+g.devices.length,0)} 台終端｜線路 ${layout.links.length} 條｜系統產生之規劃輔助圖，非正式施工圖或竣工圖</text>`];
+    `<text x="24" y="30" font-size="20" font-weight="700" fill="#303b34">${esc(headline)}</text>`,
+    `<text x="24" y="52" fill="#66715b">${esc(summary)}</text>`];
   buildings.forEach((b,i)=>parts.push(`<text x="${i*COL+90}" y="${layout.TOP-8}" font-weight="700" fill="#4b6047">${esc(b)}</text>`));
   for(const band of bands)parts.push(`<rect x="0" y="${band.y}" width="${width}" height="${band.h}" fill="${bands.indexOf(band)%2?'#f7f6ef':'#fbfaf5'}"/><line x1="0" x2="${width}" y1="${band.y+band.h}" y2="${band.y+band.h}" stroke="#c8ccbc" stroke-dasharray="6 5"/><text x="14" y="${band.y+30}" font-size="22" font-weight="700" fill="#303b34">${esc(band.floor)}</text>`);
   for(const e of edges){
@@ -416,7 +423,10 @@ async function openConstructionRiser(projectId){
   document.body.append(dialog);dialog.showModal();
   const body=dialog.querySelector('[data-riser-body]'),status=dialog.querySelector('output');
   let plans=[],devices=new Map(),links=[],specs=new Map(),layoutState={overrides:{},row_version:null},versions=[],canManage=false,tab='diagram',filters={building:'',floor:'',system:''},expanded=new Set(),
-    selected=null,selectedEdge=null,zoom=1,busy=false,editingLink=null,editLayout=false,pending={},specDraft=new Map(),specFilter={type:'',floor:'',search:'',nodes:false},iconCache=null,suppressClick=false;
+    selected=null,selectedEdge=null,busy=false,editingLink=null,editLayout=false,pending={},specDraft=new Map(),specFilter={type:'',floor:'',search:'',nodes:false},iconCache=null,suppressClickAt=0;
+  // 圖面檢視與工程圖相同（共用 drawingFit／drawingZoomAt／toggleDrawingFullscreen）：適應視窗置中、滾輪或雙指縮放、拖曳移動，
+  // 全螢幕包含工具列與調整版面。檢視區在昇位圖／系統拓樸分頁內保留，重畫圖面時不中斷全螢幕，也保留縮放位置。
+  const viewer={host:null,viewport:null,stage:null,zoom:{scale:1,x:0,y:0,fit:0,width:0,height:0,maxScale:4},autoFit:true,resize:null};let boxDrag=null;
   const project=byId(state.projects,projectId);
   async function load(){
     const [data,riser]=await Promise.all([apiRequest({method:'GET',scope:'construction_plans',projectId}),apiRequest({method:'GET',scope:'construction_riser',projectId})]);
@@ -444,21 +454,41 @@ async function openConstructionRiser(projectId){
   const buildLayout=(view,overrides)=>view==='topology'?riserTopology(devices,links,{system:filters.system,expanded,overrides}):riserLayout(devices,links,{...filters,expanded,overrides});
   const fingerprint=()=>riserFingerprint(devices,links,specs,layoutState.row_version);
   const time=value=>value?new Date(value).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'';
-  function diagram(){
-    const view=viewKey(),layout=buildLayout(view,editLayout?pending:layoutState.overrides),related=selected?riserRelated(layout.links,selected):null;
+  // 篩選列與輸出（不在全螢幕範圍內）；輸出區的展開狀態在重畫時保留。
+  function diagramBar(view,outputOpen){
     const buildings=[...new Set([...devices.values()].map(d=>d.buildingLabel))].sort(naturalCompare),systems=[...new Set(links.map(l=>l.system).filter(Boolean))].sort();
-    const svg=riserSvg(layout,{title:project?.name||'',heading:RISER_VIEWS[view],selected,related});
-    const moved=Object.keys(layoutState.overrides).some(k=>view==='topology'?k.startsWith('topo:'):!k.startsWith('topo:'));
-    const layoutTools=!canManage?'':editLayout?`<div class="construction-plan-actions riser-layout-tools"><span class="form-sync-hint">拖曳設備或群組調整位置（對齊 ${RISER_SNAP} 單位格線），線路會隨之重畫；完成後按「儲存版面」。</span><button type="button" class="primary" data-riser-layout="save">儲存版面</button><button type="button" class="outline" data-riser-layout="reset">還原自動排列</button><button type="button" class="outline" data-riser-layout="cancel">取消</button></div>`
-      :`<div class="construction-plan-actions riser-layout-tools"><button type="button" class="outline" data-riser-layout="edit">調整版面</button>${moved?'<span class="form-sync-hint">已套用手動調整的版面。</span>':''}</div>`;
-    return `<div class="drawing-filter-bar riser-toolbar">${view==='riser'?`<label>建築物<select data-riser-filter="building">${options(buildings.map(b=>[b,b]),filters.building,'全部建築物')}</select></label>
+    return `${view==='riser'?`<label>建築物<select data-riser-filter="building">${options(buildings.map(b=>[b,b]),filters.building,'全部建築物')}</select></label>
       <label>樓層<select data-riser-filter="floor">${options(floorList().map(f=>[f,f]),filters.floor,'全部樓層')}</select></label>`:''}<label>所屬系統<select data-riser-filter="system">${options(systems.map(s=>[s,s]),filters.system,'全部系統')}</select></label>
       <label>搜尋設備<input type="search" data-riser-search placeholder="設備編號或名稱" list="riserDeviceList"></label><datalist id="riserDeviceList">${[...devices.values()].map(d=>`<option value="${esc(d.code)}">`).join('')}</datalist>
-      <div class="construction-plan-actions"><button type="button" class="outline" data-riser-zoom="out" aria-label="縮小">－</button><button type="button" class="outline" data-riser-zoom="fit">適應視窗</button><button type="button" class="outline" data-riser-zoom="in" aria-label="放大">＋</button><button type="button" class="outline" data-riser-full>全螢幕</button></div>
-      <details class="riser-output" ${window.matchMedia?.('(max-width: 650px)').matches?'':'open'}><summary>圖面尺寸與輸出</summary><div class="construction-plan-actions"><label>圖面尺寸<select data-riser-paper>${options(RISER_PAPERS,'A3')}</select></label><button type="button" class="outline" data-riser-export="svg">下載 SVG</button><button type="button" class="outline" data-riser-export="png">下載 PNG</button><button type="button" class="outline" data-riser-export="print">列印／PDF</button></div></details></div>
-      ${layoutTools}
-      ${layout.boxes.size?`<div class="riser-canvas${editLayout?' editing':''}" data-riser-canvas tabindex="0" aria-label="${esc(RISER_VIEWS[view])}，可拖曳平移">${svg}</div>`:'<p class="form-sync-hint">尚無可繪製的設備。請在施工規劃清冊建立設備與配線節點（例如網路機櫃、PoE 交換器），並在「線路清冊與配線設定」設定配線目的地。</p>'}
-      <div class="riser-info" data-riser-info>${infoPanel(layout)}</div>`;
+      <details class="riser-output" ${outputOpen?'open':''}><summary>圖面尺寸與輸出</summary><div class="construction-plan-actions"><label>圖面尺寸<select data-riser-paper>${options(RISER_PAPERS,'A3')}</select></label><button type="button" class="outline" data-riser-export="svg">下載 SVG</button><button type="button" class="outline" data-riser-export="png">下載 PNG</button><button type="button" class="outline" data-riser-export="print">列印／PDF</button></div></details>`;
+  }
+  // 檢視區外框（與工程圖檢視相同的工具列、檢視區與全螢幕範圍），只在切換昇位圖／系統拓樸時建立。
+  const viewerShell=view=>`<div class="drawing-filter-bar riser-toolbar" data-riser-bar></div>
+    <section class="riser-viewer" data-riser-viewer data-view="${view}"><div class="construction-drawing-toolbar drawing-viewer-toolbar" data-riser-tools></div><div data-riser-layout-bar></div>
+      <div class="drawing-viewport riser-canvas" data-riser-canvas tabindex="0" aria-label="${esc(RISER_VIEWS[view])}：滾輪或雙指縮放，拖曳移動"><div class="drawing-stage riser-stage"></div></div>
+      <p class="form-sync-hint" data-riser-empty hidden>尚無可繪製的設備。請在施工規劃清冊建立設備與配線節點（例如網路機櫃、PoE 交換器），並在「線路清冊與配線設定」設定配線目的地。</p>
+      <div class="riser-info" data-riser-info></div></section>`;
+  const isFullscreen=()=>Boolean(viewer.host&&(document.fullscreenElement===viewer.host||viewer.host.classList.contains('is-pseudo-fullscreen')));
+  function viewerTools(view){
+    const moved=Object.keys(layoutState.overrides).some(k=>view==='topology'?k.startsWith('topo:'):!k.startsWith('topo:'));
+    return `<h3>${esc(RISER_VIEWS[view])}${moved?'<small>已套用手動調整的版面。</small>':''}</h3>
+      <div class="drawing-zoom-controls" role="group" aria-label="${esc(RISER_VIEWS[view])}工具">${canManage&&!editLayout?'<button type="button" class="outline" data-riser-layout="edit">調整版面</button>':''}<button type="button" class="outline" data-riser-zoom="out" aria-label="縮小">－</button><output data-zoom-level>100%</output><button type="button" class="outline" data-riser-zoom="in" aria-label="放大">＋</button><button type="button" class="outline" data-riser-zoom="fit">適應視窗</button><button type="button" class="outline" data-riser-zoom="reset">重設視角</button><button type="button" class="outline" data-riser-full>${isFullscreen()?'離開全螢幕':'全螢幕'}</button></div>`;
+  }
+  const layoutBar=()=>canManage&&editLayout?`<div class="construction-plan-actions riser-layout-tools"><span class="form-sync-hint">拖曳設備或群組調整位置（對齊 ${RISER_SNAP} 單位格線），線路會隨之重畫；拖曳空白處可移動圖面。完成後按「儲存版面」。</span><button type="button" class="primary" data-riser-layout="save">儲存版面</button><button type="button" class="outline" data-riser-layout="reset">還原自動排列</button><button type="button" class="outline" data-riser-layout="cancel">取消</button></div>`:'';
+  function renderDiagram(){
+    const view=viewKey(),layout=buildLayout(view,editLayout?pending:layoutState.overrides),related=selected?riserRelated(layout.links,selected):null;
+    let host=body.querySelector('[data-riser-viewer]');
+    if(!host||host.dataset.view!==view){
+      closeViewer();body.innerHTML=viewerShell(view);host=body.querySelector('[data-riser-viewer]');
+      Object.assign(viewer,{host,viewport:host.querySelector('[data-riser-canvas]'),stage:host.querySelector('.riser-stage'),autoFit:true});bindViewer();
+    }
+    const bar=body.querySelector('[data-riser-bar]'),output=bar.querySelector('details.riser-output');
+    bar.innerHTML=diagramBar(view,output?output.open:!window.matchMedia?.('(max-width: 650px)').matches);
+    host.querySelector('[data-riser-tools]').innerHTML=viewerTools(view);host.querySelector('[data-riser-layout-bar]').innerHTML=layoutBar();
+    viewer.viewport.classList.toggle('editing',editLayout);viewer.viewport.hidden=!layout.boxes.size;host.querySelector('[data-riser-empty]').hidden=Boolean(layout.boxes.size);
+    viewer.stage.innerHTML=layout.boxes.size?riserSvg(layout,{title:project?.name||'',heading:RISER_VIEWS[view],selected,related}):'';
+    host.querySelector('[data-riser-info]').innerHTML=infoPanel(layout);
+    applyView();
   }
   function specText(id){
     const s=specs.get(id);if(!s)return '';
@@ -556,10 +586,74 @@ async function openConstructionRiser(projectId){
   }
   function render(){
     for(const b of dialog.querySelectorAll('[data-riser-tab]'))b.setAttribute('aria-pressed',String(b.dataset.riserTab===tab));
-    body.innerHTML=isView()?diagram():tab==='links'?linksTab():tab==='specs'?specsTab():tab==='checks'?checksTab():versionsTab();
-    if(isView())applyZoom();if(tab==='links')updateBatchCount();if(tab==='specs')updateSpecBatchCount();
+    if(isView()){renderDiagram();return;}
+    closeViewer();body.innerHTML=tab==='links'?linksTab():tab==='specs'?specsTab():tab==='checks'?checksTab():versionsTab();
+    if(tab==='links')updateBatchCount();if(tab==='specs')updateSpecBatchCount();
   }
-  function applyZoom(){const svg=body.querySelector('.riser-svg');if(!svg)return;const w=Number(svg.getAttribute('viewBox').split(' ')[2]),h=Number(svg.getAttribute('viewBox').split(' ')[3]);svg.style.width=Math.round(w*zoom)+'px';svg.style.height=Math.round(h*zoom)+'px';}
+  // 圖面重畫後：未手動縮放或移動時適應視窗置中；否則保留縮放與位置（只更新適應比例與百分比）。
+  function applyView(){
+    const z=viewer.zoom,svg=viewer.stage?.querySelector('svg');if(!svg)return;
+    const [,,w,h]=svg.getAttribute('viewBox').split(' ').map(Number);z.width=w;z.height=h;viewer.stage.style.width=w+'px';viewer.stage.style.height=h+'px';
+    if(viewer.autoFit){drawingFit(viewer);return;}
+    const box=viewer.viewport.getBoundingClientRect();if(box.width&&box.height)z.fit=Math.min(box.width/w,box.height/h);drawingZoomApply(viewer);
+  }
+  function fitView(){viewer.autoFit=true;drawingFit(viewer);}
+  // 搜尋設備：放大到至少實際尺寸並移到檢視區中央（與工程圖定位設備相同）。
+  function focusDevice(id){
+    const z=viewer.zoom,el=viewer.stage?.querySelector(`[data-riser-device="${CSS.escape(id)}"]`);if(!el||!z.fit)return;
+    const b=el.getBBox(),box=viewer.viewport.getBoundingClientRect();viewer.autoFit=false;z.scale=Math.max(z.scale,1);drawingZoomApply(viewer);
+    z.x=box.width/2-(b.x+b.width/2)*z.scale;z.y=box.height/2-(b.y+b.height/2)*z.scale;drawingZoomApply(viewer);
+  }
+  function closeViewer(){viewer.resize?.disconnect();Object.assign(viewer,{host:null,viewport:null,stage:null,resize:null});boxDrag=null;}
+  // 拖曳移動與雙指縮放與工程圖檢視相同；調整版面時，拖曳設備或群組改為移動該元件，放開後依格線對齊並重畫線路。
+  function bindViewer(){
+    const {viewport}=viewer,z=viewer.zoom,pointers=new Map();let start=null;
+    viewport.addEventListener('wheel',event=>{event.preventDefault();if(!z.fit)return;viewer.autoFit=false;const r=viewport.getBoundingClientRect();drawingZoomAt(viewer,event.deltaY<0?1.2:1/1.2,event.clientX-r.left,event.clientY-r.top);},{passive:false});
+    viewport.addEventListener('pointerdown',event=>{
+      if(event.pointerType==='mouse'&&event.button!==0||boxDrag)return;
+      const box=editLayout&&!pointers.size&&event.target.closest('[data-riser-box]');
+      if(box){event.preventDefault();boxDrag={box,id:box.dataset.riserBox,pointer:event.pointerId,x:event.clientX,y:event.clientY,dx:0,dy:0};try{viewport.setPointerCapture(event.pointerId);}catch{}return;}
+      pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+      start={x:z.x,y:z.y,scale:z.scale,points:new Map([...pointers].map(([k,v])=>[k,{...v}])),moved:false};
+    });
+    viewport.addEventListener('pointermove',event=>{
+      if(boxDrag){if(event.pointerId!==boxDrag.pointer)return;boxDrag.dx=riserSnap((event.clientX-boxDrag.x)/z.scale);boxDrag.dy=riserSnap((event.clientY-boxDrag.y)/z.scale);boxDrag.box.setAttribute('transform',`translate(${boxDrag.dx} ${boxDrag.dy})`);return;}
+      if(!pointers.has(event.pointerId)||!start)return;
+      pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+      const r=viewport.getBoundingClientRect();
+      if(pointers.size===1){
+        const begin=start.points.get(event.pointerId);if(!begin)return;
+        const dx=event.clientX-begin.x,dy=event.clientY-begin.y;
+        if(!start.moved&&Math.hypot(dx,dy)<6)return;
+        if(!start.moved){start.moved=true;viewer.autoFit=false;try{viewport.setPointerCapture(event.pointerId);}catch{}viewport.classList.add('is-dragging');}
+        z.x=start.x+dx;z.y=start.y+dy;drawingZoomApply(viewer);
+      }else if(pointers.size===2){
+        const [a,b]=[...pointers.values()],[a0,b0]=[...start.points.values()];if(!a0||!b0)return;
+        start.moved=true;viewer.autoFit=false;
+        const ratio=Math.hypot(a.x-b.x,a.y-b.y)/Math.max(1,Math.hypot(a0.x-b0.x,a0.y-b0.y));
+        const mid0={x:(a0.x+b0.x)/2-r.left,y:(a0.y+b0.y)/2-r.top},mid={x:(a.x+b.x)/2-r.left,y:(a.y+b.y)/2-r.top};
+        z.scale=start.scale*ratio;drawingZoomApply(viewer);
+        const k=z.scale/start.scale;z.x=mid.x-(mid0.x-start.x)*k;z.y=mid.y-(mid0.y-start.y)*k;drawingZoomApply(viewer);
+      }
+    });
+    const end=event=>{
+      if(boxDrag&&event.pointerId===boxDrag.pointer){
+        const {id,dx,dy,box}=boxDrag;boxDrag=null;
+        if(event.type==='pointercancel'){box.removeAttribute('transform');return;}
+        if(dx||dy){const key=prefix()+id,o=pending[key]||{dx:0,dy:0};pending[key]={dx:o.dx+dx,dy:o.dy+dy};suppressClickAt=Date.now();render();}
+        return;
+      }
+      if(!pointers.has(event.pointerId))return;
+      pointers.delete(event.pointerId);
+      if(start?.moved){suppressClickAt=Date.now();viewport.classList.remove('is-dragging');}
+      start=pointers.size?{x:z.x,y:z.y,scale:z.scale,points:new Map([...pointers].map(([k,v])=>[k,{...v}])),moved:true}:null;
+    };
+    viewport.addEventListener('pointerup',end);viewport.addEventListener('pointercancel',end);
+    viewer.resize=new ResizeObserver(()=>{if(viewer.autoFit)drawingFit(viewer);});viewer.resize.observe(viewport);
+  }
+  // 全螢幕切換（含 iOS 以覆蓋視窗代替）：重新適應視窗並更新按鈕文字。
+  const onFullscreen=()=>{if(!viewer.host)return;viewer.autoFit=true;requestAnimationFrame(()=>{if(viewer.host)drawingFit(viewer);});const b=viewer.host.querySelector('[data-riser-full]');if(b)b.textContent=isFullscreen()?'離開全螢幕':'全螢幕';};
+  document.addEventListener('fullscreenchange',onFullscreen);
   function batchTargets(form){
     const v=k=>form.elements.namedItem(k).value,nodes=riserNodeIds(devices,links),linked=new Set(links.map(l=>l.from_equipment_id));
     const list=[...devices.values()].filter(d=>!nodes.has(d.id)&&(!form.elements.skip_linked.checked||!linked.has(d.id)));
@@ -613,10 +707,12 @@ async function openConstructionRiser(projectId){
     if(kind==='print'){printSvg(svg,paper,fileBase());return;}
     // PNG：依圖面尺寸以 150 dpi 輸出，維持比例置中。
     // ERP 內容安全政策只允許 self 與 data: 圖片，SVG 以 data URL 載入後繪製。
-    const px=[Math.round(mm[0]/25.4*150),Math.round(mm[1]/25.4*150)],scale=Math.min(px[0]/layout.width,px[1]/layout.height),url='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+    const px=[Math.round(mm[0]/25.4*150),Math.round(mm[1]/25.4*150)],url='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
     const img=await new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>reject(Error('圖面轉換失敗。'));i.src=url;});
+    // 圖面寬度可能因標題與圖例而大於版面寬度，以 SVG 實際尺寸計算比例。
+    const w=img.naturalWidth||layout.width,h=img.naturalHeight||layout.height,scale=Math.min(px[0]/w,px[1]/h);
     const canvas=document.createElement('canvas');canvas.width=px[0];canvas.height=px[1];const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,px[0],px[1]);
-    ctx.drawImage(img,(px[0]-layout.width*scale)/2,(px[1]-layout.height*scale)/2,layout.width*scale,layout.height*scale);
+    ctx.drawImage(img,(px[0]-w*scale)/2,(px[1]-h*scale)/2,w*scale,h*scale);
     const png=await new Promise(r=>canvas.toBlob(r,'image/png'));riserDownload(png,`${fileBase()}_${paper}.png`);
   }
   async function saveVersion(form){
@@ -629,7 +725,7 @@ async function openConstructionRiser(projectId){
   const versionSvg=async id=>(await apiRequest({method:'GET',scope:'construction_riser_version',projectId,aliasFilters:{version_id:id}})).version;
   function cancelLayoutEdit(){if(!editLayout)return false;const changed=JSON.stringify(riserCleanOverrides(pending))!==JSON.stringify(riserCleanOverrides(layoutState.overrides));editLayout=false;pending={};return changed;}
   dialog.addEventListener('change',event=>{
-    const filter=event.target.closest('[data-riser-filter]');if(filter){filters[filter.dataset.riserFilter]=filter.value;selected=null;selectedEdge=null;render();return;}
+    const filter=event.target.closest('[data-riser-filter]');if(filter){filters[filter.dataset.riserFilter]=filter.value;selected=null;selectedEdge=null;viewer.autoFit=true;render();return;}
     const specFilterInput=event.target.closest('[data-spec-filter]');if(specFilterInput){specFilter[specFilterInput.dataset.specFilter]=specFilterInput.type==='checkbox'?specFilterInput.checked:specFilterInput.value;render();return;}
     if(event.target.closest('[data-link-form="batch"]'))updateBatchCount();
     if(event.target.closest('[data-spec-form="batch"]'))updateSpecBatchCount();
@@ -647,7 +743,7 @@ async function openConstructionRiser(projectId){
       return;
     }
     const search=event.target.closest('[data-riser-search]');if(search){const d=[...devices.values()].find(x=>x.code.toLowerCase()===search.value.trim().toLowerCase());if(d){selected=d.id;selectedEdge=null;filters={building:'',floor:'',system:''};
-      for(const g of buildLayout(viewKey(),{}).groups.values())if(g.devices.some(x=>x.id===d.id))expanded.add(g.key);render();body.querySelector(`[data-riser-device="${CSS.escape(d.id)}"]`)?.scrollIntoView({block:'center',inline:'center'});}}
+      for(const g of buildLayout(viewKey(),{}).groups.values())if(g.devices.some(x=>x.id===d.id))expanded.add(g.key);viewer.autoFit=true;render();focusDevice(d.id);}}
   });
   dialog.onsubmit=event=>{
     event.preventDefault();const form=event.target,v=k=>form.elements.namedItem(k)?.value.trim()??'';
@@ -680,27 +776,9 @@ async function openConstructionRiser(projectId){
       void saveVersion(form).catch(error=>{status.textContent=error.message;});
     }
   };
-  // 拖曳：一般為平移圖面（滑鼠）；調整版面時拖曳設備或群組，放開後依格線對齊並重畫線路。
-  let drag=null,boxDrag=null;
-  dialog.addEventListener('pointerdown',event=>{
-    const canvas=event.target.closest('[data-riser-canvas]');if(!canvas)return;
-    const box=editLayout&&event.button===0&&event.target.closest('[data-riser-box]');
-    if(box){event.preventDefault();boxDrag={box,id:box.dataset.riserBox,x:event.clientX,y:event.clientY,dx:0,dy:0};try{box.setPointerCapture?.(event.pointerId);}catch{}return;}
-    if(event.pointerType==='mouse'&&event.button===0)drag={canvas,x:event.clientX,y:event.clientY,left:canvas.scrollLeft,top:canvas.scrollTop,moved:false};
-  });
-  dialog.addEventListener('pointermove',event=>{
-    if(boxDrag){boxDrag.dx=riserSnap((event.clientX-boxDrag.x)/zoom);boxDrag.dy=riserSnap((event.clientY-boxDrag.y)/zoom);boxDrag.box.setAttribute('transform',`translate(${boxDrag.dx} ${boxDrag.dy})`);return;}
-    if(!drag)return;const dx=event.clientX-drag.x,dy=event.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;drag.canvas.scrollLeft=drag.left-dx;drag.canvas.scrollTop=drag.top-dy;
-  });
-  dialog.addEventListener('pointerup',()=>{
-    if(boxDrag){const {id,dx,dy}=boxDrag;boxDrag=null;
-      if(dx||dy){const key=prefix()+id,o=pending[key]||{dx:0,dy:0};pending[key]={dx:o.dx+dx,dy:o.dy+dy};suppressClick=true;setTimeout(()=>{suppressClick=false;},0);
-        const canvas=body.querySelector('[data-riser-canvas]'),left=canvas?.scrollLeft,top=canvas?.scrollTop;render();const again=body.querySelector('[data-riser-canvas]');if(again){again.scrollLeft=left;again.scrollTop=top;}}
-      return;}
-    setTimeout(()=>{drag=null;},0);
-  });
   dialog.onclick=async event=>{
-    if(drag?.moved||suppressClick)return;
+    // 拖曳移動圖面或設備後放開，不當作點選。
+    if(Date.now()-suppressClickAt<400&&event.target.closest('[data-riser-canvas]')){suppressClickAt=0;return;}
     const target=event.target.closest('button,[data-riser-device],[data-riser-group],[data-riser-edge]');if(!target||busy)return;
     if(target.hasAttribute('data-riser-close')){dialog.close();return;}
     if(target.hasAttribute('data-riser-tab')){if(cancelLayoutEdit())status.textContent='已取消未儲存的版面調整。';tab=target.dataset.riserTab;selected=null;selectedEdge=null;render();return;}
@@ -715,9 +793,12 @@ async function openConstructionRiser(projectId){
     if(target.hasAttribute('data-riser-device')){selected=selected===target.dataset.riserDevice?null:target.dataset.riserDevice;selectedEdge=null;render();return;}
     if(target.hasAttribute('data-riser-group')){const key=target.dataset.riserGroup;expanded.has(key)?expanded.delete(key):expanded.add(key);render();return;}
     if(target.hasAttribute('data-riser-edge')){selectedEdge=target.dataset.riserEdge;selected=null;render();body.querySelector('[data-riser-info]')?.scrollIntoView({block:'nearest'});return;}
-    if(target.hasAttribute('data-riser-zoom')){const canvas=body.querySelector('[data-riser-canvas]'),svg=canvas?.querySelector('svg');if(!svg)return;
-      const kind=target.dataset.riserZoom;zoom=kind==='in'?Math.min(3,zoom*1.25):kind==='out'?Math.max(0.2,zoom/1.25):Math.min(1.5,(canvas.clientWidth-8)/Number(svg.getAttribute('viewBox').split(' ')[2]));applyZoom();return;}
-    if(target.hasAttribute('data-riser-full')){const canvas=body.querySelector('[data-riser-canvas]');if(document.fullscreenElement)await document.exitFullscreen();else await canvas?.requestFullscreen?.().catch(()=>{status.textContent='此瀏覽器不支援全螢幕。';});return;}
+    if(target.hasAttribute('data-riser-zoom')){if(!viewer.zoom.fit)return;
+      const kind=target.dataset.riserZoom,box=viewer.viewport.getBoundingClientRect();
+      if(kind==='in'||kind==='out'){viewer.autoFit=false;drawingZoomAt(viewer,kind==='in'?1.4:1/1.4,box.width/2,box.height/2);return;}
+      if(kind==='reset'&&(selected||selectedEdge)){selected=null;selectedEdge=null;viewer.autoFit=true;render();return;}
+      fitView();return;}
+    if(target.hasAttribute('data-riser-full')){if(viewer.host)await toggleDrawingFullscreen(viewer);return;}
     if(target.hasAttribute('data-riser-export')){try{await exportAs(target.dataset.riserExport);}catch(error){status.textContent=error.message;}return;}
     if(target.hasAttribute('data-link-edit')){editingLink=target.dataset.linkEdit;render();body.querySelector('[data-link-form="single"]')?.scrollIntoView({block:'nearest'});return;}
     if(target.hasAttribute('data-link-cancel')){editingLink=null;render();return;}
@@ -735,11 +816,11 @@ async function openConstructionRiser(projectId){
     }
   };
   const endSession=()=>dialog.close();window.addEventListener('guc:session-changed',endSession);
-  dialog.oncancel=event=>{if(busy)event.preventDefault();};
-  dialog.onclose=()=>{window.removeEventListener('guc:session-changed',endSession);dialog.remove();};
-  try{status.textContent='讀取中…';await load();status.textContent='';
-    // 開啟時適應視窗寬度，但不小於 60%，避免多棟建築時文字過小（可拖曳或縮小檢視全圖）。
-    const canvas=body.querySelector('[data-riser-canvas]'),svg=canvas?.querySelector('svg');if(svg){zoom=Math.max(0.6,Math.min(1,(canvas.clientWidth-8)/Number(svg.getAttribute('viewBox').split(' ')[2])));applyZoom();}}
+  // Esc：覆蓋視窗式全螢幕（iOS）時先離開全螢幕，不關閉視窗。
+  dialog.oncancel=event=>{if(busy){event.preventDefault();return;}if(viewer.host?.classList.contains('is-pseudo-fullscreen')){event.preventDefault();void toggleDrawingFullscreen(viewer);}};
+  dialog.onclose=()=>{window.removeEventListener('guc:session-changed',endSession);document.removeEventListener('fullscreenchange',onFullscreen);closeViewer();dialog.remove();};
+  // 開啟時圖面適應視窗並置中（與工程圖相同）；滾輪、雙指或＋／－可放大閱讀。
+  try{status.textContent='讀取中…';await load();status.textContent='';}
   catch(error){status.textContent=error.message;}
 }
 document.addEventListener('click',event=>{

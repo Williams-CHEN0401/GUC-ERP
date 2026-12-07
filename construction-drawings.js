@@ -617,9 +617,10 @@ function paintDrawingMarkers(view) {
 }
 
 /* ---------- 工程圖檢視：縮放、拖曳、雙指縮放、適應視窗、全螢幕 ---------- */
+// 放大上限為適應視窗的 12 倍；z.maxScale（昇位圖使用）讓很大的圖面在手機上仍可放大到可閱讀的實際尺寸。
 function drawingZoomApply(view){
   const z=view.zoom;if(!z?.fit)return;
-  z.scale=Math.max(z.fit*0.5,Math.min(z.fit*12,z.scale));
+  z.scale=Math.max(z.fit*0.5,Math.min(Math.max(z.fit*12,z.maxScale||0),z.scale));
   view.stage.style.transform=`translate(${z.x}px,${z.y}px) scale(${z.scale})`;
   view.stage.style.setProperty('--marker-scale',String(1/z.scale));
   const label=view.host.querySelector('[data-zoom-level]');if(label)label.textContent=Math.round(z.scale/z.fit*100)+'%';

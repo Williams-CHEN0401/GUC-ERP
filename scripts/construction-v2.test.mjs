@@ -286,6 +286,33 @@ test('system topology: core on top, switch below, cameras grouped under the swit
   assert.equal(c.riserTopology(devices,links,{overrides:{'topo:sw':{dx:16,dy:0}}}).boxes.get('sw').x,sw.x+16);
   const svg=c.riserSvg(t,{title:'土庫國小',heading:'系統拓樸圖'});assert.match(svg,/系統拓樸圖/);assert.match(svg,/P1～P11/);assert.match(svg,/尚未連線 × 2/);
 });
+test('riser and topology sheets are wide enough for the title, summary and legend; topology boxes clear the layer labels',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
+  const title='115年度偏遠地區學校及非山非市學校設施設備計畫-監視廣播系統設備改善採購案';
+  // 只有一台交換器與一組攝影機的拓樸，版面只有 2 格寬；圖面仍須容納標題、說明與圖例（先前被切成一半）。
+  const few=new Map([...devices].filter(([id])=>['sw','c10','c11'].includes(id))),t=c.riserTopology(few,links.filter(l=>few.has(l.from_equipment_id)&&few.has(l.to_equipment_id)));
+  const svg=c.riserSvg(t,{title,heading:'系統拓樸圖'}),width=Number(svg.match(/viewBox="0 0 (\d+) /)[1]);
+  assert(t.width<width,'layout alone is narrower than the heading');
+  assert(width>=24+c.riserTextWidth(`${title}｜系統拓樸圖`,20),'heading fits');assert(width>=24+456+c.riserTextWidth('尚未指定配線目的地',12),'legend fits');
+  assert.match(svg,new RegExp(`<rect width="${width}" height="${t.height}"`),'background covers the whole sheet');
+  // 版面已比文字寬時，圖面寬度就是版面寬度。
+  const riser=c.riserLayout(devices,links);assert.match(c.riserSvg({...riser,width:5000},{title:'土庫國小'}),/viewBox="0 0 5000 /);
+  // 層級標籤（核心層、第 N 層、尚未連線）在 x=14，字級 22；方塊從 120 起排。
+  const full=c.riserTopology(devices,links);for(const box of full.boxes.values())assert(box.x>=14+c.riserTextWidth('尚未連線',22),`${box.id} clears the layer label`);
+});
+test('riser window views like the drawing viewer: fit and center, wheel/pinch zoom, drag pan, fullscreen keeps tools and layout editing',()=>{
+  const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8'),css=readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8');
+  // 檢視區沿用工程圖的檢視元件與函式；全螢幕範圍是整個檢視器（工具列、調整版面、圖面、設備資訊），不是只有圖面。
+  assert.match(ui,/class="drawing-viewport riser-canvas"/);assert.match(ui,/class="drawing-stage riser-stage"/);assert.match(ui,/class="drawing-zoom-controls"/);
+  assert.match(ui,/drawingFit\(viewer\)/);assert.match(ui,/drawingZoomAt\(viewer,/);assert.match(ui,/toggleDrawingFullscreen\(viewer\)/);
+  assert(!/canvas\?\.requestFullscreen/.test(ui),'fullscreen is not limited to the canvas');
+  // 重畫圖面（點選設備、拖曳設備）只換掉圖面內容，檢視器保留，全螢幕不中斷。
+  assert.match(ui,/if\(!host\|\|host\.dataset\.view!==view\)/);assert.match(ui,/viewer\.stage\.innerHTML=/);
+  assert.match(css,/\.riser-viewer:fullscreen, \.riser-viewer\.is-pseudo-fullscreen \{[^}]*position:fixed[^}]*flex-direction:column/);
+  assert(!/\.riser-canvas \{[^}]*overflow:auto/.test(css),'no scroll-based canvas');
+  // 放大上限：很大的圖面在手機上仍可放大到實際尺寸以上。
+  const drawings=readFileSync(new URL('../construction-drawings.js',import.meta.url),'utf8');assert.match(drawings,/Math\.max\(z\.fit\*12,z\.maxScale\|\|0\)/);assert.match(ui,/maxScale:4/);
+});
 test('engineering checks with specs: PoE budget, ports, rack units and fiber cores; unknown when specs are missing',()=>{
   const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
   const none=c.riserChecks(devices,links);
