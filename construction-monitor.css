@@ -186,24 +186,26 @@
 .roster-v2:not([open]) { display:none; }
 /* 選擇要同步的設備：疊在清冊視窗上的較小視窗，手機版與清冊相同改為全螢幕（見下方 650px 規則）。 */
 .matrix-import-dialog.roster-site-picker { width:min(60rem,calc(100vw - 48px)); height:min(84dvh,52rem); }
-/* 弱電工程昇位圖：圖面優先保留空間，工具列與資訊面板在上下；手機版沿用清冊視窗全螢幕。 */
+/* 弱電工程昇位圖／系統拓樸：檢視區沿用工程圖（.drawing-viewport／.drawing-stage／.drawing-zoom-controls），
+   圖面適應視窗置中、縮放與拖曳移動；全螢幕範圍為工具列、調整版面、圖面與設備資訊。手機版沿用清冊視窗全螢幕。 */
 .riser-toolbar { align-items:end; }
 .riser-toolbar .construction-plan-actions { flex-wrap:wrap; }
-.riser-canvas { overflow:auto; max-height:min(66dvh,48rem); border:1px solid var(--line,#dcded2); border-radius:7px; background:#fffefa; cursor:grab; touch-action:pan-x pan-y; }
-.riser-canvas:active { cursor:grabbing; }
-.riser-canvas:fullscreen { max-height:none; background:#fffefa; }
+.riser-toolbar > .riser-output { flex-basis:100%; }
+.riser-viewer { min-width:0; }
 .riser-canvas svg { display:block; max-width:none; }
 .riser-svg [data-riser-device], .riser-svg [data-riser-group], .riser-svg [data-riser-edge] { cursor:pointer; }
 .riser-info { margin-top:10px; }
 .riser-info h3 { margin:0 0 4px; }
 .riser-info p { margin:4px 0; }
 .riser-output > summary { cursor:pointer; padding:.4rem 0; font-weight:700; }
+.riser-viewer:fullscreen, .riser-viewer.is-pseudo-fullscreen { position:fixed; inset:0; z-index:1000; margin:0; background:#fffdf7; overflow:auto; padding:8px 12px; box-sizing:border-box; display:flex; flex-direction:column; }
+.riser-viewer:fullscreen .riser-canvas, .riser-viewer.is-pseudo-fullscreen .riser-canvas { flex:1 1 0; height:auto; min-height:240px; }
+.riser-viewer:fullscreen .riser-info, .riser-viewer.is-pseudo-fullscreen .riser-info { flex:0 0 auto; height:min(24dvh,8.5rem); overflow:auto; }
 @media(max-width:650px){
-  /* 手機版優先保留圖面空間：篩選兩欄並排、輸出收合、圖面加高。 */
+  /* 手機版優先保留圖面空間：篩選兩欄並排、輸出收合。 */
   .drawing-filter-bar.riser-toolbar { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .drawing-filter-bar.riser-toolbar > label { min-width:0; }
-  .drawing-filter-bar.riser-toolbar > .construction-plan-actions, .drawing-filter-bar.riser-toolbar > .riser-output { grid-column:1/-1; }
-  .riser-canvas { max-height:72dvh; }
+  .drawing-filter-bar.riser-toolbar > .riser-output { grid-column:1/-1; }
 }
 .riser-check { display:inline-block; padding:2px 10px; border-radius:999px; font-size:.85em; white-space:nowrap; }
 .riser-check.warn { background:#fdecea; color:#9b2c22; }
@@ -213,9 +215,9 @@
 /* 線路狀態依設備進度自動計算時，以唯讀欄位顯示。 */
 .riser-derived { display:block; min-height:40px; box-sizing:border-box; padding:8px 10px; border:1px dashed var(--line,#cbd2c5); border-radius:6px; background:#f4f5ec; }
 .riser-dialog .roster-table td[data-label="狀態"] { white-space:nowrap; }
-/* 調整版面：拖曳設備或群組（觸控時不捲動圖面）。 */
+/* 調整版面：拖曳設備或群組移動該元件，拖曳空白處移動圖面。 */
 .riser-layout-tools { align-items:center; flex-wrap:wrap; margin:6px 0; }
-.riser-canvas.editing { cursor:default; touch-action:none; outline:2px dashed #c76b12; outline-offset:-2px; }
+.riser-canvas.editing { outline:2px dashed #c76b12; outline-offset:-2px; }
 .riser-canvas.editing [data-riser-box] { cursor:move; }
 .riser-spec-table input, .riser-spec-table select { width:7.5em; min-width:0; }
 .riser-spec-table td[data-label="備註"] input { width:12em; }
