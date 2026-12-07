@@ -339,6 +339,54 @@ test('drawing window tabs keep their height when the dialog content overflows (u
   const rule=css.match(/\.drawing-window-tabs, \.drawing-service-tabs \{([^}]*)\}/)?.[1]||'';
   assert.match(rule,/overflow-x:auto/);assert.match(rule,/min-height:max-content/);
 });
+test('riser lines follow the roster: sub-items from the start device assignment, status from equipment progress',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js');
+  const plans=[
+    {id:'pipe',content:'配管作業',drawing_points:[{id:'c1',code:'CAM1'},{id:'c2',code:'CAM2'},{id:'sw',code:'SW-01',type:'PoE 交換器'}],
+      items:[{id:'pk',title:'停車場配管',equipment_codes:['CAM1']},{id:'ad',title:'行政大樓配管',equipment_codes:['CAM2']}],
+      equipment_state:[{code:'CAM1',item:'pk',status:'done'},{code:'CAM2',item:'ad',status:'working'}]},
+    {id:'inst',content:'設備安裝',drawing_points:[{id:'c1',code:'CAM1'},{id:'c2',code:'CAM2'}],
+      items:[{id:'cam',title:'監視器安裝',equipment_codes:['CAM1','CAM2']},{id:'test',title:'測試',equipment_codes:['CAM1']}],
+      equipment_state:[{code:'CAM1',item:'cam',status:'done'},{code:'CAM1',item:'test',status:'na'}]},
+  ];
+  const devices=c.riserDevices(plans),work=link=>plain(c.riserLinkWork(link,plans,devices));
+  // CAM1：配管、安裝已完成，測試不適用（不計）→ 已完成；線路上手動選的子項目與狀態不再使用。
+  assert.deepEqual(work({from_equipment_id:'c1',to_equipment_id:'sw',construction_item_ids:['ad'],status:'pending'}),{items:['pk','cam','test'],itemsSource:'roster',status:'completed',statusSource:'progress'});
+  // CAM2：配管施工中、安裝尚未填報 → 施工中。
+  assert.deepEqual(work({from_equipment_id:'c2',to_equipment_id:'sw',status:'completed'}),{items:['ad','cam'],itemsSource:'roster',status:'in_progress',statusSource:'progress'});
+  // 主幹線（交換器沒有指派子項目）與已移除的設備：沿用線路上手動選的子項目與狀態。
+  assert.deepEqual(work({from_equipment_id:'sw',to_equipment_id:'core',construction_item_ids:['pk'],status:'in_progress'}),{items:['pk'],itemsSource:'manual',status:'in_progress',statusSource:'manual'});
+  assert.deepEqual(work({from_equipment_id:'gone',construction_item_ids:[],status:'completed'}),{items:[],itemsSource:'manual',status:'completed',statusSource:'manual'});
+  // 主項目沒有使用指派（子項目適用全部）：所有子項目都套用。
+  const all=[{id:'p',content:'網路佈線',drawing_points:[{id:'c1',code:'CAM1'}],items:[{id:'a',title:'拉線'},{id:'b',title:'測試'}],equipment_state:[{code:'CAM1',item:'a',status:'done'}]}];
+  assert.deepEqual(plain(c.riserLinkWork({from_equipment_id:'c1',status:'pending'},all,c.riserDevices(all))),{items:['a','b'],itemsSource:'roster',status:'in_progress',statusSource:'progress'});
+  // 清冊已指派但都還沒有進度 → 未施工；畫面用的線路保留原本儲存的值。
+  for(const plan of plans)plan.equipment_state=[];
+  const [line]=c.riserEffectiveLinks([{id:'l',from_equipment_id:'c2',construction_item_ids:['pk'],status:'completed'}],plans,devices);
+  assert.deepEqual(plain([line.construction_item_ids,line.status,line.items_source,line.status_source,line.stored_item_ids,line.stored_status]),[['ad','cam'],'pending','roster','progress',['pk'],'completed']);
+  const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');
+  assert.match(ui,/links=riserEffectiveLinks\(riser\.links,plans,devices\)/);assert.match(ui,/依施工規劃清冊/);assert.match(ui,/依設備進度/);
+});
+test('roster adds devices from other main items with the same identity and details, skipping devices already listed',()=>{
+  const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
+  const plans=[
+    {id:'pipe',content:'配管作業',drawing_points:[{id:'c1',code:'CAM1',name:'',location:'停車場'},{id:'s1',code:'SPK1',name:'喇叭',type:'廣播喇叭',location:'穿堂',building:'行政大樓'}]},
+    {id:'inst',content:'設備安裝',drawing_points:[{id:'c1',code:'CAM1',name:'停車場攝影機',type:'網路攝影機',model:'IPC-1',location:'',building:'活動中心',floor:'1F',note:'高處'},{id:'c2',code:'cam2',name:'走廊',location:'2F'}]},
+    {id:'net',content:'網路佈線',drawing_points:[{id:'c2',code:'CAM2'}]},
+  ];
+  // 各欄取第一個有值的主項目；同編號（不分大小寫）已在目前主項目的設備不列出。
+  assert.deepEqual(plain(c.rosterOtherPlanDevices(plans,plans[2])),[
+    {point:{code:'CAM1',id:'c1',name:'停車場攝影機',type:'網路攝影機',model:'IPC-1',location:'停車場',building:'活動中心',floor:'1F',note:'高處'},plans:['配管作業','設備安裝']},
+    {point:{code:'SPK1',id:'s1',name:'喇叭',type:'廣播喇叭',location:'穿堂',building:'行政大樓'},plans:['配管作業']},
+  ]);
+  assert.deepEqual(plain(c.rosterOtherPlanDevices(plans,plans[0])),[{point:{code:'cam2',id:'c2',name:'走廊',location:'2F'},plans:['設備安裝','網路佈線']}]);
+  assert.deepEqual(plain(c.rosterOtherPlanDevices([plans[0]],plans[0])),[]);
+  // 寫入沿用批次建立設備的伺服器流程（只加入目前主項目）；子項目都適用全部時不提供指派，避免其他子項目變成未指派。
+  const ui=readFileSync(new URL('../construction-roster.js',import.meta.url),'utf8');
+  assert.match(ui,/operation:'batch_construction_roster',payload:\{project_id:projectId,plans:\[current\.id\],versions:versions\(\),points,assign_item_id:item\?\.id\|\|null\}/);
+  assert.match(ui,/const assign=planUsesAssignment\(current\)\?/);
+  assert.match(ui,/singleForm\(current\)\+batchForm\(current\)\+fromPlansPanel\(current\)\+importPanel\(\)/);
+});
 test('roster site sync selection: writable devices selected by default, unchecked codes excluded case-insensitively',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
   const rows=[{code:'CAM20',action:'insert'},{code:'CAM21',action:'fill'},{code:'CAM22',action:'unchanged'},{code:'CAM23',action:'skipped'},{code:'SPK01',action:'insert'}];

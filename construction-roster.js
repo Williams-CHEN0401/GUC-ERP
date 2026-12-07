@@ -61,6 +61,24 @@ function rosterSiblingValue(plans,plan,code,key){
   }
   return '';
 }
+// 從本案其他主項目加入設備：列出不在目前主項目清冊的設備（同編號＝同一台），帶入識別碼與名稱、類型、型號、設置區域、建築物、樓層、備註
+// （各欄取第一個有值的主項目），以及設備目前所屬的主項目名稱。
+const ROSTER_COPY_FIELDS=['name','type','model','location','building','floor','note'];
+function rosterOtherPlanDevices(plans,current){
+  const have=new Set((current?.drawing_points||[]).map(p=>String(p.code).toLowerCase())),found=new Map();
+  for(const other of plans||[]){
+    if(other.id===current?.id)continue;
+    for(const p of other.drawing_points||[]){
+      const key=String(p.code).toLowerCase();if(have.has(key))continue;
+      let row=found.get(key);
+      if(!row){row={point:{code:p.code,location:''},plans:[]};found.set(key,row);}
+      if(!row.point.id&&p.id)row.point.id=p.id;
+      for(const field of ROSTER_COPY_FIELDS)if(!row.point[field]&&p[field])row.point[field]=p[field];
+      if(!row.plans.includes(other.content))row.plans.push(other.content);
+    }
+  }
+  return [...found.values()];
+}
 function rosterTypeLabel(point){return String(point.type||'').trim()||'未填類型';}
 function rosterMatches(point,keyword,plan,oldCodes=[]){
   if(!keyword)return true;
@@ -213,6 +231,8 @@ async function openConstructionRoster(projectId){
   dialog.showModal();
   const status=dialog.querySelector('output'),picker=dialog.querySelector('[data-roster-plan]'),body=dialog.querySelector('[data-roster-body]'),search=dialog.querySelector('[data-roster-search]');
   let plans=[],busy=false,editing=null,selected=new Set(),itemFilter='',typeFilter='',importRows=null,openPanels=new Set(),transferPlan='',transferItem='';
+  // 從其他主項目加入設備：勾選的設備編號（小寫）與列表篩選條件，重新繪製時保留。
+  const fromPlans={picked:new Set(),keyword:'',type:''};
   // 同步到案場承攬系統：mapping 記錄使用者（或系統建議）為各設備類型選的承攬項目，null 代表不同步。
   const siteSync={data:null,mapping:{},loading:false,error:'',sequence:0,excluded:new Set()};
   // 設備編號異動紀錄：搜尋可用舊編號找到設備，列表顯示原編號。
@@ -261,6 +281,40 @@ async function openConstructionRoster(projectId){
       <output class="span-all" data-batch-preview></output>
       <div class="construction-plan-actions"><button class="primary" data-roster-batch>建立設備清冊</button></div></form>
       <p class="form-sync-hint">例如前綴 CAM、起始編號 1、位數 2、數量 79，會建立 CAM01～CAM79。尚未設定工程圖位置的設備會列在工程圖的「待配置設備」。</p></details>`;
+  }
+  // 從本案其他主項目加入設備：勾選已建檔的設備加入目前主項目，免去重新輸入；可同時指派到一個施工子項目。
+  function fromPlansPanel(current){
+    if(plans.length<2)return '';
+    const rows=rosterOtherPlanDevices(plans,current),codes=new Set(rows.map(r=>r.point.code.toLowerCase()));
+    fromPlans.picked=new Set([...fromPlans.picked].filter(code=>codes.has(code)));
+    const types=[...new Set(rows.map(r=>rosterTypeLabel(r.point)))];
+    if(fromPlans.type&&!types.includes(fromPlans.type))fromPlans.type='';
+    // 子項目都「適用全部」時，加入的設備自動套用；改為指定設備會讓其他子項目變成未指派，因此只在已使用指派的主項目提供。
+    const assign=planUsesAssignment(current)?`<label class="span-all">同時指派至施工子項目（選填）<select name="assign"><option value="">不指派</option>${(current.items||[]).map(i=>`<option value="${esc(i.id)}" ${i.id===itemFilter?'selected':''}>${esc(i.title)}</option>`).join('')}</select></label>`
+      :(current.items||[]).length?'<p class="form-sync-hint span-all">此主項目的子項目適用全部設備，加入後會自動套用。</p>':'';
+    const content=rows.length?`<form class="roster-editor" data-form="from-plans">
+      <div class="roster-top span-all"><label>搜尋設備<input type="search" data-from-search value="${esc(fromPlans.keyword)}" placeholder="編號、名稱、類型、區域、建築物、主項目"></label><label>設備類型<select data-from-type><option value="">全部類型</option>${types.map(t=>`<option value="${esc(t)}" ${t===fromPlans.type?'selected':''}>${esc(t)}</option>`).join('')}</select></label></div>
+      <div class="construction-plan-actions"><button type="button" class="outline" data-from-all>全選目前列表</button><button type="button" class="outline" data-from-none>取消目前列表</button></div>
+      <p class="span-all" role="status" data-from-count></p>
+      <div class="roster-table-scroll is-preview span-all"><table class="roster-table roster-preview"><thead><tr><th><span class="visually-hidden">選取</span></th><th>圖示</th><th>設備編號</th><th>名稱</th><th>類型／型號</th><th>設置區域／建築物</th><th>目前所屬主項目</th></tr></thead><tbody>${rows.map(({point:p,plans:owners})=>{
+        const key=p.code.toLowerCase(),on=fromPlans.picked.has(key),text=[p.code,p.name,p.type,p.model,p.location,p.building,p.floor,...owners].filter(Boolean).join(' ').toLowerCase();
+        return `<tr data-from-row data-type-label="${esc(rosterTypeLabel(p))}" data-from-text="${esc(text)}"${on?' class="is-selected"':''}><td data-label="選取"><input type="checkbox" data-from-pick="${esc(key)}" ${on?'checked':''} aria-label="選取 ${esc(p.code)}"></td><td data-label="圖示"><img class="roster-icon" alt="" src="${esc(equipmentIconFor(p,null,owners[0]||''))}"></td><th scope="row" data-label="設備編號">${esc(p.code)}</th><td data-label="名稱">${esc(p.name||'')}</td><td data-label="類型／型號">${esc([p.type,p.model].filter(Boolean).join('／'))}</td><td data-label="設置區域／建築物">${esc([p.location,[p.building,p.floor].filter(Boolean).join(' ')].filter(Boolean).join('／'))}</td><td data-label="目前所屬主項目">${esc(owners.join('、'))}</td></tr>`;}).join('')}</tbody></table></div>
+      ${assign}
+      <div class="construction-plan-actions"><button class="primary" data-roster-from>加入選取設備</button></div></form>`
+      :'<p class="form-sync-hint">本案其他主項目的設備都已在此主項目的清冊中。</p>';
+    return `<details class="roster-panel" data-panel="from-plans" ${openPanels.has('from-plans')?'open':''}><summary>從本案其他主項目加入設備${rows.length?`<small>（可加入 ${rows.length} 台）</small>`:''}</summary>${content}
+      <p class="form-sync-hint">同一台設備（同編號）會帶入名稱、類型、型號、設置區域、建築物、樓層與備註，並沿用同一個設備識別碼；之後修改名稱、類型等欄位會同步各主項目，設置區域依各主項目保存，可加入後再調整。昇位圖的線路會依起點設備在清冊的子項目指派帶出施工子項目。</p></details>`;
+  }
+  // 依搜尋與類型顯示／隱藏列（不重新繪製，避免輸入時失去焦點），並更新勾選數。
+  function filterFromPlans(){
+    const form=body.querySelector('[data-form="from-plans"]');if(!form)return;
+    const keyword=fromPlans.keyword.trim().toLowerCase();let shown=0,total=0;
+    for(const row of form.querySelectorAll('[data-from-row]')){
+      const visible=(!fromPlans.type||row.dataset.typeLabel===fromPlans.type)&&(!keyword||row.dataset.fromText.includes(keyword));
+      row.hidden=!visible;total++;if(visible)shown++;
+    }
+    form.querySelector('[data-from-count]').textContent=`已選 ${fromPlans.picked.size} 台；目前列表 ${shown}／${total} 台。`;
+    form.querySelector('[data-roster-from]').textContent=fromPlans.picked.size?`加入選取的 ${fromPlans.picked.size} 台設備`:'加入選取設備';
   }
   function importPanel(){
     return `<details class="roster-panel" data-panel="import" ${openPanels.has('import')?'open':''}><summary>Excel／CSV 匯入設備清冊</summary>
@@ -386,7 +440,7 @@ async function openConstructionRoster(projectId){
     const current=plan();
     if(!current){body.textContent='請先新增施工規劃，再建立設備清冊。';return;}
     const editable=current.can_manage,points=visiblePoints(),total=current.drawing_points?.length||0;
-    body.innerHTML=itemChips(current)+typeChips(current)+(editable?`<div class="roster-tools">${singleForm(current)+batchForm(current)+importPanel()+sitePanel()}</div>`:'')+selectionBar(current)+
+    body.innerHTML=itemChips(current)+typeChips(current)+(editable?`<div class="roster-tools">${singleForm(current)+batchForm(current)+fromPlansPanel(current)+importPanel()+sitePanel()}</div>`:'')+selectionBar(current)+
       `<p class="roster-total">設備共 <b>${total}</b> 筆${points.length!==total?`，符合篩選 ${points.length} 筆`:''}</p>
       <div class="roster-table-scroll"><table class="roster-table"><thead><tr>${editable?'<th><span class="visually-hidden">選取</span></th>':''}<th>圖示</th><th>設備編號</th><th>名稱</th><th>類型／型號</th><th>設置區域</th><th>建築物</th><th>施工子項目</th>${editable?'<th>操作</th>':''}</tr></thead>
       <tbody>${points.map(p=>{const rel=rosterRelations(current,p.code);return `<tr${selected.has(p.code)?' class="is-selected"':''}>${editable?`<td data-label="選取"><input type="checkbox" data-roster-pick="${esc(p.code)}" ${selected.has(p.code)?'checked':''} aria-label="選取 ${esc(p.code)}"></td>`:''}<td data-label="圖示"><img class="roster-icon" alt="" src="${esc(equipmentIconFor(p,null,current.content))}"></td><th scope="row" data-label="設備編號">${esc(p.code)}${oldCodesOf(p).length?`<small title="設備編號異動紀錄">原編號：${esc(oldCodesOf(p).join('、'))}</small>`:''}</th><td data-label="名稱">${esc(p.name||'')}${p.note?`<small>${esc(p.note)}</small>`:''}</td><td data-label="類型／型號">${esc([p.type,p.model].filter(Boolean).join('／'))}</td><td data-label="設置區域">${rosterCell(current,p,'location')}</td><td data-label="建築物">${rosterCell(current,p,'building')}</td><td data-label="施工子項目">${rel.items.length?rel.items.map(t=>`<span class="roster-chip">${esc(t)}</span>`).join(''):(current.items?.length?`<small>${planUsesAssignment(current)?'未指派子項目':'未指定（適用全部）'}</small>`:'')}</td>${editable?`<td data-label="操作"><div class="construction-plan-actions"><button type="button" class="outline" data-roster-edit="${esc(p.code)}">修改</button><button type="button" class="outline danger" data-roster-delete="${esc(p.code)}">刪除</button></div></td>`:''}</tr>`;}).join('')||`<tr><td colspan="9">${total?'沒有符合篩選的設備。':'尚未建立設備清冊。'}</td></tr>`}</tbody></table></div>`;
@@ -395,7 +449,7 @@ async function openConstructionRoster(projectId){
       if(point&&form){for(const [key] of ROSTER_FIELDS)form.elements.namedItem(key).value=point[key]||'';form.elements.name.focus();}
     }
     const preview=body.querySelector('[data-roster-preview]');if(preview)preview.innerHTML=previewTable();
-    updateBatchPreview();
+    updateBatchPreview();filterFromPlans();
   }
   function updateBatchPreview(){
     const form=body.querySelector('[data-form="batch"]'),out=form?.querySelector('[data-batch-preview]');if(!out)return;
@@ -432,7 +486,7 @@ async function openConstructionRoster(projectId){
   }
   const saveRoster=(current,points)=>apiRequest({operation:'save_construction_roster',payload:{plan_id:current.id,versions:versions(),points}});
   const assign=(item,codes)=>apiRequest({operation:'assign_construction_item_equipment',payload:{item_id:item.id,row_version:item.row_version,codes}});
-  picker.onchange=()=>{status.textContent='';selected.clear();itemFilter='';editing=null;importRows=null;transferPlan='';transferItem='';render();};
+  picker.onchange=()=>{status.textContent='';selected.clear();itemFilter='';editing=null;importRows=null;transferPlan='';transferItem='';fromPlans.picked.clear();render();};
   // 匯入的「對應工程圖」需要本案工程圖清單；沒有工程圖權限時仍可匯入清冊，只是不能指定工程圖。
   async function projectDrawingRows(){
     try{return (await projectDrawingContext(projectId)).drawings||[];}catch{return null;}
@@ -440,8 +494,13 @@ async function openConstructionRoster(projectId){
   search.oninput=()=>render();
   dialog.addEventListener('toggle',event=>{const panel=event.target.closest?.('[data-panel]');if(panel)panel.open?openPanels.add(panel.dataset.panel):openPanels.delete(panel.dataset.panel);
     if(panel?.dataset.panel==='site-sync'&&panel.open&&!siteSync.data&&!siteSync.loading&&!siteSync.error)void loadSiteSync();},true);
-  dialog.addEventListener('input',event=>{if(event.target.closest('[data-form="batch"]'))updateBatchPreview();});
+  dialog.addEventListener('input',event=>{
+    if(event.target.matches('[data-from-search]')){fromPlans.keyword=event.target.value;filterFromPlans();return;}
+    if(event.target.closest('[data-form="batch"]'))updateBatchPreview();});
   dialog.addEventListener('change',async event=>{
+    const fromPick=event.target.closest('[data-from-pick]');
+    if(fromPick){fromPick.checked?fromPlans.picked.add(fromPick.dataset.fromPick):fromPlans.picked.delete(fromPick.dataset.fromPick);fromPick.closest('tr').classList.toggle('is-selected',fromPick.checked);filterFromPlans();return;}
+    if(event.target.matches('[data-from-type]')){fromPlans.type=event.target.value;filterFromPlans();return;}
     const pick=event.target.closest('[data-roster-pick]');
     if(pick){pick.checked?selected.add(pick.dataset.rosterPick):selected.delete(pick.dataset.rosterPick);pick.closest('tr').classList.toggle('is-selected',pick.checked);body.querySelector('[data-selected-count]').textContent=selected.size;return;}
     if(event.target.matches('[data-transfer-plan]')){transferPlan=event.target.value;transferItem='';render();return;}
@@ -502,6 +561,18 @@ async function openConstructionRoster(projectId){
         const r=await apiRequest({operation:'batch_construction_roster',payload:{project_id:projectId,plans:targets,versions:versions(),points,assign_item_id:assignItem||null}});
         return `已建立 ${r.result.point_count} 筆設備，加入 ${r.result.plan_count} 筆施工規劃。`;
       });
+    }else if(form.dataset.form==='from-plans'){
+      // 沿用批次建立設備的伺服器流程：只加入目前主項目，帶入同一台設備的識別碼與基本資料，可同時指派子項目。
+      const points=rosterOtherPlanDevices(plans,current).filter(r=>fromPlans.picked.has(r.point.code.toLowerCase())).map(r=>r.point);
+      if(!points.length){status.textContent='請先勾選要加入的設備。';return;}
+      if((current.drawing_points||[]).length+points.length>1000){status.textContent='每筆施工主項目最多 1000 台設備，請減少勾選。';return;}
+      const assignItem=form.elements.namedItem('assign')?.value||'',item=current.items?.find(i=>i.id===assignItem);
+      if(!confirm(`將 ${points.length} 台設備加入「${current.content}」${item?`，並指派至「${item.title}」`:''}？\n名稱、類型、型號、設置區域、建築物、樓層與備註沿用其他主項目的資料。`))return;
+      void run(async()=>{
+        const r=await apiRequest({operation:'batch_construction_roster',payload:{project_id:projectId,plans:[current.id],versions:versions(),points,assign_item_id:item?.id||null}});
+        fromPlans.picked.clear();
+        return `已從其他主項目加入 ${r.result.point_count} 台設備到「${current.content}」${item?`，並指派至「${item.title}」`:''}。`;
+      });
     }
   };
   dialog.onclick=async event=>{
@@ -511,6 +582,13 @@ async function openConstructionRoster(projectId){
     if(target.hasAttribute('data-roster-item-filter')){itemFilter=target.dataset.rosterItemFilter;render();return;}
     if(target.hasAttribute('data-roster-type-filter')){typeFilter=target.dataset.rosterTypeFilter;render();return;}
     if(!current.can_manage)return;
+    if(target.matches('[data-from-all],[data-from-none]')){
+      const add=target.hasAttribute('data-from-all');
+      for(const box of body.querySelectorAll('[data-form="from-plans"] tr[data-from-row]:not([hidden]) [data-from-pick]')){
+        add?fromPlans.picked.add(box.dataset.fromPick):fromPlans.picked.delete(box.dataset.fromPick);box.checked=add;box.closest('tr').classList.toggle('is-selected',add);
+      }
+      filterFromPlans();return;
+    }
     if(target.hasAttribute('data-roster-edit')){editing=target.dataset.rosterEdit;openPanels.add('single');render();body.querySelector('[data-panel="single"]').scrollIntoView({block:'nearest'});return;}
     if(target.hasAttribute('data-roster-reset')){editing=null;render();return;}
     if(target.hasAttribute('data-roster-delete')){

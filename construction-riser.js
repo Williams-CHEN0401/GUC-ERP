@@ -47,6 +47,33 @@ function riserCableLabel(list){
   return [type.length===1?type[0]||'線材待設定':'多種線材',spec.length===1?spec[0]||'規格待設定':spec.some(Boolean)?'多種規格':'規格待設定',cores.length===1&&cores[0]?`${cores[0]} 芯`:''].filter(Boolean).join(' ');
 }
 function riserLinkStatus(list){return list.every(l=>l.status==='completed')?'completed':list.some(l=>l.status!=='pending')?'in_progress':'pending';}
+// 線路的施工子項目與狀態跟著施工規劃清冊與設備進度，不需另外維護：
+// - 子項目：起點設備在清冊適用的子項目（與設備施工進度表相同的規則）；起點設備沒有適用子項目時（例如交換器間的主幹線）才用線路上手動選的子項目。
+// - 狀態：依這些子項目的設備進度計算（全部完成＝已完成、部分＝施工中、都沒有＝未施工，不適用不計）；
+//   手動子項目沒有任何設備進度、或全部不適用時，沿用線路上手動選的狀態。
+function riserLinkWork(link,plans,devices){
+  const device=devices.get(link.from_equipment_id),roster=[],states=new Map();
+  if(device)for(const plan of plans||[]){
+    if(!(plan.drawing_points||[]).some(p=>p.id===device.id))continue;
+    const cells=new Map((plan.equipment_state||[]).map(c=>[c.code+'\n'+c.item,c.status]));
+    for(const item of plan.items||[]){
+      const status=cells.get(device.code+'\n'+item.id)||null;
+      if(status)states.set(item.id,status);
+      if(status||itemAppliesTo(item,device.code,plan))roster.push(item.id);
+    }
+  }
+  const items=roster.length?roster:[...(link.construction_item_ids||[])],itemsSource=roster.length?'roster':'manual';
+  const counted=items.map(id=>states.get(id)||null).filter(status=>status!=='na');
+  const recorded=items.some(id=>states.has(id));
+  if(!counted.length||(itemsSource==='manual'&&!recorded))return {items,itemsSource,status:link.status||'pending',statusSource:'manual'};
+  const status=counted.every(s=>s==='done')?'completed':counted.some(s=>s==='done'||s==='working')?'in_progress':'pending';
+  return {items,itemsSource,status,statusSource:'progress'};
+}
+// 畫面與匯出使用的線路：子項目與狀態換成依清冊與設備進度的結果，保留線路上原本儲存的值供參考。
+function riserEffectiveLinks(links,plans,devices){
+  return (links||[]).map(link=>{const work=riserLinkWork(link,plans,devices);
+    return {...link,stored_item_ids:link.construction_item_ids||[],stored_status:link.status,construction_item_ids:work.items,status:work.status,items_source:work.itemsSource,status_source:work.statusSource};});
+}
 // 依類型、樓層與編號區間挑選設備（批次設定配線與規格共用）。
 function riserPickDevices(list,{type='',floor='',from='',to=''}={}){
   let out=list.filter(d=>(!type||(d.type||'未填類型')===type)&&(!floor||d.floorLabel===floor));
@@ -330,7 +357,7 @@ async function openConstructionRiser(projectId){
   async function load(){
     const [data,riser]=await Promise.all([apiRequest({method:'GET',scope:'construction_plans',projectId}),apiRequest({method:'GET',scope:'construction_riser',projectId})]);
     if(!dialog.open)return;mergeConstructionContext(data);
-    plans=(data.construction_plans||[]).filter(p=>p.project_id===projectId);devices=riserDevices(plans);links=riser.links||[];
+    plans=(data.construction_plans||[]).filter(p=>p.project_id===projectId);devices=riserDevices(plans);links=riserEffectiveLinks(riser.links,plans,devices);
     specs=new Map((riser.specs||[]).map(s=>[s.equipment_id,s]));layoutState={overrides:riser.layout?.overrides||{},row_version:riser.layout?.row_version??null};
     versions=riser.versions||[];canManage=Boolean(riser.can_manage);render();
   }
@@ -342,6 +369,10 @@ async function openConstructionRiser(projectId){
   // 施工子項目（線路可關聯配管、配線、測試等子項目）：取自此案施工規劃。
   const planItems=()=>plans.flatMap(p=>(p.items||[]).map(i=>({id:i.id,label:`${p.content}／${i.title}`})));
   const itemLabel=id=>planItems().find(i=>i.id===id)?.label||'（已移除的子項目）';
+  // 線路的子項目與狀態標示來源：依施工規劃清冊／依設備進度（自動）或手動。
+  // 子項目以標籤逐一顯示（主項目名稱本身可能含「、」，不以頓號串接）。
+  const linkItemsText=l=>`${(l.construction_item_ids||[]).map(id=>`<span class="roster-chip">${esc(itemLabel(id))}</span>`).join('')||'—'}${l.items_source==='roster'?'<small>依施工規劃清冊</small>':''}`;
+  const linkStatusText=l=>`${CABLE_STATUS[l.status]}${l.status_source==='progress'?'<small>依設備進度</small>':''}`;
   const itemSelect=(selectedIds=[])=>`<select name="construction_item_ids" multiple size="4">${planItems().map(i=>`<option value="${esc(i.id)}" ${selectedIds.includes(i.id)?'selected':''}>${esc(i.label)}</option>`).join('')}</select>`;
   const rackDevices=()=>[...devices.values()].filter(d=>equipmentIconKey(d.type)==='rack'||riserNumber(specs.get(d.id)?.rack_units)>0).sort((a,b)=>naturalCompare(a.code,b.code));
   const isView=()=>tab==='diagram'||tab==='topology',viewKey=()=>tab==='topology'?'topology':'riser',prefix=()=>tab==='topology'?'topo:':'';
@@ -372,7 +403,7 @@ async function openConstructionRiser(projectId){
   }
   function infoPanel(layout){
     if(selectedEdge){const e=layout.edges.find(x=>x.id===selectedEdge);if(!e)return '';
-      return `<h3>線路資訊</h3><table class="roster-table roster-preview"><thead><tr><th>線路編號</th><th>起點</th><th>終點</th><th>線材／規格</th><th>數量</th><th>預估／實際長度</th><th>施工子項目</th><th>狀態</th></tr></thead><tbody>${e.links.map(l=>`<tr><th scope="row" data-label="線路編號">${esc(l.cable_no||'—')}</th><td data-label="起點">${esc(code(l.from_equipment_id))}${l.from_port?' '+esc(l.from_port):''}</td><td data-label="終點">${esc(code(l.to_equipment_id))}${l.to_port?' '+esc(l.to_port):''}</td><td data-label="線材／規格">${esc(l.cable_type||'待設定')}／${esc(l.cable_spec||'待設定')}${l.fiber_cores?`／${l.fiber_cores} 芯`:''}</td><td data-label="數量">${l.quantity}</td><td data-label="長度">${l.estimated_length??'待設定'}／${l.actual_length??'—'}</td><td data-label="施工子項目">${esc((l.construction_item_ids||[]).map(itemLabel).join('、')||'—')}</td><td data-label="狀態">${CABLE_STATUS[l.status]}</td></tr>`).join('')}</tbody></table>`;}
+      return `<h3>線路資訊</h3><table class="roster-table roster-preview"><thead><tr><th>線路編號</th><th>起點</th><th>終點</th><th>線材／規格</th><th>數量</th><th>預估／實際長度</th><th>施工子項目</th><th>狀態</th></tr></thead><tbody>${e.links.map(l=>`<tr><th scope="row" data-label="線路編號">${esc(l.cable_no||'—')}</th><td data-label="起點">${esc(code(l.from_equipment_id))}${l.from_port?' '+esc(l.from_port):''}</td><td data-label="終點">${esc(code(l.to_equipment_id))}${l.to_port?' '+esc(l.to_port):''}</td><td data-label="線材／規格">${esc(l.cable_type||'待設定')}／${esc(l.cable_spec||'待設定')}${l.fiber_cores?`／${l.fiber_cores} 芯`:''}</td><td data-label="數量">${l.quantity}</td><td data-label="長度">${l.estimated_length??'待設定'}／${l.actual_length??'—'}</td><td data-label="施工子項目">${linkItemsText(l)}</td><td data-label="狀態">${linkStatusText(l)}</td></tr>`).join('')}</tbody></table>`;}
     if(!selected)return `<p class="form-sync-hint">點選設備可查看資料與上下游線路（會以高亮顯示）；點選線路可查看起點、終點與施工狀態；點選設備群組可展開個別設備。${canManage?'按「調整版面」可拖曳設備位置並保存。':''}</p>`;
     const d=devices.get(selected);if(!d)return '';const rel=riserRelated(layout.links,selected),own=links.filter(l=>l.from_equipment_id===d.id||l.to_equipment_id===d.id);
     return `<h3>${esc(d.code)} ${esc(d.name&&d.name!==d.code?d.name:'')}</h3><p>${esc([d.type,d.model].filter(Boolean).join('／')||'未填類型')}｜${esc(d.buildingLabel)} ${esc(d.floorLabel)}${d.location&&d.location!==d.floorLabel?' '+esc(d.location):''}｜施工主項目：${esc([...new Set(d.plans)].join('、'))}</p>${specText(d.id)}
@@ -381,7 +412,7 @@ async function openConstructionRiser(projectId){
   }
   function linksTab(){
     const nodes=riserNodeIds(devices,links),isNode=d=>nodes.has(d.id),items=planItems();
-    const rows=links.map(l=>`<tr><th scope="row" data-label="線路編號">${esc(l.cable_no||'—')}</th><td data-label="系統">${esc(l.system||'—')}</td><td data-label="起點">${esc(code(l.from_equipment_id))}${l.from_port?`<small>${esc(l.from_port)}</small>`:''}</td><td data-label="終點">${esc(code(l.to_equipment_id))}${l.to_port?`<small>${esc(l.to_port)}</small>`:''}</td><td data-label="經過節點">${esc((l.via_equipment_ids||[]).map(code).join('、')||'—')}</td><td data-label="線材／規格">${esc(l.cable_type||'待設定')}<small>${esc(l.cable_spec||'規格待設定')}${l.fiber_cores?`｜${l.fiber_cores} 芯`:''}</small></td><td data-label="數量">${l.quantity}</td><td data-label="長度（預估／實際）">${l.estimated_length??'待設定'}／${l.actual_length??'—'}</td><td data-label="施工子項目">${esc((l.construction_item_ids||[]).map(itemLabel).join('、')||'—')}</td><td data-label="狀態">${CABLE_STATUS[l.status]}</td>${canManage?`<td data-label="操作"><div class="construction-plan-actions"><button type="button" class="outline" data-link-edit="${esc(l.id)}">修改</button><button type="button" class="outline danger" data-link-delete="${esc(l.id)}">刪除</button></div></td>`:''}</tr>`).join('');
+    const rows=links.map(l=>`<tr><th scope="row" data-label="線路編號">${esc(l.cable_no||'—')}</th><td data-label="系統">${esc(l.system||'—')}</td><td data-label="起點">${esc(code(l.from_equipment_id))}${l.from_port?`<small>${esc(l.from_port)}</small>`:''}</td><td data-label="終點">${esc(code(l.to_equipment_id))}${l.to_port?`<small>${esc(l.to_port)}</small>`:''}</td><td data-label="經過節點">${esc((l.via_equipment_ids||[]).map(code).join('、')||'—')}</td><td data-label="線材／規格">${esc(l.cable_type||'待設定')}<small>${esc(l.cable_spec||'規格待設定')}${l.fiber_cores?`｜${l.fiber_cores} 芯`:''}</small></td><td data-label="數量">${l.quantity}</td><td data-label="長度（預估／實際）">${l.estimated_length??'待設定'}／${l.actual_length??'—'}</td><td data-label="施工子項目">${linkItemsText(l)}</td><td data-label="狀態">${linkStatusText(l)}</td>${canManage?`<td data-label="操作"><div class="construction-plan-actions"><button type="button" class="outline" data-link-edit="${esc(l.id)}">修改</button><button type="button" class="outline danger" data-link-delete="${esc(l.id)}">刪除</button></div></td>`:''}</tr>`).join('');
     const l=editingLink?links.find(x=>x.id===editingLink):null,itemsHint=items.length?'':'<small>此案施工規劃尚無子項目。</small>';
     return `${canManage?`<details class="roster-panel" open><summary>批次設定配線目的地</summary><form class="roster-editor" data-link-form="batch">
         <label>設備類型<select name="type">${options(typeList().map(t=>[t,t]),'','全部類型')}</select></label><label>所屬樓層<select name="floor">${options(floorList().map(f=>[f,f]),'','全部樓層')}</select></label>
@@ -390,7 +421,7 @@ async function openConstructionRiser(projectId){
         <label>線材類型<select name="cable_type">${options(CABLE_TYPES.map(t=>[t,t]),'網路線','待設定')}</select></label><label>線材規格<input name="cable_spec" maxlength="120" placeholder="例如 CAT.6，空白為待設定"></label>
         <label>所屬系統<input name="system" maxlength="80" placeholder="例如 監視系統"></label><label>線路編號前綴（選填）<input name="prefix" maxlength="60" placeholder="例如 C2-"></label>
         <label>連接埠前綴（選填）<input name="port" maxlength="20" placeholder="例如 P，依序 P1、P2…"></label><label>光纖芯數（選填）<input name="fiber_cores" type="number" min="1" max="1000" step="1"></label>
-        <label class="span-all">施工子項目（選填，可複選）${itemSelect()}${itemsHint}</label><label class="construction-item-check span-all"><input type="checkbox" name="skip_linked" checked>略過已有線路的設備</label>
+        <label class="span-all">施工子項目（選填，可複選；只用於起點設備沒有在施工規劃清冊指派子項目的線路，其餘自動依清冊）${itemSelect()}${itemsHint}</label><label class="construction-item-check span-all"><input type="checkbox" name="skip_linked" checked>略過已有線路的設備</label>
         <output class="span-all" data-batch-count></output><div class="construction-plan-actions span-all"><button class="primary">建立線路</button></div></form>
         <p class="form-sync-hint">例如：類型「網路攝影機」、樓層 2F、編號 CAM10～CAM20，目的地 SW-02、經過 RACK-02、網路線 CAT.6，會建立 11 條線路。未填的規格、長度與連接埠會標示「待設定」，不會自動產生。</p></details>
       <details class="roster-panel" ${l?'open':''}><summary>${l?'修改線路':'新增單條線路（例如樓層交換器至核心交換器）'}</summary><form class="roster-editor" data-link-form="single">
@@ -400,7 +431,10 @@ async function openConstructionRiser(projectId){
         <label>線路編號<input name="cable_no" maxlength="80" value="${esc(l?.cable_no||'')}"></label><label>所屬系統<input name="system" maxlength="80" value="${esc(l?.system||'')}"></label>
         <label>數量<input name="quantity" type="number" min="1" max="1000" value="${l?.quantity||1}"></label><label>光纖芯數（光纖填寫）<input name="fiber_cores" type="number" min="1" max="1000" step="1" value="${l?.fiber_cores??''}"></label>
         <label>預估長度（公尺）<input name="estimated_length" type="number" min="0" step="0.1" value="${l?.estimated_length??''}"></label><label>實際長度（公尺）<input name="actual_length" type="number" min="0" step="0.1" value="${l?.actual_length??''}"></label>
-        <label>施工狀態<select name="status">${options(Object.entries(CABLE_STATUS),l?.status||'pending')}</select></label><label class="span-all">施工子項目（可複選，例如配管、配線、測試）${itemSelect(l?.construction_item_ids||[])}${itemsHint}</label>
+        ${l?.status_source==='progress'?`<label>施工狀態<output class="riser-derived">${CABLE_STATUS[l.status]}（依設備進度）</output><input type="hidden" name="status" value="${esc(l.status)}"></label>`
+          :`<label>施工狀態<select name="status">${options(Object.entries(CABLE_STATUS),l?.status||'pending')}</select></label>`}
+        ${l?.items_source==='roster'?`<div class="span-all"><b>施工子項目</b><p class="form-sync-hint">依施工規劃清冊：${esc(l.construction_item_ids.map(id=>`「${itemLabel(id)}」`).join(''))}。要調整請到施工規劃清冊修改起點設備的子項目指派；狀態依這些子項目的設備進度自動計算。</p></div>`
+          :`<label class="span-all">施工子項目（可複選；起點設備已在施工規劃清冊指派子項目時，自動依清冊）${itemSelect(l?.construction_item_ids||[])}${itemsHint}</label>`}
         <label class="span-all">備註<input name="note" maxlength="1000" value="${esc(l?.note||'')}"></label>
         <div class="construction-plan-actions span-all"><button class="primary">${l?'儲存修改':'新增線路'}</button>${l?'<button type="button" class="outline" data-link-cancel>取消修改</button>':''}</div></form></details>`:'<p class="form-sync-hint">目前為檢視權限，可查看線路與匯出。</p>'}
       <div class="construction-plan-actions"><button type="button" class="outline" data-riser-export="xlsx">匯出 Excel 線路清冊</button></div>
@@ -557,11 +591,15 @@ async function openConstructionRiser(projectId){
       if(!list.length){status.textContent='沒有符合條件的設備。';return;}
       if(!confirm(`建立 ${list.length} 條線路到 ${code(v('target'))}？`))return;
       const prefix=v('prefix'),port=v('port'),start=links.filter(l=>prefix&&String(l.cable_no||'').startsWith(prefix)).length,items=chosenItems();
+      // 子項目與狀態依清冊與設備進度（起點設備沒有適用子項目時才用選擇的子項目）。
+      const work=d=>riserLinkWork({from_equipment_id:d.id,construction_item_ids:items,status:'pending'},plans,devices);
       void save({links:list.map((d,i)=>({from_equipment_id:d.id,to_equipment_id:v('target'),via_equipment_ids:v('via')?[v('via')]:[],cable_type:v('cable_type'),cable_spec:v('cable_spec'),system:v('system'),
-        cable_no:prefix?prefix+String(start+i+1).padStart(2,'0'):'',to_port:port?port+(i+1):'',status:'pending',fiber_cores:v('fiber_cores'),construction_item_ids:items}))},`已建立 ${list.length} 條線路。`);
+        cable_no:prefix?prefix+String(start+i+1).padStart(2,'0'):'',to_port:port?port+(i+1):'',status:work(d).status,fiber_cores:v('fiber_cores'),construction_item_ids:work(d).items}))},`已建立 ${list.length} 條線路。`);
     }else if(form.dataset.linkForm==='single'){
       const l=editingLink?links.find(x=>x.id===editingLink):null;
       const link={...(l?{id:l.id,row_version:l.row_version,via_equipment_ids:l.via_equipment_ids}:{}),...Object.fromEntries(['from_equipment_id','to_equipment_id','from_port','to_port','cable_type','cable_spec','cable_no','system','status','note','estimated_length','actual_length','fiber_cores'].map(k=>[k,v(k)])),quantity:v('quantity')||'1',construction_item_ids:chosenItems()};
+      // 儲存的子項目與狀態與畫面一致：起點設備有清冊指派時依清冊，狀態有設備進度時依進度。
+      const work=riserLinkWork(link,plans,devices);link.construction_item_ids=work.items;link.status=work.status;
       void save({links:[link]},l?'已儲存線路。':'已新增線路。');
     }else if(form.dataset.specForm==='batch'){
       let list;try{list=specTargets(form);}catch(error){status.textContent=error.message;return;}

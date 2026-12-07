@@ -210,6 +210,9 @@
 .riser-check.pending { background:#fff4dc; color:#8a5a00; }
 .riser-check.unknown { background:#eceee6; color:#4f5a49; }
 .riser-check.ok { background:#e5f3e8; color:#1f6b38; }
+/* 線路狀態依設備進度自動計算時，以唯讀欄位顯示。 */
+.riser-derived { display:block; min-height:40px; box-sizing:border-box; padding:8px 10px; border:1px dashed var(--line,#cbd2c5); border-radius:6px; background:#f4f5ec; }
+.riser-dialog .roster-table td[data-label="狀態"] { white-space:nowrap; }
 /* 調整版面：拖曳設備或群組（觸控時不捲動圖面）。 */
 .riser-layout-tools { align-items:center; flex-wrap:wrap; margin:6px 0; }
 .riser-canvas.editing { cursor:default; touch-action:none; outline:2px dashed #c76b12; outline-offset:-2px; }
