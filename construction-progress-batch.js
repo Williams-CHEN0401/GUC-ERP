@@ -1,7 +1,8 @@
 // 設備施工進度批次更新：以設備為列，列出本案所有可填報主項目的子項目（同編號視為同一台設備），
 // 可搜尋、全選、依主項目／子項目批次設定進度，也可逐格修改。
-// 儲存時每個有變更的主項目各建立一篇「設備施工進度」日誌（save_construction_equipment_progress，同一交易），
-// 設備進度仍以最新日誌為準。入口：儲存工作日誌後的詢問、工程圖的設備註解與「批次更新本圖設備進度」。
+// 儲存時存為設備進度紀錄（save_construction_equipment_progress，同一交易），不建立工作日誌、不計入施工人數；
+// 設備進度以施工日期最新的一筆（施工日誌或設備進度紀錄）為準，紀錄在工程圖的「設備進度紀錄」分頁查看。
+// 入口：儲存工作日誌後的詢問、工程圖的設備註解與「更新本圖設備進度」。
 const PROGRESS_BATCH_STATES={working:'施工中',done:'已完成',pending:'未開始',na:'不適用'};
 const progressCellKey=(planId,itemId,code)=>planId+'|'+itemId+'|'+code;
 
@@ -109,7 +110,7 @@ async function openEquipmentProgressBatch(options){
         <label>進度<select data-progress-status>${Object.entries(PROGRESS_BATCH_STATES).map(([k,v])=>`<option value="${k}" ${k==='done'?'selected':''}>${v}</option>`).join('')}</select></label>
         <button type="button" class="primary" data-progress-apply>套用到已勾選設備</button>
       </div>
-      <p class="form-sync-hint">儲存後，每個有變更的主項目會各新增一篇「設備施工進度」日誌（填報人為目前登入人員），設備進度以最新日誌為準。</p>
+      <p class="form-sync-hint">儲存後只更新設備進度，記錄在工程圖的「設備進度紀錄」分頁（填報人為目前登入人員），不會新增工作日誌，也不計入施工人數。設備進度以施工日期最新的一筆為準。</p>
       <div class="roster-table-scroll"><table class="progress-table"><thead><tr><th scope="col"><span class="visually-hidden">勾選</span></th><th scope="col">設備</th><th scope="col">子項目進度</th></tr></thead><tbody data-progress-body></tbody></table></div>
     </div>
     <div class="progress-footer"><output data-progress-summary aria-live="polite"></output><button type="button" class="outline" data-progress-close>${source==='work_log'?'略過':'取消'}</button><button type="button" class="primary" data-progress-save>儲存設備進度</button></div>`;
@@ -144,7 +145,7 @@ async function openEquipmentProgressBatch(options){
   };
   const renderSummary=()=>{
     const changes=equipmentProgressChanges(rows,draft),cells=changes.reduce((sum,p)=>sum+p.changes.length,0);
-    $('[data-progress-summary]').textContent=cells?`將更新 ${cells} 格設備進度（${changes.length} 個主項目，各新增一篇進度日誌）。`:'尚未修改任何設備進度。';
+    $('[data-progress-summary]').textContent=cells?`將更新 ${cells} 格設備進度（${changes.length} 個主項目，不新增工作日誌）。`:'尚未修改任何設備進度。';
     $('[data-progress-save]').disabled=!cells||saving;
   };
   const renderSelection=()=>{
@@ -217,10 +218,8 @@ async function openEquipmentProgressBatch(options){
         ...(source==='work_log'?{source_log_id:sourceLog.id}:{log_date:logDate}),plans:plansPayload}});
       const result=response.result||response;
       saving=false;saved=true;draft.clear();dialog.close();
-      showToast(`已更新 ${result.cell_count} 格設備進度，新增 ${result.plan_count} 篇設備施工進度日誌（${result.log_date}）。`);
+      showToast(`已更新 ${result.cell_count} 格設備進度（${result.record_date||result.log_date}），可在工程圖「設備進度紀錄」分頁查看。`);
       try{
-        loadedScopes.delete('worklogs');
-        if(currentPage()==='worklogs')await loadScope('worklogs',{force:true,silent:true});
         await refreshConstructionProgressViews();
         await onSaved?.(result);
       }catch(error){showToast(`設備進度已儲存，但畫面更新失敗：${error.message}`,'請重新整理');}
@@ -242,4 +241,32 @@ async function offerEquipmentProgressAfterLog(logId,onClose=null){
   if(!progressBatchPlans(data.construction_plans||[]).length)return false;
   if(!confirm('是否勾選已完成的設備？\n可一次設定本案各施工主項目、子項目的設備進度。'))return false;
   return openEquipmentProgressBatch({projectId,data,source:'work_log',sourceLog:{id:log.id,log_date:log.log_date,title:log.title||''},onClose});
+}
+
+// 工程圖「設備進度紀錄」分頁：設備進度紀錄（工程圖、工作日誌後填報，同一次儲存為一筆）與施工日誌填報的設備進度（每篇日誌一筆），由新到舊。
+const PROGRESS_HISTORY_SOURCES={drawing:'工程圖',work_log:'工作日誌後填報',log:'施工日誌'};
+// 篩選：來源、主項目與關鍵字（設備編號、主項目、子項目）；只保留符合的格子，沒有格子的紀錄不列出。
+function progressHistoryRows(entries,{keyword='',source='',plan=''}={}){
+  const word=String(keyword||'').trim().toLowerCase();
+  return (entries||[]).filter(entry=>!source||entry.source===source)
+    .map(entry=>({...entry,changes:(entry.changes||[]).filter(change=>(!plan||change.plan_id===plan)
+      &&(!word||[change.code,change.plan,change.item].some(value=>String(value||'').toLowerCase().includes(word))))}))
+    .filter(entry=>entry.changes.length);
+}
+function progressHistoryTime(value){
+  const time=new Date(value);
+  return Number.isNaN(time.getTime())?'':new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(time);
+}
+function progressHistoryEntryHtml(entry){
+  const label=value=>PROGRESS_BATCH_STATES[value]||'未填報';
+  const link=entry.kind==='log'?entry.log:entry.source_log;
+  const origin=entry.source==='work_log'&&link?`<small>來源：${esc(link.date||'')} 工作日誌${link.title?`「${esc(link.title)}」`:''}</small>`:'';
+  const open=link?.can_open?`<button type="button" class="outline" data-construction-open-log="${esc(link.id)}">開啟日誌</button>`:'';
+  const shown=entry.changes.length,total=Number(entry.cell_count)||shown;
+  const rows=entry.changes.map(change=>`<tr><th scope="row">${esc(change.code)}</th><td>${esc(change.plan||'')}<small>${esc(change.item||'（子項目已刪除）')}</small></td>`+
+    `<td>${entry.kind==='record'?`<span class="progress-history-before">${esc(label(change.before))} → </span>`:''}<b class="progress-history-state" data-state="${esc(change.status)}">${esc(label(change.status))}</b></td></tr>`).join('');
+  return `<article class="progress-history-entry" data-history-kind="${esc(entry.kind)}"><header><div><strong>${esc(entry.date)}</strong>`+
+    `<span class="progress-history-source" data-source="${esc(entry.source)}">${esc(PROGRESS_HISTORY_SOURCES[entry.source]||entry.source)}</span>`+
+    `${entry.actor?`<span>${esc(entry.actor)}</span>`:''}<small>${esc(progressHistoryTime(entry.created_at))} 填報・${shown===total?`${total} 格`:`符合 ${shown}／${total} 格`}</small>${origin}</div>${open}</header>`+
+    `<div class="progress-history-scroll"><table class="progress-history-table"><thead><tr><th scope="col">設備</th><th scope="col">主項目／子項目</th><th scope="col">進度</th></tr></thead><tbody>${rows}</tbody></table></div></article>`;
 }

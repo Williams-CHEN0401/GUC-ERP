@@ -520,7 +520,7 @@ function authorizeRead(user:AppUser,params:URLSearchParams,siteRequest:boolean) 
  }
  if(siteRequest)requirePermission(user,"site");
  if(scope==='pending_work_log_items'&&!entity&&params.get('work_type')!=='維修紀錄'&&hasConstructionPermission(user,'construction_plans')&&hasConstructionPermission(user,'construction_logs'))return;
- if((["construction_plans","construction_drawings","construction_drawing_file","construction_equipment_history","construction_cables","construction_riser","construction_riser_version"].includes(scope)||scope==="nas_upload_context"&&params.has("construction_plan_id"))&&!entity){if(!hasConstructionPermission(user,'construction_plans'))throw new Error("沒有施工規劃查看權限。");return;}
+ if((["construction_plans","construction_drawings","construction_drawing_file","construction_equipment_history","construction_equipment_progress","construction_cables","construction_riser","construction_riser_version"].includes(scope)||scope==="nas_upload_context"&&params.has("construction_plan_id"))&&!entity){if(!hasConstructionPermission(user,'construction_plans'))throw new Error("沒有施工規劃查看權限。");return;}
  if(entity){
   const module=entity.startsWith("monitoring_")?"monitoring":entity.startsWith("phone_")?"phone":entity.startsWith("equipment_history")||entity==="maintenance_workers"?"history":({shared_work_log:"worklogs",audit_logs:"audit",customer_service_management:"customers",inventory:"inventory",customers:"customers",projects:"projects",suppliers:"suppliers",repairs:"repairs",pickups:"pickups",receipts:"purchases"} as Record<string,string>)[entity];
   if(!module)throw new Error("您的帳號沒有執行此操作的權限。");
@@ -1399,7 +1399,7 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     return rpc("manage_construction_drawing_v1",{p_actor_user_id:user!.id,p_asset_id:payload.asset_id,p_payload:payload});
   }
   if(operation==="save_construction_equipment_progress"){
-    // 設備進度批次更新：每個主項目各建一篇進度日誌；權限、版本與每格檢查由資料庫函式在同一交易內完成。
+    // 設備進度批次更新：存為設備進度紀錄（不建立工作日誌）；權限、版本與每格檢查由資料庫函式在同一交易內完成。
     const plans=payload.plans;
     if(!user||!uuid(payload.project_id)||!uuid(payload.request_id)||!["work_log","drawing"].includes(text(payload.source))
       ||(payload.source==="work_log"&&!uuid(payload.source_log_id))||(payload.source==="drawing"&&!date(payload.log_date))
@@ -2550,11 +2550,13 @@ async function handleRequest(request: Request) {
         const projectId=params.get("project_id");if(projectId&&!uuid(projectId))throw new Error("工作內容編號不正確。");
         return json(await constructionSnapshot(user,projectId?uuid(projectId):null));
       }
-      // 設備編號異動歷程與線路清冊：查看權限由資料庫依施工規劃範圍判斷。
-      if(scopeName==="construction_equipment_history"||scopeName==="construction_cables"){
+      // 設備編號異動歷程、設備進度紀錄（工程圖分頁）與線路清冊：查看權限由資料庫依施工規劃範圍判斷。
+      if(scopeName==="construction_equipment_history"||scopeName==="construction_equipment_progress"||scopeName==="construction_cables"){
         const projectId=uuid(params.get("project_id"));if(!projectId)throw new Error("工作內容編號不正確。");
         const data=scopeName==="construction_cables"
           ?await rpc("construction_cable_links_v1",{p_actor_user_id:user.id,p_project_id:projectId}) as Row
+          :scopeName==="construction_equipment_progress"
+          ?{progress:await rpc("construction_equipment_progress_history_v1",{p_actor_user_id:user.id,p_project_id:projectId})}
           :{history:await rpc("construction_equipment_code_changes_v1",{p_actor_user_id:user.id,p_project_id:projectId})};
         return json({...data,scope:scopeName,current_user:publicUser(user),errors:[]});
       }

@@ -121,6 +121,32 @@ test('drawing markers use the transparent icon set generated from the type icons
   const css=readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8'),marker=css.match(/\.drawing-viewport \.drawing-marker, \.drawing-stage \.drawing-marker\[data-point-state\] \{[^}]*\}/)[0];
   assert.match(marker,/background:transparent;/);assert.match(marker,/border:3px solid var\(--point-color,#126445\);/);
 });
+test('drawing window has a 設備進度紀錄 tab for every viewer; the upload tab still needs upload permission',()=>{
+  const c=load('../construction-v2.js','../construction-progress-batch.js','../construction-drawings.js');
+  Object.assign(c,{byId:(rows,id)=>(rows||[]).find(row=>row.id===id),MAX_WORKLOG_ATTACHMENT_FILES:20,MAX_ATTACHMENT_BYTES:1,formatBytes:()=>'1 B',safePathPart:v=>v});
+  vm.runInContext(`state.projects=[{id:'proj',code:'P1',name:'土庫國小'}];state.customers=[];
+    constructionDrawingContext={project_id:'proj',construction_plan_id:'p1',customer_id:'c',can_upload:false,contract_service_types:[],customer_contract_services:[],
+      plans:[{id:'p1',content:'配管作業'},{id:'p2',content:'設備安裝'}],contexts:[{construction_plan_id:'p1',can_upload:false}],drawings:[]};`,c);
+  const viewer=c.constructionDrawingFields(),tabs=html=>[...html.matchAll(/data-drawing-tab="([a-z]+)"/g)].map(m=>m[1]);
+  assert.deepEqual(tabs(viewer),['view','history']);
+  assert.match(viewer,/data-drawing-pane="history" role="tabpanel" hidden/);
+  assert.match(viewer,/不會新增工作日誌，也不計入施工人數/);
+  assert.match(viewer,/<option value="p1">配管作業<\/option><option value="p2">設備安裝<\/option>/);
+  assert.match(viewer,/<option value="drawing">工程圖<\/option><option value="work_log">工作日誌後填報<\/option><option value="log">施工日誌<\/option>/);
+  assert.doesNotMatch(viewer,/data-drawing-pane="upload"/);
+  // 只能查看的人員說明屬於「工程圖與點位」分頁，切到設備進度紀錄時隱藏。
+  assert.match(viewer,/<p class="span-2 form-sync-hint drawing-tab-panel" data-drawing-pane="view">您可查看與下載此施工規劃的工程圖/);
+  vm.runInContext(`constructionDrawingContext.can_upload=true;constructionDrawingContext.contexts[0].can_upload=true;`,c);
+  assert.deepEqual(tabs(c.constructionDrawingFields()),['view','upload','history']);
+  const source=readFileSync(new URL('../construction-drawings.js',import.meta.url),'utf8');
+  // 切到分頁才讀取；在工程圖更新設備進度後重新讀取。
+  assert.match(source,/if \(name === 'history'\) loadDrawingProgressHistory\(\)/);
+  assert.match(source,/onSaved:async\(\)=>\{\n    markDrawingProgressHistoryStale\(\);/);
+  assert.match(source,/scope:'construction_equipment_progress'/);
+});
+test('drawing note shows the date of the latest progress whether it came from a work log or a progress record',()=>{
+  assert.match(readFileSync(new URL('../construction-drawings.js',import.meta.url),'utf8'),/const day=record\?\.log_date\|\|record\?\.record_date;/);
+});
 test('roster import follows the file main item, finds a header below a title row and keeps parenthesised names distinct',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
   const plans=[{id:'one',content:'設備安裝（一樓）',can_manage:true,drawing_points:[],items:[]},{id:'two',content:'設備安裝（二樓）',can_manage:true,drawing_points:[],items:[{id:'i2',title:'二樓攝影機安裝'}]}];

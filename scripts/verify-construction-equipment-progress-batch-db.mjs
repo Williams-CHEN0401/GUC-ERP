@@ -7,6 +7,11 @@ const docker=process.env.DOCKER_EXE||'C:/Program Files/Docker/Docker/resources/b
 const container=process.env.PROGRESS_DB_CONTAINER||'guc-test-supabase-db';
 if(/^supabase-db$/.test(container))throw Error('Refusing to run verification against the production database container.');
 const psql=input=>spawnSync(docker,['exec','-i',container,'psql','-U','supabase_admin','-d','postgres','-X','-q','-At','-v','ON_ERROR_STOP=1'],{input,encoding:'utf8',windowsHide:true,maxBuffer:20e6});
+// 20261208100000 起設備進度批次更新改存設備進度紀錄、不再建立日誌：已套用時改用 verify-construction-equipment-progress-records-db.mjs。
+if(psql("select to_regclass('public.construction_equipment_progress') is not null;\n").stdout.trim()==='t'){
+  console.log('skipped: superseded by 20261208100000_construction_equipment_progress_records (run scripts/verify-construction-equipment-progress-records-db.mjs).');
+  process.exit(0);
+}
 const installed=psql("select to_regprocedure('public.save_construction_equipment_progress_v1(uuid,uuid,jsonb)') is not null;\n").stdout.trim()==='t';
 const migration=installed?'':readFileSync(new URL('../supabase/migrations/20261205120000_construction_equipment_progress_batch.sql',import.meta.url),'utf8')
   .replace(/^begin;\s*/,'').replace(/notify pgrst,'reload schema';\s*commit;\s*$/,'');
