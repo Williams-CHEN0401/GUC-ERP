@@ -117,6 +117,9 @@ test('drawing markers use the transparent icon set generated from the type icons
   assert.equal(c.drawingMarkerIcon('CAM1',null),'/assets/equipment-icons/types/plain/camera.svg');
   assert.equal(c.drawingIcon('CAM1',null),'/assets/equipment-icons/types/camera.svg','lists outside the drawing keep the plate');
   assert.match(readFileSync(new URL('../construction-drawings.js',import.meta.url),'utf8'),/icon\.src=drawingMarkerIcon\(code,view\.row\)/);
+  // 點位圓圈內透明（不再有白底），只留狀態色外圈。
+  const css=readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8'),marker=css.match(/\.drawing-viewport \.drawing-marker, \.drawing-stage \.drawing-marker\[data-point-state\] \{[^}]*\}/)[0];
+  assert.match(marker,/background:transparent;/);assert.match(marker,/border:3px solid var\(--point-color,#126445\);/);
 });
 test('roster import follows the file main item, finds a header below a title row and keeps parenthesised names distinct',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
