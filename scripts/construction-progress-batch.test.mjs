@@ -157,3 +157,26 @@ test('changes group by main item, skip unchanged cells and carry the previous st
   ]);
   assert.deepEqual(plain(c.equipmentProgressChanges(rows,new Map())),[]);
 });
+
+test('Excel imports are listed as their own source in the progress history',()=>{
+  const c=load(),entries=[...historyEntries(),{kind:'record',id:'r3',source:'excel',date:'2026-12-04',created_at:'2026-12-04T08:00:00Z',actor:'Williams',cell_count:1,source_log:null,
+    changes:[{plan_id:'p-cam',plan:'設備安裝',item_id:'cam-mount',item:'監視器安裝',code:'CAM13',status:'done',before:'working'}]}];
+  assert.equal(vm.runInContext('PROGRESS_HISTORY_SOURCES.excel',c),'Excel 匯入');
+  assert.deepEqual(plain(c.progressHistoryRows(entries,{source:'excel'}).map(r=>r.id)),['r3']);
+  const html=c.progressHistoryEntryHtml(entries[3]);
+  assert.match(html,/data-source="excel">Excel 匯入</);
+  assert.match(html,/施工中 → <\/span><b class="progress-history-state" data-state="done">已完成/);
+  assert.doesNotMatch(html,/data-construction-open-log/);
+  assert.match(readFileSync(new URL('../construction-drawings.js',import.meta.url),'utf8'),/儲存工作日誌後或以 Excel 匯入更新的設備進度記錄於此/);
+  assert.match(readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8'),/\.progress-history-source\[data-source="excel"\]/);
+});
+
+test('Excel progress import stores equipment progress records instead of a work log',()=>{
+  const source=readFileSync(new URL('../construction-workbook.js',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/新增一篇施工日誌|施工日誌日期|每篇日誌/);
+  assert.match(source,/確認後存為設備進度紀錄（填報人為目前登入人員，可在工程圖「設備進度紀錄」分頁查看），不會新增工作日誌，也不計入施工人數。/);
+  assert.match(source,/<label data-log-date hidden>施工日期<input type="date"><\/label>/);
+  assert.match(source,/date\.value=date\.max=new Intl\.DateTimeFormat/);
+  assert.match(source,/存為設備進度紀錄，可在工程圖「設備進度紀錄」分頁查看/);
+  assert.match(source,/operation:'import_construction_matrix'/);
+});

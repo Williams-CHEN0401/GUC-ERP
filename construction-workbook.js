@@ -89,7 +89,7 @@ async function equipmentWorkbookDiff(file,plan){
   if(preview.length && sheetName.startsWith('施工_') && stamp!==sheetName)throw Error('匯出後清冊、工項或進度已變更，請重新匯出後再修改。');
   if(names.length&&!plan.can_manage)throw Error('檔案包含設備清冊變更，需要施工規劃管理權限。');
   if(changes.length&&!(plan.can_create_log&&plan.can_complete_items))throw Error('檔案包含進度變更，需要填報施工日誌及子項目權限。');
-  if(changes.length>2000||points.size+names.filter(n=>!points.has(n.code.toLowerCase())).length>1000)throw Error('每筆規劃最多 1000 台設備，每篇日誌最多填報 2000 格。');
+  if(changes.length>2000||points.size+names.filter(n=>!points.has(n.code.toLowerCase())).length>1000)throw Error('每筆規劃最多 1000 台設備，每次最多匯入 2000 格進度。');
   return {names,changes,preview};
 }
 
@@ -99,7 +99,7 @@ function importEquipmentWorkbook(id){
   dialog.innerHTML=`<h2>匯入設備施工進度表</h2><p>第一列使用設備編號、設備名稱及子項目名稱。空白和「未填報」會保留原值。</p>
     <p>可填進度：未開始、施工中、已完成、不適用。</p>
     <label>Excel 活頁簿<input type="file" accept=".xlsx"></label><output role="status"></output>
-    <div class="construction-gantt-scroll" data-diff></div><label data-log-date hidden>施工日誌日期<input type="date"></label>
+    <div class="construction-gantt-scroll" data-diff></div><label data-log-date hidden>施工日期<input type="date"></label>
     <div class="construction-plan-actions"><button type="button" class="outline" data-close>關閉</button><button type="button" class="primary" data-save disabled>確認匯入</button></div>`;
   document.body.append(dialog);dialog.showModal();
   const file=dialog.querySelector('[type=file]'),save=dialog.querySelector('[data-save]'),close=dialog.querySelector('[data-close]'),date=dialog.querySelector('[type=date]'),out=dialog.querySelector('output'),table=dialog.querySelector('[data-diff]');
@@ -108,7 +108,7 @@ function importEquipmentWorkbook(id){
   window.addEventListener('guc:session-changed',end);
   dialog.onclose=()=>{generation++;window.removeEventListener('guc:session-changed',end);dialog.remove();};
   dialog.oncancel=e=>{if(busy)e.preventDefault();};close.onclick=event=>{event.stopPropagation();end();};
-  date.value=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  date.value=date.max=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   file.onchange=async()=>{
     const seq=++generation, selected=file.files[0];
     prepared=null;save.disabled=true;table.replaceChildren();date.parentElement.hidden=true;out.textContent='';
@@ -117,7 +117,7 @@ function importEquipmentWorkbook(id){
       const {plan,versions}=await loadEquipmentImportContext(id),diff=await equipmentWorkbookDiff(selected,plan);
       if(seq!==generation||!dialog.open)return;
       prepared={plan,versions,diff,request:uid()};
-      out.textContent=diff.preview.length?`設備清冊 ${diff.names.length} 筆，工項進度 ${diff.changes.length} 格。${diff.changes.length?'確認後會以目前登入人員新增一篇施工日誌。':''}`:'資料與系統相同，沒有需要匯入的變更。';
+      out.textContent=diff.preview.length?`設備清冊 ${diff.names.length} 筆，工項進度 ${diff.changes.length} 格。${diff.changes.length?'確認後存為設備進度紀錄（填報人為目前登入人員，可在工程圖「設備進度紀錄」分頁查看），不會新增工作日誌，也不計入施工人數。':''}`:'資料與系統相同，沒有需要匯入的變更。';
       if(diff.preview.length)table.innerHTML='<table><thead><tr><th>設備編號</th><th>欄位</th><th>原值</th><th>匯入值</th></tr></thead><tbody>'+diff.preview.map(r=>'<tr>'+r.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
       date.parentElement.hidden=!diff.changes.length;save.disabled=!diff.preview.length;
     }catch(error){if(seq===generation)out.textContent=error.message;}
@@ -125,12 +125,12 @@ function importEquipmentWorkbook(id){
   save.onclick=async()=>{
     if(!prepared||busy)return;
     const {plan,versions,diff,request}=prepared;
-    if(diff.changes.length&&!date.value){out.textContent='請選擇施工日誌日期。';return;}
+    if(diff.changes.length&&!date.value){out.textContent='請選擇施工日期。';return;}
     busy=true;save.disabled=file.disabled=close.disabled=true;
     try {
       const result=await apiRequest({operation:'import_construction_matrix',payload:{plan_id:id,row_version:plan.row_version,versions,request_id:request,log_date:date.value,names:diff.names,changes:diff.changes}});
       if(!dialog.open)return;
-      dialog.close();showToast(`已匯入 ${result.result.point_count} 筆清冊、${result.result.cell_count} 格進度。`);
+      dialog.close();showToast(`已匯入 ${result.result.point_count} 筆清冊、${result.result.cell_count} 格進度${result.result.cell_count?'（存為設備進度紀錄，可在工程圖「設備進度紀錄」分頁查看）':''}。`);
       await refreshConstructionProgressViews();await openConstructionPlans(plan.project_id);
     }catch(error){if(dialog.open){out.textContent=error.message;save.disabled=false;}else showToast(error.message);}
     finally{busy=false;file.disabled=close.disabled=false;}

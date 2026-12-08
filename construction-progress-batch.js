@@ -2,7 +2,7 @@
 // 可搜尋、全選、依主項目／子項目批次設定進度，也可逐格修改。
 // 儲存時存為設備進度紀錄（save_construction_equipment_progress，同一交易），不建立工作日誌、不計入施工人數；
 // 設備進度以施工日期最新的一筆（施工日誌或設備進度紀錄）為準，紀錄在工程圖的「設備進度紀錄」分頁查看。
-// 入口：儲存工作日誌後的詢問、工程圖的設備註解與「更新本圖設備進度」。
+// 入口：儲存工作日誌後的詢問、工程圖的設備註解與「更新本圖設備進度」。Excel 匯入設備施工進度表另由 import_construction_matrix 存為紀錄（來源 excel）。
 const PROGRESS_BATCH_STATES={working:'施工中',done:'已完成',pending:'未開始',na:'不適用'};
 const progressCellKey=(planId,itemId,code)=>planId+'|'+itemId+'|'+code;
 
@@ -244,7 +244,7 @@ async function offerEquipmentProgressAfterLog(logId,onClose=null){
 }
 
 // 工程圖「設備進度紀錄」分頁：設備進度紀錄（工程圖、工作日誌後填報，同一次儲存為一筆）與施工日誌填報的設備進度（每篇日誌一筆），由新到舊。
-const PROGRESS_HISTORY_SOURCES={drawing:'工程圖',work_log:'工作日誌後填報',log:'施工日誌'};
+const PROGRESS_HISTORY_SOURCES={drawing:'工程圖',work_log:'工作日誌後填報',excel:'Excel 匯入',log:'施工日誌'};
 // 篩選：來源、主項目與關鍵字（設備編號、主項目、子項目）；只保留符合的格子，沒有格子的紀錄不列出。
 function progressHistoryRows(entries,{keyword='',source='',plan=''}={}){
   const word=String(keyword||'').trim().toLowerCase();
