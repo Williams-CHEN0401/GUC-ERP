@@ -132,7 +132,7 @@ test('drawing window has a 設備進度紀錄 tab for every viewer; the upload t
   assert.match(viewer,/data-drawing-pane="history" role="tabpanel" hidden/);
   assert.match(viewer,/不會新增工作日誌，也不計入施工人數/);
   assert.match(viewer,/<option value="p1">配管作業<\/option><option value="p2">設備安裝<\/option>/);
-  assert.match(viewer,/<option value="drawing">工程圖<\/option><option value="work_log">工作日誌後填報<\/option><option value="log">施工日誌<\/option>/);
+  assert.match(viewer,/<option value="drawing">工程圖<\/option><option value="work_log">工作日誌後填報<\/option><option value="excel">Excel 匯入<\/option><option value="log">施工日誌<\/option>/);
   assert.doesNotMatch(viewer,/data-drawing-pane="upload"/);
   // 只能查看的人員說明屬於「工程圖與點位」分頁，切到設備進度紀錄時隱藏。
   assert.match(viewer,/<p class="span-2 form-sync-hint drawing-tab-panel" data-drawing-pane="view">您可查看與下載此施工規劃的工程圖/);

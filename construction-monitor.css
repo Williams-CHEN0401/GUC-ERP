@@ -426,6 +426,7 @@
 .progress-history-entry header button { margin:0; }
 .progress-history-source { padding:2px 10px; border-radius:999px; background:#e8f2e6; color:#264c31; font-size:13px; }
 .progress-history-source[data-source="work_log"] { background:#fff2ce; color:#66470b; }
+.progress-history-source[data-source="excel"] { background:#e3f0f5; color:#1f4f5e; }
 .progress-history-source[data-source="log"] { background:#eef0f4; color:#3d4a63; }
 .progress-history-scroll { overflow-x:auto; }
 .progress-history-table { width:100%; border-collapse:collapse; }

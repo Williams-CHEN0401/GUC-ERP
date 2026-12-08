@@ -48,7 +48,7 @@ let drawingProgressHistory = {projectId:null,data:null,stale:true,request:0};
 function drawingProgressHistoryPanel() {
   const plans = constructionDrawingContext?.plans || [];
   return `<section class="span-2 drawing-tab-panel progress-history" data-drawing-pane="history" role="tabpanel" hidden><div class="construction-drawing-toolbar"><h3>設備進度紀錄</h3><button type="button" class="outline" data-progress-history-reload>重新讀取</button></div>
-    <p class="form-sync-hint">在工程圖（設備註解「修改進度」、「更新本圖設備進度」）或儲存工作日誌後更新的設備進度記錄於此，不會新增工作日誌，也不計入施工人數；施工日誌填報的設備進度一併列出。</p>
+    <p class="form-sync-hint">在工程圖（設備註解「修改進度」、「更新本圖設備進度」）、儲存工作日誌後或以 Excel 匯入更新的設備進度記錄於此，不會新增工作日誌，也不計入施工人數；施工日誌填報的設備進度一併列出。</p>
     <div class="progress-history-filters"><label>搜尋<input type="search" data-progress-history-search placeholder="設備編號、主項目、子項目"></label>
       <label>來源<select data-progress-history-source><option value="">全部來源</option>${Object.entries(PROGRESS_HISTORY_SOURCES).map(([key,label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
       <label>主項目<select data-progress-history-plan><option value="">全部主項目</option>${plans.map(plan => `<option value="${esc(plan.id)}">${esc(plan.content)}</option>`).join('')}</select></label></div>
