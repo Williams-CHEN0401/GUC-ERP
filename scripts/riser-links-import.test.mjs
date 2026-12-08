@@ -30,7 +30,7 @@ function fixture(c){
   const links=c.riserEffectiveLinks(raw,plans,devices);
   // Excel 讀回的儲存格一律是文字。
   const sheet=()=>[vm.runInContext('RISER_LINK_COLUMNS',c).map(([,label])=>label),...c.riserLinkSheetRows(links,devices,plans).map(row=>row.map(v=>String(v??'')))];
-  return {plans,devices,links,sheet};
+  return {plans,devices,raw,links,sheet};
 }
 const header=c=>vm.runInContext('RISER_LINK_COLUMNS',c).map(([,label])=>label);
 const at=(c,label)=>header(c).indexOf(label);
@@ -40,8 +40,8 @@ test('exported line list imports back with no changes (round trip)',()=>{
   const columns=vm.runInContext('RISER_LINK_COLUMNS',c);
   assert.deepEqual(plain(columns.map(([,label])=>label)),['線路編號','所屬系統','起點設備','起點連接埠','終點設備','終點連接埠','經過節點','線材類型','線材規格','光纖芯數','數量','預估長度（公尺）','實際長度（公尺）','施工子項目','施工狀態','備註']);
   const rows=vm.runInContext('riserLinkSheetRows',c)(links,devices,plans);
-  // 空白線材與規格匯出為「待設定」；子項目與狀態為依清冊與設備進度的結果。
-  assert.deepEqual(plain(rows[1]),['','監視系統','CAM2','','SW-01','','','待設定','待設定','',1,'','','配管、配線作業／攝影機配線','未施工','']);
+  // 空白線材與規格匯出為「待設定」；未自訂的線路編號、子項目與狀態為依清冊與設備進度的結果。
+  assert.deepEqual(plain(rows[1]),['CAM2','監視系統','CAM2','','SW-01','','','待設定','待設定','',1,'','','配管、配線作業／攝影機配線','未施工','']);
   assert.deepEqual(plain(rows[0].slice(6,15)),['RACK-1','網路線','CAT.6','',1,42.5,'','配管、配線作業／攝影機配線','已完成']);
   const result=vm.runInContext('riserImportLinks',c)(sheet(),{links,devices,plans});
   assert.deepEqual(plain(result.map(r=>[r.line,r.action,r.errors,r.notes])),[[2,'不變',[],[]],[3,'不變',[],[]],[4,'不變',[],[]]]);
@@ -60,8 +60,8 @@ test('import updates matched lines, assigns a number to an unnumbered line, and 
   assert.deepEqual(plain(result[0].changes),['線材規格：CAT.6 → CAT.6A','預估長度：42.5 → 50']);
   assert.deepEqual(plain(result[0].payload),{id:'l1',row_version:2,from_equipment_id:'c1',to_equipment_id:'sw1',cable_no:'C-01',system:'監視系統',from_port:'',to_port:'P1',via_equipment_ids:['rack'],
     cable_type:'網路線',cable_spec:'CAT.6A',fiber_cores:'',quantity:'1',estimated_length:'50',actual_length:'',note:'',construction_item_ids:['cam'],status:'completed'});
-  // 未編號的線路依起點與終點對應，填上新的線路編號。
-  assert.deepEqual(plain([result[1].payload.id,result[1].payload.cable_no,result[1].changes]),['l2','C-02',['線路編號：（空白） → C-02']]);
+  // 依清冊編號的線路依起點與終點對應，改用自訂的線路編號。
+  assert.deepEqual(plain([result[1].payload.id,result[1].payload.cable_no,result[1].changes]),['l2','C-02',['線路編號：CAM2 → C-02']]);
   // 主幹線（起點沒有清冊指派）使用檔案的子項目與狀態；只填子項目名稱也可辨識。
   assert.deepEqual(plain([result[2].payload.construction_item_ids,result[2].payload.status,result[2].payload.fiber_cores,result[2].payload.actual_length]),[['cam','trunk'],'completed','12','118.25']);
   assert.deepEqual(plain(result[2].changes),['施工子項目：配管、配線作業／主幹配線 → 配管、配線作業／主幹配線、配管、配線作業／攝影機配線','施工狀態：施工中 → 已完成']);
@@ -121,10 +121,13 @@ test('import rejects rows that cannot be saved and explains why',()=>{
 });
 
 test('lines with the same start and end need a cable number to be told apart',()=>{
-  const c=load(),{plans,devices,links}=fixture(c),importLinks=vm.runInContext('riserImportLinks',c);
-  const twin=[...links,{...links[1],id:'l4',row_version:1}];
-  const result=importLinks([['線路編號','起點設備','終點設備'],['','CAM2','SW-01'],['X-9','CAM2','SW-01']],{links:twin,devices,plans});
-  assert.deepEqual(plain(result.map(r=>r.errors)),[['有多條相同起點與終點的線路，請填寫線路編號以區分'],['有多條相同起點與終點、尚未編號的線路，無法判斷要更新哪一條，請先在系統分別填寫線路編號']]);
+  const c=load(),{plans,devices,raw,links}=fixture(c),importLinks=vm.runInContext('riserImportLinks',c);
+  const twin=c.riserEffectiveLinks([...raw,{...raw[1],id:'l4',row_version:1}],plans,devices);
+  // 同一台設備兩條依清冊編號的線路：CAM2-1、CAM2-2，可用編號分別對應。
+  assert.deepEqual(plain(twin.map(l=>l.cable_no)),['C-01','CAM2-1','BB-01','CAM2-2']);
+  const result=importLinks([['線路編號','起點設備','終點設備','數量'],['','CAM2','SW-01',''],['X-9','CAM2','SW-01',''],['CAM2-2','CAM2','SW-01','2']],{links:twin,devices,plans});
+  assert.deepEqual(plain(result.map(r=>r.errors)),[['有多條相同起點與終點的線路，請填寫線路編號以區分'],['有多條相同起點與終點、依施工規劃清冊編號的線路（CAM2-1、CAM2-2），無法判斷要套用新編號到哪一條，請在系統的線路清冊個別修改'],[]]);
+  assert.deepEqual(plain([result[2].action,result[2].payload.id,result[2].payload.cable_no,result[2].changes]),['更新','l4','',['數量：1 → 2']]);
   // 有編號的線路以編號對應；同起點終點但檔案填了新編號、既有線路都已編號時新增一條。
   const numbered=importLinks([['線路編號','起點設備','終點設備','數量'],['C-01','CAM1','SW-01','3'],['C-09','CAM1','SW-01','']],{links,devices,plans});
   assert.deepEqual(plain(numbered.map(r=>[r.action,r.payload.id||null,r.payload.quantity])),[['更新','l1','3'],['新增',null,'1']]);

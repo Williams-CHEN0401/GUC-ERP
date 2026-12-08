@@ -473,7 +473,64 @@ test('riser lines follow the roster: sub-items from the start device assignment,
   const [line]=c.riserEffectiveLinks([{id:'l',from_equipment_id:'c2',construction_item_ids:['pk'],status:'completed'}],plans,devices);
   assert.deepEqual(plain([line.construction_item_ids,line.status,line.items_source,line.status_source,line.stored_item_ids,line.stored_status]),[['ad','cam'],'pending','roster','progress',['pk'],'completed']);
   const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');
-  assert.match(ui,/links=riserEffectiveLinks\(riser\.links,plans,devices\)/);assert.match(ui,/依施工規劃清冊/);assert.match(ui,/依設備進度/);
+  assert.match(ui,/links=riserEffectiveLinks\(riser\.links,plans,devices,codeHistory\)/);assert.match(ui,/依施工規劃清冊/);assert.match(ui,/依設備進度/);
+});
+test('riser cable numbers follow the roster device codes: renames follow, custom numbers stay, several lines from one device get -1/-2',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js');
+  const plans=[{id:'p',content:'設備安裝',items:[],drawing_points:[{id:'c10',code:'CAM10'},{id:'c11',code:'CAM-11'},{id:'c12',code:'CAM12'},{id:'c13',code:'CAM13'},
+    {id:'sw5',code:'SW05',type:'PoE 交換器'},{id:'sw1',code:'SW01',type:'核心交換器'},{id:'sw2',code:'SW02',type:'核心交換器'}]}];
+  const devices=c.riserDevices(plans),history=[{equipment_id:'c11',old_code:'CAM11',new_code:'CAM-11'}];
+  const raw=[
+    {id:'a',from_equipment_id:'c10',to_equipment_id:'sw5',cable_no:null},        // 未編號 → CAM10
+    {id:'b',from_equipment_id:'c11',to_equipment_id:'sw5',cable_no:'CAM11'},     // 清冊改編號前填的舊編號 → 跟著改為 CAM-11
+    {id:'c',from_equipment_id:'c12',to_equipment_id:'sw5',cable_no:'cam12'},     // 與設備編號相同（不分大小寫）→ 依清冊
+    {id:'d',from_equipment_id:'c13',to_equipment_id:'sw5',cable_no:'F-01'},      // 自訂編號照原值
+    {id:'u2',from_equipment_id:'sw5',to_equipment_id:'sw2',cable_no:'SW05-1'},  // 交換器兩條上聯：依終點設備排序 -1、-2
+    {id:'u1',from_equipment_id:'sw5',to_equipment_id:'sw1',cable_no:null},
+    {id:'g',from_equipment_id:'gone',to_equipment_id:'sw5',cable_no:null},       // 已移除的設備：沒有編號
+  ];
+  const links=c.riserEffectiveLinks(raw,plans,devices,history),byId=id=>links.find(l=>l.id===id);
+  assert.deepEqual(plain(links.map(l=>[l.id,l.cable_no,l.cable_no_source])),[['a','CAM10','roster'],['b','CAM-11','roster'],['c','CAM12','roster'],['d','F-01','custom'],['u2','SW05-2','roster'],['u1','SW05-1','roster'],['g',null,'']]);
+  // 沒有異動紀錄時，舊編號 CAM11 視為自訂編號。
+  assert.equal(c.riserEffectiveLinks(raw,plans,devices).find(l=>l.id==='b').cable_no_source,'custom');
+  // 送出時依清冊的編號存空白、自訂編號存原值；修改目的地等欄位不改變編號來源。
+  assert.equal(c.riserLinkPayload(byId('b'),{system:'監視系統'},plans,devices).cable_no,'');
+  assert.equal(c.riserLinkPayload(byId('d'),{system:'監視系統'},plans,devices).cable_no,'F-01');
+  assert.equal(c.riserLinkPayload(byId('d'),{cable_no:''},plans,devices).cable_no,'');
+  // 表單或 Excel 填寫：空白、設備編號、舊編號或「編號-序號」依清冊；其他值為自訂。
+  assert.deepEqual(['','  ','CAM10','cam10-2','CAM10-A','C-10'].map(v=>c.riserCustomCableNo(v,devices.get('c10'),history)),['','','','','CAM10-A','C-10']);
+  assert.equal(c.riserCustomCableNo('CAM11',devices.get('c11'),history),'');assert.equal(c.riserCustomCableNo('CAM11',devices.get('c11'),[]),'CAM11');
+  // 自訂編號與其他線路的編號相同時，工程檢核提示。
+  const dup=c.riserEffectiveLinks([...raw,{id:'e',from_equipment_id:'c13',to_equipment_id:'sw1',cable_no:'CAM10'}],plans,devices,history);
+  assert.equal(dup.find(l=>l.id==='e').cable_no_source,'custom');
+  const check=c.riserChecks(devices,dup).find(x=>x.title==='線路編號重複');assert.ok(check);assert.match(check.detail,/^CAM10：/);
+  assert.ok(!c.riserChecks(devices,links).some(x=>x.title==='線路編號重複'));
+  // Excel 匯入：填設備編號可把自訂編號改回依清冊；檔案填的依清冊編號與實際不同時提示不套用。
+  const rows=[['線路編號','起點設備','終點設備'],['CAM13','CAM13','SW05'],['CAM10-9','CAM10','SW05'],['SW05','SW05','SW02']];
+  const result=c.riserImportLinks(rows,{links,devices,plans,history});
+  assert.deepEqual(plain(result.map(r=>[r.action,r.payload.cable_no,r.cableNo,r.changes,r.notes])),[
+    ['更新','','CAM13',['線路編號：F-01 → CAM13'],[]],
+    ['不變','','CAM10',[],['線路編號依施工規劃清冊（CAM10），檔案的值不套用']],
+    ['不變','','SW05-2',[],['線路編號依施工規劃清冊（SW05-2），檔案的值不套用']]]);
+});
+test('riser window sets switch connections on the diagram and shows roster cable numbers',()=>{
+  const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8'),css=readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8');
+  const roster=readFileSync(new URL('../construction-roster.js',import.meta.url),'utf8');
+  // 選取配線節點時顯示交換器連接（上聯、下聯、連接埠），管理權限可新增、修改、刪除，寫入同一份線路。
+  assert.match(ui,/\$\{riserNodeIds\(devices,links\)\.has\(d\.id\)\?nodeLinksPanel\(d\):''\}/);
+  assert.match(ui,/<form class="roster-editor riser-node-link-form" data-node-link-form>/);
+  assert.match(ui,/<option value="up" \$\{up\?'selected':''\}>本機上聯到（上游）<\/option><option value="down" \$\{up\?'':'selected'\}>下游設備接入本機<\/option>/);
+  assert.match(ui,/const from=up\?node:peer,to=up\?peer:node;/);
+  assert.match(ui,/apiRequest\(\{operation:'save_construction_cable_links',payload:\{project_id:projectId,links:\[link\]\}\}\);nodeLinkEdit=null;/);
+  assert.match(ui,/data-node-link-open="\$\{esc\(e\.links\[0\]\.id\)\}">修改這條連接/);
+  assert.match(ui,/canManage\?`<td data-label="操作"><div class="construction-plan-actions"><button type="button" class="outline" data-node-link-edit=/);
+  // 線路編號依清冊：讀取設備編號異動紀錄；表單留空即依清冊。
+  assert.match(ui,/scope:'construction_equipment_history',projectId\}\)\.catch\(\(\)=>\(\{history:\[\]\}\)\)/);
+  assert.match(ui,/<label>線路編號（留空依施工規劃清冊）<input name="cable_no"/);
+  assert.match(ui,/link\.cable_no=formCableNo\(v\('cable_no'\),link\.from_equipment_id,l\?\.id\)/);
+  assert.match(roster,/riserEffectiveLinks\(riser\.links\|\|\[\],plans,devices,codeHistory\)/);
+  // 全螢幕時設定連接，資訊區加高。
+  assert.match(css,/\.riser-viewer:fullscreen \.riser-info\.is-editing, \.riser-viewer\.is-pseudo-fullscreen \.riser-info\.is-editing \{[^}]*max-height/);
 });
 test('roster adds devices from other main items with the same identity and details, skipping devices already listed',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');

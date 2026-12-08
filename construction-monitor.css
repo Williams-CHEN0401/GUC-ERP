@@ -201,6 +201,13 @@
 .riser-viewer:fullscreen, .riser-viewer.is-pseudo-fullscreen { position:fixed; inset:0; z-index:1000; margin:0; background:#fffdf7; overflow:auto; padding:8px 12px; box-sizing:border-box; display:flex; flex-direction:column; }
 .riser-viewer:fullscreen .riser-canvas, .riser-viewer.is-pseudo-fullscreen .riser-canvas { flex:1 1 0; height:auto; min-height:240px; }
 .riser-viewer:fullscreen .riser-info, .riser-viewer.is-pseudo-fullscreen .riser-info { flex:0 0 auto; height:min(24dvh,8.5rem); overflow:auto; }
+/* 交換器連接：選取配線節點時列出與其他節點的線路；設定連接時資訊區加高，全螢幕時圖面相應縮小。 */
+.riser-node-links { margin-top:8px; border-top:1px solid var(--line,#cbd2c5); padding-top:6px; }
+.riser-node-links h4 { margin:4px 0; }
+.riser-node-links h4 small { margin-left:.5em; font-weight:400; color:#66715b; }
+.riser-node-link-form { margin-top:6px; }
+.riser-node-link-form h4 { margin:0; }
+.riser-viewer:fullscreen .riser-info.is-editing, .riser-viewer.is-pseudo-fullscreen .riser-info.is-editing { height:auto; max-height:min(62dvh,36rem); }
 @media(max-width:650px){
   /* 手機版優先保留圖面空間：篩選兩欄並排、輸出收合。 */
   .drawing-filter-bar.riser-toolbar { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
