@@ -535,7 +535,7 @@ async function openConstructionRoster(projectId){
     mergeConstructionContext(data);
     plans=(data.construction_plans||[]).filter(p=>p.project_id===projectId);
     const devices=riserDevices(plans);
-    wiring={devices,links:riser.error?[]:riserEffectiveLinks(riser.links||[],plans,devices),canManage:!riser.error&&Boolean(riser.can_manage),error:riser.error||''};
+    wiring={devices,links:riser.error?[]:riserEffectiveLinks(riser.links||[],plans,devices,codeHistory),canManage:!riser.error&&Boolean(riser.can_manage),error:riser.error||''};
     picker.innerHTML=plans.map(p=>`<option value="${esc(p.id)}">${esc(p.content)}</option>`).join('');
     if(plans.some(p=>p.id===preferred))picker.value=preferred;
     const current=plan();
