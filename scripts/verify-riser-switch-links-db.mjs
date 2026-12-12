@@ -38,7 +38,7 @@ const pair=switches.flatMap(a=>switches.filter(b=>b.id!==a.id&&!linked(a,b)&&!li
 assert(pair,'Needs two switches without a line between them');
 const [A,B]=pair;
 const uplink=c.riserLinkPayload({from_equipment_id:A.id,to_equipment_id:B.id,status:'pending'},{from_equipment_id:A.id,to_equipment_id:B.id,from_port:'SFP1',to_port:'G24',cable_type:'光纖',cable_spec:'單模',
-  fiber_cores:'12',quantity:'1',system:'網路系統',cable_no:c.riserCustomCableNo('',A,history),estimated_length:'85.5'},plans,devices);
+  fiber_cores:'12',quantity:'1',system:'網路系統',cable_no:c.riserCustomCableNo('',A,history),actual_length:'85.5'},plans,devices);
 assert.equal(uplink.cable_no,'');assert.equal(uplink.id,undefined);
 // 依清冊編號的既有線路（若有）：修改所屬系統，編號存空白。
 const roster=links.find(l=>l.cable_no_source==='roster'&&devices.has(l.from_equipment_id)&&devices.has(l.to_equipment_id));
@@ -51,7 +51,7 @@ const before=fingerprint(project);
 const out=psql(`begin;
 set local lock_timeout='5s';
 select public.save_construction_cable_links_v1('${admin}'::uuid,'${project}'::uuid,$riser_switch$${payload}$riser_switch$::jsonb)-'links';
-select jsonb_build_object('rows',count(*),'from_port',max(from_port),'to_port',max(to_port),'type',max(cable_type),'spec',max(cable_spec),'cores',max(fiber_cores),'length',max(estimated_length),'system',max(system),'no',max(cable_no))
+select jsonb_build_object('rows',count(*),'from_port',max(from_port),'to_port',max(to_port),'type',max(cable_type),'spec',max(cable_spec),'cores',max(fiber_cores),'length',max(actual_length),'system',max(system),'no',max(cable_no))
   from public.construction_cable_links where project_id='${project}' and from_equipment_id='${A.id}' and to_equipment_id='${B.id}' and deleted_at is null;
 select jsonb_build_object('cable_no',${edited?`(select cable_no from public.construction_cable_links where id='${roster.id}')`:'null'},'stored_before',${edited?`'${String(roster.stored_cable_no??'').replace(/'/g,"''")}'`:'null'});
 ${snapshotSql}rollback;

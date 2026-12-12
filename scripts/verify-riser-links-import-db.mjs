@@ -56,7 +56,7 @@ if(unnumbered)rows[index.get(unnumbered.id)][at('線路編號')]='IMPORT-VERIFY-
 const [addFrom,addTo]=[target.to_equipment_id,target.from_equipment_id];
 assert(!links.some(l=>l.from_equipment_id===addFrom&&l.to_equipment_id===addTo),'The reverse pair has no line yet');
 const added=Array(columns.length).fill('');
-Object.assign(added,{[at('線路編號')]:'IMPORT-VERIFY-NEW',[at('起點設備')]:devices.get(addFrom).code,[at('終點設備')]:devices.get(addTo).code,[at('線材類型')]:'網路線',[at('數量')]:'2',[at('預估長度（公尺）')]:'12.345'});
+Object.assign(added,{[at('線路編號')]:'IMPORT-VERIFY-NEW',[at('起點設備')]:devices.get(addFrom).code,[at('終點設備')]:devices.get(addTo).code,[at('線材類型')]:'網路線',[at('數量')]:'2',[at('實際長度（公尺）')]:'12.345'});
 rows.push(added);
 const preview=importRows(rows),writes=preview.filter(r=>r.action==='新增'||r.action==='更新');
 assert.deepEqual(plain(preview.filter(r=>r.errors.length&&!r.errors.every(e=>e.includes('已從施工規劃清冊移除'))).map(r=>r.errors)),[]);
@@ -75,7 +75,7 @@ set local lock_timeout='5s';
 select public.save_construction_cable_links_v1('${admin}'::uuid,'${project}'::uuid,$riser_import$${payload}$riser_import$::jsonb)-'links';
 select jsonb_build_object('spec',cable_spec,'note',note,'row_version',row_version,'items',construction_item_ids,'status',status,'cable_no',cable_no) from public.construction_cable_links where id='${target.id}';
 select jsonb_build_object('cable_no',${unnumbered?`(select cable_no from public.construction_cable_links where id='${unnumbered.id}')`:'null'});
-select jsonb_build_object('rows',count(*),'quantity',max(quantity),'length',max(estimated_length),'type',max(cable_type),'from',max(from_equipment_id::text),'to',max(to_equipment_id::text)) from public.construction_cable_links where project_id='${project}' and cable_no='IMPORT-VERIFY-NEW' and deleted_at is null;
+select jsonb_build_object('rows',count(*),'quantity',max(quantity),'length',max(actual_length),'type',max(cable_type),'from',max(from_equipment_id::text),'to',max(to_equipment_id::text)) from public.construction_cable_links where project_id='${project}' and cable_no='IMPORT-VERIFY-NEW' and deleted_at is null;
 select count(*) from public.construction_cable_links where project_id='${project}' and deleted_at is null;
 rollback;
 `).map(line=>line.startsWith('{')?JSON.parse(line):line);

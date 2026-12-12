@@ -38,33 +38,40 @@ const at=(c,label)=>header(c).indexOf(label);
 test('exported line list imports back with no changes (round trip)',()=>{
   const c=load(),{plans,devices,links,sheet}=fixture(c);
   const columns=vm.runInContext('RISER_LINK_COLUMNS',c);
-  assert.deepEqual(plain(columns.map(([,label])=>label)),['線路編號','所屬系統','起點設備','起點連接埠','終點設備','終點連接埠','經過節點','線材類型','線材規格','光纖芯數','數量','預估長度（公尺）','實際長度（公尺）','施工子項目','施工狀態','備註']);
+  // 經過節點與預估長度已不在畫面與 Excel。
+  assert.deepEqual(plain(columns.map(([,label])=>label)),['線路編號','所屬系統','起點設備','起點連接埠','終點設備','終點連接埠','線材類型','線材規格','光纖芯數','數量','實際長度（公尺）','施工子項目','施工狀態','備註']);
   const rows=vm.runInContext('riserLinkSheetRows',c)(links,devices,plans);
   // 空白線材與規格匯出為「待設定」；未自訂的線路編號、子項目與狀態為依清冊與設備進度的結果。
-  assert.deepEqual(plain(rows[1]),['CAM2','監視系統','CAM2','','SW-01','','','待設定','待設定','',1,'','','配管、配線作業／攝影機配線','未施工','']);
-  assert.deepEqual(plain(rows[0].slice(6,15)),['RACK-1','網路線','CAT.6','',1,42.5,'','配管、配線作業／攝影機配線','已完成']);
+  assert.deepEqual(plain(rows[1]),['CAM2','監視系統','CAM2','','SW-01','','待設定','待設定','',1,'','配管、配線作業／攝影機配線','未施工','']);
+  assert.deepEqual(plain(rows[0].slice(6,13)),['網路線','CAT.6','',1,'','配管、配線作業／攝影機配線','已完成']);
   const result=vm.runInContext('riserImportLinks',c)(sheet(),{links,devices,plans});
   assert.deepEqual(plain(result.map(r=>[r.line,r.action,r.errors,r.notes])),[[2,'不變',[],[]],[3,'不變',[],[]],[4,'不變',[],[]]]);
-  assert.equal(result.headerRow,1);assert.equal(result.columns.length,16);assert.deepEqual(plain(result.ignored),[]);
+  assert.equal(result.headerRow,1);assert.equal(result.columns.length,14);assert.deepEqual(plain(result.ignored),[]);
+  // 只匯出部分欄位也能匯回，未匯出的欄位保留原值。
+  const some=c.riserExportColumns(['from','to','cable_spec']),partial=[some.map(([,label])=>label),...c.riserLinkSheetRows(links,devices,plans,some).map(row=>row.map(v=>String(v??'')))];
+  partial[1][2]='CAT.6A';
+  const back=vm.runInContext('riserImportLinks',c)(partial,{links,devices,plans});
+  assert.deepEqual(plain(back.map(r=>[r.action,r.changes])),[['更新',['線材規格：CAT.6 → CAT.6A']],['不變',[]],['不變',[]]]);
+  assert.deepEqual(plain([back[0].payload.cable_no,back[0].payload.via_equipment_ids,back[0].payload.estimated_length,back[0].payload.to_port]),['C-01',['rack'],'42.5','P1']);
 });
 
 test('import updates matched lines, assigns a number to an unnumbered line, and adds new lines',()=>{
   const c=load(),{plans,devices,links,sheet}=fixture(c),rows=sheet(),importLinks=vm.runInContext('riserImportLinks',c);
-  rows[1][at(c,'線材規格')]='CAT.6A';rows[1][at(c,'預估長度（公尺）')]='50.004';
+  rows[1][at(c,'線材規格')]='CAT.6A';rows[1][at(c,'實際長度（公尺）')]='50.004';
   rows[2][at(c,'線路編號')]='C-02';
-  rows[3][at(c,'施工子項目')]='配管、配線作業／攝影機配線、主幹配線';rows[3][at(c,'施工狀態')]='已完成';
-  rows.push(['','監視系統','CAM3','','SW-02','P3','','網路線','','','','','','','','']);
+  rows[3][at(c,'光纖芯數')]='24';rows[3][at(c,'施工子項目')]='配管、配線作業／攝影機配線、主幹配線';rows[3][at(c,'施工狀態')]='已完成';
+  rows.push(['','監視系統','CAM3','','SW-02','P3','網路線','','','','','','','']);
   const result=importLinks(rows,{links,devices,plans});
   assert.deepEqual(plain(result.map(r=>r.action)),['更新','更新','更新','新增']);
-  // 更新：未填欄位沿用原值，經過節點保留；子項目與狀態依清冊與設備進度。
-  assert.deepEqual(plain(result[0].changes),['線材規格：CAT.6 → CAT.6A','預估長度：42.5 → 50']);
+  // 更新：未填欄位沿用原值，經過節點與預估長度保留；子項目與狀態依清冊與設備進度。
+  assert.deepEqual(plain(result[0].changes),['線材規格：CAT.6 → CAT.6A','實際長度：（空白） → 50']);
   assert.deepEqual(plain(result[0].payload),{id:'l1',row_version:2,from_equipment_id:'c1',to_equipment_id:'sw1',cable_no:'C-01',system:'監視系統',from_port:'',to_port:'P1',via_equipment_ids:['rack'],
-    cable_type:'網路線',cable_spec:'CAT.6A',fiber_cores:'',quantity:'1',estimated_length:'50',actual_length:'',note:'',construction_item_ids:['cam'],status:'completed'});
+    cable_type:'網路線',cable_spec:'CAT.6A',fiber_cores:'',quantity:'1',estimated_length:'42.5',actual_length:'50',note:'',construction_item_ids:['cam'],status:'completed'});
   // 依清冊編號的線路依起點與終點對應，改用自訂的線路編號。
   assert.deepEqual(plain([result[1].payload.id,result[1].payload.cable_no,result[1].changes]),['l2','C-02',['線路編號：CAM2 → C-02']]);
-  // 主幹線（起點沒有清冊指派）使用檔案的子項目與狀態；只填子項目名稱也可辨識。
-  assert.deepEqual(plain([result[2].payload.construction_item_ids,result[2].payload.status,result[2].payload.fiber_cores,result[2].payload.actual_length]),[['cam','trunk'],'completed','12','118.25']);
-  assert.deepEqual(plain(result[2].changes),['施工子項目：配管、配線作業／主幹配線 → 配管、配線作業／主幹配線、配管、配線作業／攝影機配線','施工狀態：施工中 → 已完成']);
+  // 主幹線（起點沒有清冊指派）：檔案的子項目與狀態也不套用，沿用線路原值並提示。
+  assert.deepEqual(plain([result[2].payload.construction_item_ids,result[2].payload.status,result[2].payload.fiber_cores,result[2].payload.actual_length]),[['trunk'],'in_progress','24','118.25']);
+  assert.deepEqual(plain([result[2].changes,result[2].notes]),[['光纖芯數：12 → 24'],['施工子項目依施工規劃清冊，檔案的值不套用','施工狀態依設備施工進度，檔案的值不套用']]);
   // 新增：未填的數量為 1、狀態未施工、規格待設定。
   assert.deepEqual(plain(result[3].payload),{from_equipment_id:'c3',to_equipment_id:'sw2',cable_no:'',system:'監視系統',from_port:'',to_port:'P3',via_equipment_ids:[],cable_type:'網路線',cable_spec:'',
     fiber_cores:'',quantity:'1',estimated_length:'',actual_length:'',note:'',construction_item_ids:[],status:'pending'});
@@ -73,14 +80,15 @@ test('import updates matched lines, assigns a number to an unnumbered line, and 
 test('blank cells keep stored values, 待設定 clears, roster-derived sub-items and status ignore the file with a note',()=>{
   const c=load(),{plans,devices,links}=fixture(c),importLinks=vm.runInContext('riserImportLinks',c);
   // 標題列前有說明列；欄名可用別名與半形括號，未使用的欄位列出。
-  const result=importLinks([['土庫國小線路清冊'],[],['起點','終點','線材類型','預估長度(公尺)','施工子項目','施工狀態','其他欄'],
-    ['CAM1','SW-01','','','配管、配線作業／主幹配線','未施工','x'],
-    ['SW-01','CORE','待設定','','','',''],
-    ['sw-01','core','','','','','']],{links,devices,plans});
-  assert.equal(result.headerRow,3);assert.deepEqual(plain(result.ignored),['其他欄']);
-  assert.deepEqual(plain(result.columns.find(col=>col.label==='預估長度（公尺）')),{label:'預估長度（公尺）',header:'預估長度(公尺)'});
-  assert.equal(result[0].action,'不變');
-  assert.deepEqual(plain(result[0].notes),['施工子項目依施工規劃清冊，檔案的值不套用','施工狀態依設備進度，檔案的值不套用']);
+  // 舊檔案的經過節點、預估長度欄列為未使用的欄位，線路原值保留。
+  const result=importLinks([['土庫國小線路清冊'],[],['起點','終點','線材類型','實際長度(公尺)','經過節點','預估長度（公尺）','施工子項目','施工狀態','其他欄'],
+    ['CAM1','SW-01','','','CAM2','99','配管、配線作業／主幹配線','未施工','x'],
+    ['SW-01','CORE','待設定','','','','','',''],
+    ['sw-01','core','','','','','','','']],{links,devices,plans});
+  assert.equal(result.headerRow,3);assert.deepEqual(plain(result.ignored),['經過節點','預估長度（公尺）','其他欄']);
+  assert.deepEqual(plain(result.columns.find(col=>col.label==='實際長度（公尺）')),{label:'實際長度（公尺）',header:'實際長度(公尺)'});
+  assert.equal(result[0].action,'不變');assert.deepEqual(plain([result[0].payload.via_equipment_ids,result[0].payload.estimated_length]),[['rack'],'42.5']);
+  assert.deepEqual(plain(result[0].notes),['施工子項目依施工規劃清冊，檔案的值不套用','施工狀態依設備施工進度，檔案的值不套用']);
   assert.deepEqual(plain([result[1].action,result[1].changes,result[1].payload.cable_spec,result[1].payload.note]),['更新',['線材類型：光纖 → （空白）'],'單模','沿走廊']);
   // 設備編號不分大小寫；同一條線路出現兩次會擋下。
   assert.deepEqual(plain(result[2].errors),['與第 5 列對應同一條線路']);
@@ -88,31 +96,31 @@ test('blank cells keep stored values, 待設定 clears, roster-derived sub-items
 
 test('import rejects rows that cannot be saved and explains why',()=>{
   const c=load(),{plans,devices,links}=fixture(c),importLinks=vm.runInContext('riserImportLinks',c);
-  const row=(values)=>{const out=Array(16).fill('');for(const [label,value] of Object.entries(values))out[at(c,label)]=value;return out;};
+  const row=(values)=>{const out=Array(header(c).length).fill('');for(const [label,value] of Object.entries(values))out[at(c,label)]=value;return out;};
   const result=importLinks([header(c),
     row({起點設備:'CAM9',終點設備:'SW-01'}),
     row({起點設備:'CAM1',終點設備:'cam1'}),
-    row({起點設備:'CAM3',終點設備:'SW-02',線材類型:'雙絞線',數量:'0',光纖芯數:'1.5','預估長度（公尺）':'-3'}),
+    row({起點設備:'CAM3',終點設備:'SW-02',線材類型:'雙絞線',數量:'0',光纖芯數:'1.5','實際長度（公尺）':'-3'}),
     row({線路編號:'N-01',起點設備:'CAM3',終點設備:'SW-01'}),
     row({線路編號:'n-01',起點設備:'CAM3',終點設備:'CORE'}),
-    row({起點設備:'CAM3',終點設備:'SW-02',經過節點:'RACK-1、CAM3'}),
     row({起點設備:'CAM3',終點設備:'CORE',施工子項目:'配管、配線作業／測試',施工狀態:'完工'}),
     row({起點設備:'（已移除的設備）',終點設備:'SW-01'}),
     row({起點設備:'',終點設備:'SW-01'}),
   ],{links,devices,plans});
   // 第 5 列先出現 N-01（新增），第 6 列的 n-01 與它重複（線路編號不分大小寫）。
-  assert.deepEqual(plain(result.map(r=>r.action)),['錯誤','錯誤','錯誤','新增','錯誤','錯誤','錯誤','錯誤','錯誤']);
+  // 施工子項目與狀態不套用檔案的值，填錯也不擋下，只提示。
+  assert.deepEqual(plain(result.map(r=>r.action)),['錯誤','錯誤','錯誤','新增','錯誤','新增','錯誤','錯誤']);
   assert.deepEqual(plain(result.map(r=>r.errors)),[
     ['找不到起點設備「CAM9」（須為施工規劃清冊的設備編號）'],
     ['起點與終點不可為同一台設備'],
-    ['線材類型「雙絞線」須為：網路線、光纖、控制線、訊號線、電源線、同軸線、其他','光纖芯數須為 1 至 1000 的整數','數量須為 1 至 1000 的整數','預估長度須為 0 至 100000 公尺'],
+    ['線材類型「雙絞線」須為：網路線、光纖、控制線、訊號線、電源線、同軸線、其他','光纖芯數須為 1 至 1000 的整數','數量須為 1 至 1000 的整數','實際長度須為 0 至 100000 公尺'],
     [],
     ['線路編號與第 5 列重複'],
-    ['經過節點不可與起點、終點相同'],
-    ['找不到施工子項目「配管、配線作業／測試」','施工狀態「完工」須為：未施工、施工中、已完成'],
+    [],
     ['起點設備已從施工規劃清冊移除，請刪除此列或改填設備編號'],
     ['請填寫起點設備'],
   ]);
+  assert.deepEqual(plain([result[5].payload.construction_item_ids,result[5].payload.status,result[5].notes]),[[],'pending',['施工子項目依施工規劃清冊，檔案的值不套用','施工狀態依設備施工進度，檔案的值不套用']]);
   // 長度與資料庫相同四捨五入到小數 2 位（十進位字串計算，不受浮點誤差影響）。
   assert.deepEqual(['12.345','0.005','1.5','42.50','100000.004','7.','-3','1e3',' 1'].map(v=>c.riserLength(v)),['12.35','0.01','1.5','42.5','100000','7',null,null,null]);
   assert.throws(()=>importLinks([['線路編號','備註'],['C-01','x']],{links,devices,plans}),/找不到「起點設備」「終點設備」欄（前 10 列內）/);
@@ -136,7 +144,7 @@ test('lines with the same start and end need a cable number to be told apart',()
 test('line list tab offers Excel import to managers and saves the previewed rows in one request',()=>{
   const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');
   // 匯出與匯入共用欄位定義。
-  assert.match(ui,/const columns=RISER_LINK_COLUMNS\.map\(\(\[,label\]\)=>\(\{label\}\)\);\n      const rows=riserLinkSheetRows\(links,devices,plans\);/);
+  assert.match(ui,/const chosen=riserExportColumns\(riserExportKeys\),columns=chosen\.map\(\(\[,label\]\)=>\(\{label\}\)\);\n      const rows=riserLinkSheetRows\(links,devices,plans,chosen\);/);
   // 只有管理權限顯示匯入；檢視權限維持原本的說明。
   assert.match(ui,/\$\{linkImportPanel\(\)\}`:'<p class="form-sync-hint">目前為檢視權限，可查看線路與匯出。<\/p>'\}/);
   assert.match(ui,/<summary>Excel 匯入線路清冊<\/summary>/);assert.match(ui,/<input type="file" data-link-import-file accept="\.xlsx">/);
