@@ -266,7 +266,7 @@ test('riser layout: floors top-down, CAM10～CAM20 grouped to their switch, back
   const layout=c.riserLayout(devices,links);
   assert.deepEqual([...layout.bands.map(b=>b.floor)],['3F','2F','1F']);
   const group=[...layout.groups.values()];assert.equal(group.length,1);assert.equal(c.riserGroupLabel(group[0].devices.map(d=>d.code)),'CAM10～CAM20 × 11');
-  assert.equal(layout.edges.filter(e=>e.kind==='trunk').length,1);assert.equal(layout.edges.find(e=>e.kind==='trunk').color,'#c76b12');
+  assert.equal(layout.edges.filter(e=>e.kind==='trunk').length,1);assert.equal(c.riserLayout(devices,links,{colorMode:'cable'}).edges.find(e=>e.kind==='trunk').color,'#c76b12');
   // 正交走線：每段只有水平或垂直。
   for(const e of layout.edges)for(let i=1;i<e.points.length;i++)assert(e.points[i][0]===e.points[i-1][0]||e.points[i][1]===e.points[i-1][1],'orthogonal segment');
   assert.equal([...layout.unlinked.values()].flat().map(d=>d.code).join(),'CAM30');
@@ -305,7 +305,8 @@ test('system topology: core on top, switch below, cameras grouped under the swit
   assert(core.y<sw.y&&sw.y<g.y,'layers top-down');assert.equal(t.bands[0].floor,'核心層');
   assert.equal(c.riserGroupLabel(group.devices.map(d=>d.code)),'CAM10～CAM20 × 11');
   const branch=t.edges.find(e=>e.kind==='branch'),trunk=t.edges.find(e=>e.kind==='trunk');
-  assert.deepEqual(plain(branch.ports.map(p=>p.text)),['P1～P11']);assert.deepEqual(plain(trunk.ports.map(p=>p.text)),['G24','SFP1']);assert.equal(trunk.label,'光纖 SM 12 芯');
+  assert.deepEqual(plain(branch.ports.map(p=>p.text)),['P1～P11']);assert.deepEqual(plain(trunk.ports.map(p=>p.text)),['G24','SFP1']);assert.equal(trunk.label,'→CORE-SW01 光纖 SM 12 芯');
+  assert.equal(c.riserTopology(devices,links,{colorMode:'cable'}).edges.find(e=>e.kind==='trunk').label,'光纖 SM 12 芯');
   for(const e of t.edges)for(let i=1;i<e.points.length;i++)assert(e.points[i][0]===e.points[i-1][0]||e.points[i][1]===e.points[i-1][1],'orthogonal segment');
   // RACK-02 沒有線路、CAM30 沒有配線目的地：列在「尚未連線」。
   assert.deepEqual(plain([...t.unlinked.values()].flat().map(d=>d.code).sort()),['CAM30','RACK-02']);
@@ -367,6 +368,25 @@ test('riser versions: icons embedded once, data fingerprint changes with links, 
   assert.notEqual(base,c.riserFingerprint(devices,[{...links[0],row_version:2},...links.slice(1)],new Map(),null));
   assert.notEqual(base,c.riserFingerprint(devices,links,new Map([['sw',{equipment_id:'sw',row_version:1}]]),null));assert.notEqual(base,c.riserFingerprint(devices,links,new Map(),1));
   const picked=c.riserPickDevices([...devices.values()],{type:'網路攝影機',floor:'2F',from:'CAM12',to:'CAM14'});assert.deepEqual(plain(picked.map(d=>d.code)),['CAM12','CAM13','CAM14']);
+});
+test('riser batch wiring: all types keeps terminals only; a switch type sets switch uplinks, skipping linked ones and loops',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js');
+  const sw=(id,floor)=>({id,code:id.toUpperCase(),type:'PoE 交換器',floor,building:'行政大樓'}),cam=n=>({id:'c'+n,code:'CAM'+n,type:'網路攝影機',location:'2F',building:'行政大樓'});
+  const devices=c.riserDevices([{content:'設備安裝',drawing_points:[{id:'core',code:'CORE',type:'網路交換器',floor:'1F',building:'行政大樓'},sw('sw02','2F'),sw('sw03','3F'),sw('sw04','3F'),sw('sw05','4F'),
+    {id:'rack',code:'RACK',type:'網路機櫃',floor:'1F',building:'行政大樓'},cam(10),cam(11),cam(12)]}]);
+  const link=(id,from,to)=>({id,from_equipment_id:from,to_equipment_id:to,status:'pending',quantity:1});
+  const links=[link('a','c10','sw02'),link('b','c11','sw02'),link('u','sw04','core'),link('d','sw05','sw03')];
+  const pick=options=>{const r=c.riserBatchSources(devices,links,options);return {list:plain(r.list.map(d=>d.code)),loops:plain(r.loops.map(d=>d.code))};};
+  assert.deepEqual(pick({target:'sw02'}),{list:['CAM12'],loops:[]},'all types: unlinked terminals only, as before');
+  assert.deepEqual(pick({type:'網路攝影機',target:'sw02'}),{list:['CAM12'],loops:[]});
+  assert.deepEqual(pick({type:'PoE 交換器',target:'core'}),{list:['SW02','SW03'],loops:[]},'switches without an uplink; SW04 (uplinked) and SW05 (has a link) skipped');
+  assert.deepEqual(pick({type:'PoE 交換器',target:'core',skipLinked:false}),{list:['SW02','SW03','SW04','SW05'],loops:[]});
+  assert.deepEqual(pick({type:'PoE 交換器',target:'sw05',skipLinked:false}),{list:['SW02','SW04'],loops:['SW03']},'SW05 is below SW03: connecting SW03 to SW05 would loop; the target itself is not a source');
+  assert.deepEqual(pick({type:'PoE 交換器',target:'core',from:'SW03',to:'SW03'}),{list:['SW03'],loops:[]});
+  assert.deepEqual(pick({type:'網路機櫃',target:'core'}),{list:['RACK'],loops:[]});
+  const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');
+  assert.match(ui,/riserBatchSources\(devices,links,\{building:v\('building'\)[^}]*skipLinked:form\.elements\.skip_linked\.checked\}\)/,'batch form uses the shared source picker');
+  assert.match(ui,/list=batchTargets\(form\)\.list/);assert.match(ui,/會形成迴圈）/);assert.match(ui,/交換器之間也可批次設定/);
 });
 test('work log shows the code at reporting time after a rename; roster batch sets building and floor for the chosen devices',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
@@ -527,10 +547,74 @@ test('riser window sets switch connections on the diagram and shows roster cable
   // 線路編號依清冊：讀取設備編號異動紀錄；表單留空即依清冊。
   assert.match(ui,/scope:'construction_equipment_history',projectId\}\)\.catch\(\(\)=>\(\{history:\[\]\}\)\)/);
   assert.match(ui,/<label>線路編號（留空依施工規劃清冊）<input name="cable_no"/);
-  assert.match(ui,/link\.cable_no=formCableNo\(v\('cable_no'\),link\.from_equipment_id,l\?\.id\)/);
+  assert.equal(ui.match(/cableNo=formCableNo\(v\('cable_no'\),from,l\?\.id\)/g).length,2,'single line form and switch connection form');
   assert.match(roster,/riserEffectiveLinks\(riser\.links\|\|\[\],plans,devices,codeHistory\)/);
   // 全螢幕時設定連接，資訊區加高。
   assert.match(css,/\.riser-viewer:fullscreen \.riser-info\.is-editing, \.riser-viewer\.is-pseudo-fullscreen \.riser-info\.is-editing \{[^}]*max-height/);
+});
+test('riser lines are colored by the switch they connect to, labelled with its code, with a legend; cable-type colors stay available',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
+  const colors=c.riserNodeColors(devices,links),palette=vm.runInContext('RISER_NODE_COLORS',c);
+  // 交換器依建築物、樓層（高樓層在前）、編號排序：SW-02（2F）第 1 色、CORE-SW01（1F）第 2 色。
+  assert.deepEqual(plain([...colors]),[['sw',palette[0]],['core',palette[1]]]);
+  const layout=c.riserLayout(devices,links),branch=layout.edges.find(e=>e.kind==='branch'),trunk=layout.edges.find(e=>e.kind==='trunk');
+  assert.equal(branch.color,palette[0]);assert.equal(trunk.color,palette[1]);assert.notEqual(branch.color,trunk.color);
+  assert.equal(branch.label,'→SW-02 網路線 CAT.6');assert.equal(layout.colorMode,'node');
+  // 昇位圖的標籤放在方框旁的空隙：群組線路在群組上方、節點之間的線路在起點節點下方，不被方框遮住。
+  const gbox=layout.boxes.get(branch.from),sbox=layout.boxes.get('sw');
+  assert.deepEqual(plain(branch.labelAt),[gbox.x+2,gbox.y-4]);assert.deepEqual(plain(trunk.labelAt),[sbox.x+2,sbox.y+sbox.h+11]);
+  assert.match(c.riserSvg(layout,{title:'土庫國小'}),new RegExp(`<text x="${gbox.x+2}" y="${gbox.y-4}" font-size="11"`));
+  // 篩選系統時同一台交換器顏色不變（顏色以全部線路計算）。
+  const filtered=c.riserLayout(devices,links.map(l=>l.id==='bb'?{...l,system:'網路系統'}:{...l,system:'監視系統'}),{system:'網路系統'});
+  assert.equal(filtered.edges.find(e=>e.kind==='trunk').color,palette[1]);
+  const svg=c.riserSvg(layout,{title:'土庫國小'});
+  assert.match(svg,/圖例（線路顏色＝連接的交換器，交換器方框左側為同色色條）/);
+  assert.match(svg,new RegExp(`<rect x="\\d+" y="\\d+" width="5" height="44" rx="2" fill="${palette[0]}"/>`),'switch box carries its color strip');
+  assert.match(svg,new RegExp(`stroke="${palette[0]}" stroke-width="3" /><text x="\\d+" y="\\d+" font-size="12" fill="#303b34">SW-02</text>`),'legend lists the switch');
+  assert.match(svg,/font-size="11" fill="#303b34">→SW-02 網路線 CAT\.6<\/text>/,'labels use the text color');
+  // 依線材類型：沿用原本的線材顏色與圖例，不加色條。
+  const byCable=c.riserSvg(c.riserLayout(devices,links,{colorMode:'cable'}),{title:'土庫國小'});
+  assert.match(byCable,/<text font-weight="700" fill="#303b34">圖例<\/text>/);assert(!byCable.includes('width="5" height="44"'));assert.match(byCable,/font-size="11" fill="#2f6fd6">網路線 CAT\.6<\/text>/);
+  // 交換器很多時圖例換行，圖面隨之加高，背景涵蓋整張圖。
+  const many=c.riserDevices([{content:'設備安裝',drawing_points:Array.from({length:30},(_,i)=>[{id:'s'+i,code:'SWITCH-'+String(i).padStart(2,'0'),type:'PoE 交換器',floor:'1F'},{id:'c'+i,code:'CAM'+i,type:'網路攝影機',floor:'1F'}]).flat()}]);
+  const wide=c.riserTopology(many,Array.from({length:30},(_,i)=>({id:'l'+i,from_equipment_id:'c'+i,to_equipment_id:'s'+i,cable_type:'網路線',status:'pending',quantity:1})));
+  const sheet=c.riserSvg({...wide,width:700},{title:'土庫國小'}),[,w,h]=sheet.match(/viewBox="0 0 (\d+) (\d+)"/).map(Number);
+  assert(h>wide.height,'legend rows add height');assert.match(sheet,new RegExp(`<rect width="${w}" height="${h}"`));
+  const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');
+  assert.match(ui,/<label>線路顏色<select data-riser-color>\$\{options\(RISER_COLOR_MODES,riserColorMode\)\}<\/select><\/label>/);
+  assert.match(ui,/colorMode:riserColorMode\}\):riserLayout\(devices,links,\{\.\.\.filters,expanded,overrides,colorMode:riserColorMode\}\)/);
+});
+test('riser line forms: fiber cores only for fiber, actual length kept, estimated length, via nodes, status and sub-items removed',()=>{
+  const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');
+  // 預估長度、經過節點、施工狀態、施工子項目不再出現在線路表單（子項目與狀態依施工規劃清冊與設備施工進度）。
+  for(const name of ['estimated_length','via','status','construction_item_ids'])assert(!new RegExp(`name="${name}"`).test(ui),`no ${name} field`);
+  assert(!/預估長度（公尺）<input/.test(ui));assert(!/經過節點（選填）/.test(ui));
+  assert.match(ui,/<label data-fiber-only \$\{cableType==='光纖'\?'':'hidden'\}>光纖芯數<input name="fiber_cores"/);
+  assert.equal(ui.match(/\$\{fiberCoresField\(/g).length,3,'batch, single and switch connection forms');
+  assert.equal(ui.match(/\$\{actualLengthField\(l\)\}/g).length,2,'single and switch connection forms');
+  assert.equal(ui.match(/fiber_cores:fiberCores\(form\)/g).length,3,'non-fiber lines save no cores');
+  assert.match(ui,/const cableType=event\.target\.closest\('\[name="cable_type"\]'\);if\(cableType\?\.form\)syncFiberFields\(cableType\.form\);/);
+  assert.match(ui,/施工子項目與施工狀態依施工規劃清冊與設備施工進度自動同步，不需在此填寫/);
+  // 修改線路：子項目與狀態依清冊與進度（riserLinkPayload 保留儲存的值再重新計算），經過節點與預估長度沿用原值。
+  assert.match(ui,/const link=riserLinkPayload\(l\|\|\{from_equipment_id:from,to_equipment_id:to,status:'pending'\},\{from_equipment_id:from,to_equipment_id:to,from_port:v\('from_port'\)/);
+  assert.match(ui,/cable_no:cableNo,actual_length:v\('actual_length'\)\},plans,devices\);/);
+  // 工程檢核的網路線長度只看實際長度。
+  const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
+  const long=[{...links[0],estimated_length:120},...links.slice(1)];assert(!c.riserChecks(devices,long).some(x=>x.title.startsWith('網路線長度')));
+  assert(c.riserChecks(devices,[{...links[0],actual_length:95},...links.slice(1)]).some(x=>x.title.startsWith('網路線長度')));
+});
+test('riser Excel export lets users pick columns; picked columns keep the list order',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js'),columns=vm.runInContext('RISER_LINK_COLUMNS',c);
+  assert(!columns.some(([,label])=>/經過節點|預估長度/.test(label)));
+  assert.deepEqual(plain(c.riserExportColumns(['note','from','to']).map(([key])=>key)),['from','to','note']);
+  assert.equal(c.riserExportColumns(null).length,columns.length);assert.equal(c.riserExportColumns(['bogus']).length,columns.length);
+  const plans=[{id:'p',content:'設備安裝',items:[],drawing_points:[{id:'c1',code:'CAM1'},{id:'sw',code:'SW1',type:'PoE 交換器'}]}],devices=c.riserDevices(plans);
+  const links=c.riserEffectiveLinks([{id:'l',from_equipment_id:'c1',to_equipment_id:'sw',cable_type:'光纖',fiber_cores:6,quantity:1,actual_length:12.5,status:'pending',note:'走廊'}],plans,devices);
+  assert.deepEqual(plain(c.riserLinkSheetRows(links,devices,plans,c.riserExportColumns(['note','fiber_cores','from','to']))),[['CAM1','SW1',6,'走廊']]);
+  const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');
+  assert.match(ui,/<legend>選擇要匯出的欄位<\/legend>\$\{RISER_LINK_COLUMNS\.map\(\(\[key,label\]\)=>`<label class="construction-item-check"><input type="checkbox" data-export-column value="\$\{key\}"/);
+  assert.match(ui,/data-riser-export="xlsx" \$\{chosen\.size\?'':'disabled'\}>匯出 Excel<\/button>/);
+  assert.match(ui,/if\(riserExportKeys&&!riserExportKeys\.length\)throw Error\('請至少勾選一個要匯出的欄位。'\);/);
 });
 test('roster adds devices from other main items with the same identity and details, skipping devices already listed',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
