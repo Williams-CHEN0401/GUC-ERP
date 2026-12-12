@@ -644,3 +644,24 @@ test('roster site sync selection: writable devices selected by default, unchecke
   const some=c.siteSyncSelection(rows,new Set(['cam20','cam22']));
   assert.deepEqual([...some.codes],['CAM21','SPK01']);assert.equal(some.insert,1);assert.equal(some.writable,3);
 });
+test('roster site sync: network cable number and cabinet come from the riser and only fill blanks',()=>{
+  const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
+  // 新增的設備寫入有值的欄位；補空白的設備只寫入 fields 列出的欄位（案場已填的網路線號不覆寫）。
+  const rows=[{code:'CAM10',action:'insert',network_cable_no:'CAM10',cabinet:'RK01'},{code:'CAM11',action:'insert',network_cable_no:'CAM11',cabinet:null},
+    {code:'CAM12',action:'fill',network_cable_no:'CAM12',cabinet:'RK01',fields:['cabinet']},{code:'SW03',action:'fill',network_cable_no:'SW03-1、SW03-2',cabinet:null,fields:['network_cable_no']},
+    {code:'CAM13',action:'unchanged',network_cable_no:'CAM13',cabinet:'RK01',fields:[]}];
+  const all=c.siteSyncSelection(rows,new Set());
+  assert.equal(all.cable,3);assert.equal(all.cabinet,2);
+  const some=c.siteSyncSelection(rows,new Set(['cam10','sw03']));
+  assert.equal(some.cable,1);assert.equal(some.cabinet,1);
+  const labels=vm.runInContext('SITE_SYNC_FIELDS',c);assert.equal(labels.network_cable_no,'網路線號');assert.equal(labels.cabinet,'機櫃');
+  // 資料庫：只取代同步函式（同參數、同權限），網路線號與機櫃只補空白，新增時一併寫入；不新增資料表或欄位。
+  const sql=readFileSync(new URL('../supabase/migrations/20261213100000_roster_site_sync_cable_cabinet.sql',import.meta.url),'utf8');
+  assert.match(sql,/CREATE OR REPLACE FUNCTION public\.sync_construction_roster_site_v1\(p_actor_user_id uuid, p_project_id uuid, p_payload jsonb\)/);
+  assert.match(sql,/SET search_path TO ''/);
+  assert.match(sql,/if btrim\(coalesce\(v_existing\.network_cable_no,''\)\)='' and d\.cable_no is not null then/);
+  assert.match(sql,/if btrim\(coalesce\(v_existing\.cabinet,''\)\)='' and d\.cabinet is not null then/);
+  assert.match(sql,/insert into public\.site_devices\([^)]*network_cable_no,cabinet,status/);
+  assert.match(sql,/grant execute on function public\.sync_construction_roster_site_v1\(uuid,uuid,jsonb\) to service_role;/);
+  assert.doesNotMatch(sql,/create table|alter table|drop /i);
+});

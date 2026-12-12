@@ -198,12 +198,15 @@ function rosterRenameProblem(plans,from,to){
 /* ---------- 同步到案場承攬系統（預覽確認後寫入，伺服器判斷權限與既有設備） ---------- */
 // 可寫入（新增或補空白欄位）的設備預設全選；使用者在選擇視窗取消勾選的編號記在 excluded（不分大小寫）。
 function siteSyncWritable(row){return row.action==='insert'||row.action==='fill';}
+// 會寫入的欄位：新增的設備寫入有值的欄位，補空白的設備只寫入案場承攬系統空白的欄位（fields）。
+function siteSyncWrites(row,field){return row.action==='insert'?!!row[field]:row.action==='fill'&&(row.fields||[]).includes(field);}
 function siteSyncSelection(rows,excluded){
   const chosen=(rows||[]).filter(r=>siteSyncWritable(r)&&!excluded.has(String(r.code).toLowerCase()));
-  return {rows:chosen,codes:chosen.map(r=>r.code),insert:chosen.filter(r=>r.action==='insert').length,fill:chosen.filter(r=>r.action==='fill').length,writable:(rows||[]).filter(siteSyncWritable).length};
+  return {rows:chosen,codes:chosen.map(r=>r.code),insert:chosen.filter(r=>r.action==='insert').length,fill:chosen.filter(r=>r.action==='fill').length,writable:(rows||[]).filter(siteSyncWritable).length,
+    cable:chosen.filter(r=>siteSyncWrites(r,'network_cable_no')).length,cabinet:chosen.filter(r=>siteSyncWrites(r,'cabinet')).length};
 }
 const SITE_SYNC_ACTIONS={insert:'新增',fill:'補空白欄位',unchanged:'已同步',skipped:'略過'};
-const SITE_SYNC_FIELDS={device_name:'名稱',device_model:'型號',notes:'備註',device_type:'設備種類',link:'建立關聯',device_no:'設備編號',equipment_type:'設備類型'};
+const SITE_SYNC_FIELDS={device_name:'名稱',device_model:'型號',notes:'備註',device_type:'設備種類',link:'建立關聯',device_no:'設備編號',equipment_type:'設備類型',network_cable_no:'網路線號',cabinet:'機櫃'};
 // 依設備類型建議承攬項目：沿用設備圖示的分類（攝影機→監控、喇叭→廣播、讀卡機→門禁…），只在此客戶有承攬的項目中挑選；
 // 同分類有多個承攬項目時，取名稱與設備類型有共同關鍵字者（例如「廣播喇叭」→「廣播系統」），仍無法判斷則留給使用者選擇。
 function siteSyncSuggestions(types,services,mapping){
@@ -402,7 +405,7 @@ async function openConstructionRoster(projectId){
   }
   function sitePanel(){
     return `<details class="roster-panel" data-panel="site-sync" ${openPanels.has('site-sync')?'open':''}><summary>同步到案場承攬系統</summary>
-      <p class="form-sync-hint">將本案全部施工主項目的設備（同編號視為同一台）同步到案場承攬系統的設備清單，免去重複建檔。案場承攬系統沒有的設備會新增為「已規劃」；已有的設備只補空白的名稱、型號與備註，不會覆寫案場承攬系統內已填寫的內容。IP、帳密、序號等細部資料請在案場承攬系統填寫。清冊刪除的設備不會刪除案場資料。</p>
+      <p class="form-sync-hint">將本案全部施工主項目的設備（同編號視為同一台）同步到案場承攬系統的設備清單，免去重複建檔。案場承攬系統沒有的設備會新增為「已規劃」；已有的設備只補空白的名稱、型號、備註、網路線號與機櫃，不會覆寫案場承攬系統內已填寫的內容。網路線號為昇位圖的線路編號（以這台設備為起點的線路）；機櫃為設備規格的「安裝機櫃」，攝影機等終端設備沒有指定時帶所接交換器的安裝機櫃。IP、帳密、序號等細部資料請在案場承攬系統填寫。清冊刪除的設備不會刪除案場資料。</p>
       <div data-site-sync>${siteSyncBody()}</div></details>`;
   }
   function siteSyncBody(){
@@ -420,6 +423,7 @@ async function openConstructionRoster(projectId){
       ${phone?'<p class="form-sync-hint">電話類設備在案場承攬系統使用電話系統的分機資料，請在案場承攬系統的電話設備管理建立。</p>':''}
       <p role="status">共 ${summary.total||0} 台：新增 ${summary.insert||0}、補空白欄位 ${summary.fill||0}、已同步 ${summary.unchanged||0}、略過 ${summary.skipped||0}。</p>
       <p data-site-sync-selected>已選擇同步 <b>${chosen.codes.length}</b>／${chosen.writable} 台（新增 ${chosen.insert}、補空白欄位 ${chosen.fill}）。</p>
+      <p class="form-sync-hint" data-site-sync-riser>依昇位圖帶入：網路線號 ${chosen.cable} 台、機櫃 ${chosen.cabinet} 台。可在「選擇要同步的設備」查看每台設備的值。</p>
       <div class="construction-plan-actions"><button type="button" class="outline" data-site-sync-pick ${data.rows?.length?'':'disabled'}>選擇要同步的設備</button><button type="button" class="primary" data-site-sync-confirm ${chosen.codes.length?'':'disabled'}>確認同步 ${chosen.codes.length} 台</button><button type="button" class="outline" data-site-sync-load>重新比對</button></div>`;
   }
   // 選擇要同步的設備：小視窗內可搜尋、依類型篩選、全選／取消目前列表；只有可新增或補空白的設備可以勾選。
@@ -436,12 +440,15 @@ async function openConstructionRoster(projectId){
     document.body.append(picker);picker.showModal();
     const search=picker.querySelector('[data-picker-search]'),type=picker.querySelector('[data-picker-type]'),writableOnly=picker.querySelector('[data-picker-writable]');
     const visible=()=>{const keyword=search.value.trim().toLowerCase();return (data.rows||[]).filter(r=>(!writableOnly.checked||siteSyncWritable(r))&&(type.value==='*'||(r.type||'')===type.value)
-      &&(!keyword||[r.code,r.name,r.type,r.model,r.location].some(v=>String(v||'').toLowerCase().includes(keyword))));};
+      &&(!keyword||[r.code,r.name,r.type,r.model,r.location,r.network_cable_no,r.cabinet].some(v=>String(v||'').toLowerCase().includes(keyword))));};
+    // 網路線號、機櫃：顯示依昇位圖的值；新增或補空白時會寫入的值加粗，案場已填寫（不覆寫）的值以一般字顯示。
+    const riserValue=(r,field)=>r[field]?(siteSyncWrites(r,field)?`<b>${esc(r[field])}</b>`:esc(r[field])):'—';
+    const filled=r=>r.action==='fill'&&r.fields?.length?`<small>補：${esc(r.fields.map(f=>SITE_SYNC_FIELDS[f]||f).join('、'))}</small>`:'';
     const draw=()=>{
       const rows=visible(),chosen=siteSyncSelection(data.rows,siteSync.excluded);
       picker.querySelector('[data-picker-count]').textContent=`已選 ${chosen.codes.length}／${chosen.writable} 台可同步設備；目前列表 ${rows.length} 台。`;
-      picker.querySelector('[data-picker-table]').innerHTML=`<table class="roster-table roster-preview"><thead><tr><th><span class="visually-hidden">選取</span></th><th>設備編號</th><th>名稱</th><th>類型／型號</th><th>建築物／區域</th><th>承攬項目</th><th>動作</th></tr></thead><tbody>${rows.map(r=>{const can=siteSyncWritable(r),on=can&&!siteSync.excluded.has(String(r.code).toLowerCase());
-        return `<tr class="${on?'is-selected':''}"><td data-label="選取"><input type="checkbox" data-picker-code="${esc(r.code)}" ${on?'checked':''} ${can?'':'disabled'} aria-label="選取 ${esc(r.code)}"></td><th scope="row" data-label="設備編號">${esc(r.code)}</th><td data-label="名稱">${esc(r.name||'')}</td><td data-label="類型／型號">${esc([r.type,r.model].filter(Boolean).join('／'))}</td><td data-label="建築物／區域">${esc(r.location||'')}</td><td data-label="承攬項目">${esc(byId.get(r.service_id)?.name||'')}</td><td data-label="動作">${SITE_SYNC_ACTIONS[r.action]||esc(r.action)}${r.reason?`<small>${esc(r.reason)}</small>`:''}</td></tr>`;}).join('')||'<tr><td colspan="7">沒有符合條件的設備。</td></tr>'}</tbody></table>`;
+      picker.querySelector('[data-picker-table]').innerHTML=`<table class="roster-table roster-preview"><thead><tr><th><span class="visually-hidden">選取</span></th><th>設備編號</th><th>名稱</th><th>類型／型號</th><th>建築物／區域</th><th>網路線號／機櫃</th><th>承攬項目</th><th>動作</th></tr></thead><tbody>${rows.map(r=>{const can=siteSyncWritable(r),on=can&&!siteSync.excluded.has(String(r.code).toLowerCase());
+        return `<tr class="${on?'is-selected':''}"><td data-label="選取"><input type="checkbox" data-picker-code="${esc(r.code)}" ${on?'checked':''} ${can?'':'disabled'} aria-label="選取 ${esc(r.code)}"></td><th scope="row" data-label="設備編號">${esc(r.code)}</th><td data-label="名稱">${esc(r.name||'')}</td><td data-label="類型／型號">${esc([r.type,r.model].filter(Boolean).join('／'))}</td><td data-label="建築物／區域">${esc(r.location||'')}</td><td data-label="網路線號／機櫃">${riserValue(r,'network_cable_no')}<small>機櫃 ${riserValue(r,'cabinet')}</small></td><td data-label="承攬項目">${esc(byId.get(r.service_id)?.name||'')}</td><td data-label="動作">${SITE_SYNC_ACTIONS[r.action]||esc(r.action)}${r.reason?`<small>${esc(r.reason)}</small>`:''}${filled(r)}</td></tr>`;}).join('')||'<tr><td colspan="8">沒有符合條件的設備。</td></tr>'}</tbody></table>`;
     };
     picker.addEventListener('input',event=>{if(event.target===search)draw();});
     picker.addEventListener('change',event=>{
