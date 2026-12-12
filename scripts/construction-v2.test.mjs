@@ -368,6 +368,26 @@ test('riser versions: icons embedded once, data fingerprint changes with links, 
   assert.notEqual(base,c.riserFingerprint(devices,links,new Map([['sw',{equipment_id:'sw',row_version:1}]]),null));assert.notEqual(base,c.riserFingerprint(devices,links,new Map(),1));
   const picked=c.riserPickDevices([...devices.values()],{type:'網路攝影機',floor:'2F',from:'CAM12',to:'CAM14'});assert.deepEqual(plain(picked.map(d=>d.code)),['CAM12','CAM13','CAM14']);
 });
+test('riser batch wiring: all types keeps terminals only; a switch type sets switch uplinks, skipping linked ones and loops',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js');
+  const sw=(id,floor)=>({id,code:id.toUpperCase(),type:'PoE 交換器',floor,building:'行政大樓'}),cam=n=>({id:'c'+n,code:'CAM'+n,type:'網路攝影機',location:'2F',building:'行政大樓'});
+  const devices=c.riserDevices([{content:'設備安裝',drawing_points:[{id:'core',code:'CORE',type:'網路交換器',floor:'1F',building:'行政大樓'},sw('sw02','2F'),sw('sw03','3F'),sw('sw04','3F'),sw('sw05','4F'),
+    {id:'rack',code:'RACK',type:'網路機櫃',floor:'1F',building:'行政大樓'},cam(10),cam(11),cam(12)]}]);
+  const link=(id,from,to)=>({id,from_equipment_id:from,to_equipment_id:to,status:'pending',quantity:1});
+  const links=[link('a','c10','sw02'),link('b','c11','sw02'),link('u','sw04','core'),link('d','sw05','sw03')];
+  const pick=options=>{const r=c.riserBatchSources(devices,links,options);return {list:plain(r.list.map(d=>d.code)),loops:plain(r.loops.map(d=>d.code))};};
+  assert.deepEqual(pick({target:'sw02'}),{list:['CAM12'],loops:[]},'all types: unlinked terminals only, as before');
+  assert.deepEqual(pick({type:'網路攝影機',target:'sw02'}),{list:['CAM12'],loops:[]});
+  assert.deepEqual(pick({type:'PoE 交換器',target:'core'}),{list:['SW02','SW03'],loops:[]},'switches without an uplink; SW04 (uplinked) and SW05 (has a link) skipped');
+  assert.deepEqual(pick({type:'PoE 交換器',target:'core',skipLinked:false}),{list:['SW02','SW03','SW04','SW05'],loops:[]});
+  assert.deepEqual(pick({type:'PoE 交換器',target:'sw05',skipLinked:false}),{list:['SW02','SW04'],loops:['SW03']},'SW05 is below SW03: connecting SW03 to SW05 would loop; the target itself is not a source');
+  assert.deepEqual(pick({type:'PoE 交換器',target:'core',via:'sw05'}),{list:['SW02'],loops:['SW03']},'via below the source also loops');
+  assert.deepEqual(pick({type:'PoE 交換器',target:'core',from:'SW03',to:'SW03'}),{list:['SW03'],loops:[]});
+  assert.deepEqual(pick({type:'網路機櫃',target:'core'}),{list:['RACK'],loops:[]});
+  const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');
+  assert.match(ui,/riserBatchSources\(devices,links,\{building:v\('building'\)[^}]*skipLinked:form\.elements\.skip_linked\.checked\}\)/,'batch form uses the shared source picker');
+  assert.match(ui,/list=batchTargets\(form\)\.list/);assert.match(ui,/會形成迴圈）/);assert.match(ui,/交換器之間也可批次設定/);
+});
 test('work log shows the code at reporting time after a rename; roster batch sets building and floor for the chosen devices',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
   const history=[{equipment_id:'e1',old_code:'CAM10',new_code:'CAM110',changed_at:'2026-11-30T03:00:00Z'},{equipment_id:'e1',old_code:'CAM110',new_code:'CAM210',changed_at:'2026-11-30T05:00:00Z'},{equipment_id:'e2',old_code:'X',new_code:'Y',changed_at:'2026-11-30T05:00:00Z'}];

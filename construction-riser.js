@@ -322,6 +322,18 @@ function riserPickDevices(list,{building='',type='',floor='',from='',to=''}={}){
   if(from||to){const range=new Set(equipmentCodeRange(out.map(d=>d.code),from||to,to||from));out=out.filter(d=>range.has(d.code));}
   return out.sort((a,b)=>naturalCompare(a.code,b.code));
 }
+// 批次設定配線目的地的起點設備：「全部類型」只挑終端設備（攝影機等）；選擇交換器等配線節點的類型時，也可一次設定這些節點的上聯
+// （例如各樓層交換器接到核心交換器）。目的地或經過節點在該節點下游的會形成迴圈，略過並列出（loops）。
+function riserBatchSources(devices,links,{building='',type='',floor='',from='',to='',target='',via='',skipLinked=true}={}){
+  const nodes=riserNodeIds(devices,links),linked=new Set((links||[]).map(l=>l.from_equipment_id));
+  const pool=[...devices.values()].filter(d=>(!nodes.has(d.id)||Boolean(type)&&(d.type||'未填類型')===type)&&(!skipLinked||!linked.has(d.id)));
+  const list=[],loops=[];
+  for(const d of riserPickDevices(pool,{building,type,floor,from,to}).filter(d=>d.id!==target&&d.id!==via)){
+    const down=nodes.has(d.id)?riserRelated(links||[],d.id).down:null;
+    (down&&(down.has(target)||Boolean(via)&&down.has(via))?loops:list).push(d);
+  }
+  return {list,loops};
+}
 // 手動版面：各元件（設備節點、群組）的位移，於線路計算前套用，線路隨之重畫。昇位圖與系統拓樸各自保存（拓樸以 topo: 為前綴）。
 function riserApplyOverrides(boxes,overrides,prefix=''){
   for(const box of boxes.values()){
@@ -760,9 +772,10 @@ async function openConstructionRiser(projectId){
         <label>線材類型<select name="cable_type">${options(CABLE_TYPES.map(t=>[t,t]),'網路線','待設定')}</select></label><label>線材規格<input name="cable_spec" maxlength="120" placeholder="例如 CAT.6，空白為待設定"></label>
         <label>所屬系統<input name="system" maxlength="80" placeholder="例如 監視系統"></label><label>自訂線路編號前綴（選填，留空依施工規劃清冊）<input name="prefix" maxlength="60" placeholder="例如 C2-"></label>
         <label>連接埠前綴（選填）<input name="port" maxlength="20" placeholder="例如 P，依序 P1、P2…"></label><label>光纖芯數（選填）<input name="fiber_cores" type="number" min="1" max="1000" step="1"></label>
-        <label class="span-all">施工子項目（選填，可複選；只用於起點設備沒有在施工規劃清冊指派子項目的線路，其餘自動依清冊）${itemSelect()}${itemsHint}</label><label class="construction-item-check span-all"><input type="checkbox" name="skip_linked" checked>略過已有線路的設備</label>
+        <label class="span-all">施工子項目（選填，可複選；只用於起點設備沒有在施工規劃清冊指派子項目的線路，其餘自動依清冊）${itemSelect()}${itemsHint}</label><label class="construction-item-check span-all"><input type="checkbox" name="skip_linked" checked>略過已有線路的設備（交換器等節點為已有上聯）</label>
         <output class="span-all" data-batch-count></output><div class="construction-plan-actions span-all"><button class="primary">建立線路</button></div></form>
-        <p class="form-sync-hint">例如：類型「網路攝影機」、樓層 2F、編號 CAM10～CAM20，目的地 SW-02、經過 RACK-02、網路線 CAT.6，會建立 11 條線路。線路編號依施工規劃清冊的設備編號（CAM10～CAM20），不需輸入；未填的規格、長度與連接埠會標示「待設定」，不會自動產生。已在施工規劃清冊填寫建築物的設備，也可在清冊用「依建築物自動配線」一次建立。</p></details>
+        <p class="form-sync-hint">例如：類型「網路攝影機」、樓層 2F、編號 CAM10～CAM20，目的地 SW-02、經過 RACK-02、網路線 CAT.6，會建立 11 條線路。線路編號依施工規劃清冊的設備編號（CAM10～CAM20），不需輸入；未填的規格、長度與連接埠會標示「待設定」，不會自動產生。已在施工規劃清冊填寫建築物的設備，也可在清冊用「依建築物自動配線」一次建立。</p>
+        <p class="form-sync-hint">交換器之間也可批次設定：設備類型選「PoE 交換器」等節點類型，例如編號 SW02～SW04、目的地 CORE-SW01、線材光纖，會建立 3 條上聯線路（系統拓樸依上聯分層）；目的地在其下游的交換器會略過，避免形成迴圈。「全部類型」只包含攝影機等終端設備。</p></details>
       <details class="roster-panel" ${l?'open':''}><summary>${l?'修改線路':'新增單條線路（例如樓層交換器至核心交換器）'}</summary><form class="roster-editor" data-link-form="single">
         <label>起點設備<select name="from_equipment_id" required>${deviceOptions(l?.from_equipment_id||'')}</select></label><label>起點連接埠<input name="from_port" maxlength="80" value="${esc(l?.from_port||'')}"></label>
         <label>終點設備<select name="to_equipment_id" required>${deviceOptions(l?.to_equipment_id||'')}</select></label><label>終點連接埠<input name="to_port" maxlength="80" value="${esc(l?.to_port||'')}"></label>
@@ -925,12 +938,13 @@ async function openConstructionRiser(projectId){
   const onFullscreen=()=>{if(!viewer.host)return;viewer.autoFit=true;requestAnimationFrame(()=>{if(viewer.host)drawingFit(viewer);});const b=viewer.host.querySelector('[data-riser-full]');if(b)b.textContent=isFullscreen()?'離開全螢幕':'全螢幕';};
   document.addEventListener('fullscreenchange',onFullscreen);
   function batchTargets(form){
-    const v=k=>form.elements.namedItem(k).value,nodes=riserNodeIds(devices,links),linked=new Set(links.map(l=>l.from_equipment_id));
-    const list=[...devices.values()].filter(d=>!nodes.has(d.id)&&(!form.elements.skip_linked.checked||!linked.has(d.id)));
-    return riserPickDevices(list,{building:v('building'),type:v('type'),floor:v('floor'),from:v('from'),to:v('to')}).filter(d=>d.id!==v('target')&&d.id!==v('via'));
+    const v=k=>form.elements.namedItem(k).value;
+    return riserBatchSources(devices,links,{building:v('building'),type:v('type'),floor:v('floor'),from:v('from'),to:v('to'),target:v('target'),via:v('via'),skipLinked:form.elements.skip_linked.checked});
   }
   function updateBatchCount(){const form=body.querySelector('[data-link-form="batch"]'),out=form?.querySelector('[data-batch-count]');if(!out)return;
-    try{const list=batchTargets(form);out.textContent=list.length?`將建立 ${list.length} 條線路：${riserGroupLabel(list.map(d=>d.code))}`:'沒有符合條件的設備。';out.dataset.count=list.length;}catch(error){out.textContent=error.message;out.dataset.count=0;}}
+    try{const {list,loops}=batchTargets(form);
+      out.textContent=(list.length?`將建立 ${list.length} 條線路：${riserGroupLabel(list.map(d=>d.code))}`:'沒有符合條件的設備。')+(loops.length?`（略過 ${loops.map(d=>d.code).sort(naturalCompare).join('、')}：目的地或經過節點在其下游，會形成迴圈）`:'');
+      out.dataset.count=list.length;}catch(error){out.textContent=error.message;out.dataset.count=0;}}
   const specTargets=form=>{const v=k=>form.elements.namedItem(k).value;return riserPickDevices([...devices.values()],{type:v('type'),floor:v('floor'),from:v('from'),to:v('to')});};
   function updateSpecBatchCount(){const form=body.querySelector('[data-spec-form="batch"]'),out=form?.querySelector('[data-spec-batch-count]');if(!out)return;
     try{const list=specTargets(form);out.textContent=list.length?`將更新 ${list.length} 台設備：${riserGroupLabel(list.map(d=>d.code))}`:'沒有符合條件的設備。';}catch(error){out.textContent=error.message;}}
@@ -1022,7 +1036,7 @@ async function openConstructionRiser(projectId){
     event.preventDefault();const form=event.target,v=k=>form.elements.namedItem(k)?.value.trim()??'';
     const chosenItems=()=>[...(form.elements.namedItem('construction_item_ids')?.selectedOptions||[])].map(o=>o.value);
     if(form.dataset.linkForm==='batch'){
-      let list;try{list=batchTargets(form);}catch(error){status.textContent=error.message;return;}
+      let list;try{list=batchTargets(form).list;}catch(error){status.textContent=error.message;return;}
       if(!list.length){status.textContent='沒有符合條件的設備。';return;}
       if(!confirm(`建立 ${list.length} 條線路到 ${code(v('target'))}？`))return;
       const prefix=v('prefix'),port=v('port'),start=links.filter(l=>prefix&&String(l.cable_no||'').startsWith(prefix)).length,items=chosenItems();
