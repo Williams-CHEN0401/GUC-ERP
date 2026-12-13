@@ -345,6 +345,22 @@ function riserApplyOverrides(boxes,overrides,prefix=''){
     box.x=Math.max(0,box.x+Number(o.dx||0));box.y=Math.max(60,box.y+Number(o.dy||0));box.moved=true;
   }
 }
+// 展開設備清單的群組會往下長高；手動調整過的版面中，原本緊貼在下方的方框會被蓋住。
+// 套用手動位移後檢查：與展開的群組水平重疊、位置較低且距離不足的方框往下移，被移動的方框再連帶推移它下方的方框（只影響畫面，不改存檔的版面）。
+function riserMakeRoom(boxes,gap=14){
+  const all=[...boxes.values()],active=new Set(all.filter(b=>b.open)),order=new Map(all.map((b,i)=>[b,i]));
+  // 較低的方框往下移；位置完全相同時依排列順序，避免兩個方框互相不推。
+  const below=(a,b)=>b.y>a.y||(b.y===a.y&&(b.x>a.x||(b.x===a.x&&order.get(b)>order.get(a))));
+  for(let pass=0;active.size&&pass<=all.length;pass++){
+    let moved=false;
+    for(const a of all)for(const b of all){
+      if(a===b||!below(a,b)||!(active.has(a)||active.has(b))||b.x>=a.x+a.w||b.x+b.w<=a.x)continue;
+      const need=a.y+a.h+gap-b.y;if(need<=0)continue;
+      b.y+=need;active.add(b);moved=true;
+    }
+    if(!moved)break;
+  }
+}
 function riserBounds(boxes,width,height){let w=width,h=height;for(const b of boxes.values()){w=Math.max(w,b.x+b.w+60);h=Math.max(h,b.y+b.h+120);}return [Math.ceil(w),Math.ceil(h)];}
 function riserSnap(value){return Math.round(value/RISER_SNAP)*RISER_SNAP;}
 // 儲存前整理版面：移除未移動與過長（資料庫上限 600 字）的鍵。
@@ -401,7 +417,7 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
     });
     y+=h;
   }
-  riserApplyOverrides(boxes,overrides);
+  riserApplyOverrides(boxes,overrides);riserMakeRoom(boxes);
   // 線路：終端群組 → 節點（同樓層水平，跨樓層經節點右側通道）；節點 ↔ 節點（左側骨幹通道，跨建築物經上方通道）。
   const edges=[],lane=new Map();
   for(const g of groups.values()){
@@ -474,7 +490,7 @@ function riserTopology(devices,links,{system='',expanded=new Set(),overrides={},
     boxes.set(id,g?{kind:'group',id,x,y:rowY[d],w,h,group:g,open}:{kind:'node',id,x,y:rowY[d],w,h,device:devices.get(id)});
   }
   if(unlinked.length){unlinked.sort(byCode);bands.push({floor:'尚未連線',y,h:NODE_H+GAP});boxes.set('unlinked:topology',{kind:'unlinked',id:'unlinked:topology',label:'尚未連線',x:LEFT,y:y+24,w:GROUP_W,h:NODE_H,devices:unlinked});y+=NODE_H+GAP;}
-  riserApplyOverrides(boxes,overrides,'topo:');
+  riserApplyOverrides(boxes,overrides,'topo:');riserMakeRoom(boxes);
   const ports=list=>{const p=[...new Set(list.filter(Boolean))].sort(naturalCompare);return p.length<=1?p[0]||'':`${p[0]}～${p.at(-1)}`;};
   const path=(a,b)=>{const cx=a.x+a.w/2,cy=a.y,px=b.x+b.w/2,py=b.y+b.h,mid=Math.round(py+(cy-py)/2);return Math.abs(cx-px)<1?[[cx,cy],[cx,mid],[px,py]]:[[cx,cy],[cx,mid],[px,mid],[px,py]];};
   const edges=[];

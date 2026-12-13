@@ -57,6 +57,7 @@ function viewFixture(href=`https://erp.test/?page=crm&tab=projects`){
  c.window={open:(url,target)=>{const tab={opener:'parent'};opened.push({url,target,tab});return c.blockPopups?null:tab;}};
  c.showToast=(message)=>toasts.push(message);
  c.document.title='GUC ERP｜施工規劃';
+ c.document.documentElement={classList:{set:new Set(),add(n){this.set.add(n);},remove(n){this.set.delete(n);},contains(n){return this.set.has(n);}}};
  c.state.projects=[{id:PROJECT,code:'P-001',name:'土庫國小'}];
  c.openConstructionRiser=async(id,options)=>{calls.push(['riser',id]);c.riserOptions=options;};
  const modal={classList:{set:new Set(),contains(name){return this.set.has(name);}},dataset:{}};
@@ -85,17 +86,23 @@ test('new tab opens the riser from the URL, titles the tab and clears the URL wh
  await c.applyConstructionReportLink('projects');
  assert.deepEqual(calls,[['riser',PROJECT]]);assert.equal(c.document.title,'昇位圖／線路｜P-001 土庫國小｜GUC ERP');
  assert.match(loc.search,/construction_view=riser/,'reload keeps reopening while the window is open');
+ assert.equal(c.document.documentElement.classList.contains('construction-view-tab'),true,'window fills the tab');
  await c.applyConstructionReportLink('projects');assert.equal(calls.length,1,'a second page switch does not open another window');
  c.riserOptions.onClose();
  assert.equal(c.document.title,'GUC ERP｜施工規劃');assert.equal(loc.search,'?page=projects');
+ assert.equal(c.document.documentElement.classList.contains('construction-view-tab'),false,'normal window size after closing');
+ const css=readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8');
+ assert.match(css,/html\.construction-view-tab \.matrix-import-dialog\.roster-v2\.riser-dialog \{ width:100%; max-width:100%; height:100%; max-height:100%; margin:0;/);
+ assert.match(css,/html\.construction-view-tab #simpleModal\[data-type="constructionDrawingModal"\] \.modal-card \{ width:100%; max-width:none; height:100%; max-height:100%; margin:0;/);
 });
 test('new tab opens the drawings from the URL and clears the URL when the drawing window closes',async()=>{
  const {c,calls,modal,loc}=viewFixture(`https://erp.test/?page=projects&construction_view=drawings&construction_view_project=${PROJECT}`);
  await c.applyConstructionReportLink('projects');
  assert.deepEqual(calls,[['drawings',PROJECT]]);assert.equal(c.document.title,'工程圖｜P-001 土庫國小｜GUC ERP');
  c.observerCallback();assert.match(loc.search,/construction_view=drawings/,'still open');
+ assert.equal(c.document.documentElement.classList.contains('construction-view-tab'),true);
  modal.classList.set.delete('open');c.observerCallback();
- assert.equal(c.document.title,'GUC ERP｜施工規劃');assert.equal(loc.search,'?page=projects');
+ assert.equal(c.document.title,'GUC ERP｜施工規劃');assert.equal(loc.search,'?page=projects');assert.equal(c.document.documentElement.classList.contains('construction-view-tab'),false);
  // 不正確的參數只移除，不開啟視窗；開啟失敗會提示並移除參數。
  const bad=viewFixture(`https://erp.test/?page=projects&construction_view=riser&construction_view_project=not-a-uuid`);
  await bad.c.applyConstructionReportLink('projects');assert.equal(bad.calls.length,0);assert.equal(bad.loc.search,'?page=projects');
