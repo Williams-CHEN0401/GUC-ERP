@@ -124,10 +124,12 @@ async function applyConstructionViewLink(params){
  if(!constructionViewValid(view,projectId)){clearConstructionViewUrl();return;}
  const project=byId(state.projects||[],projectId),previousTitle=document.title;
  constructionViewLinkOpen=true;
+ // 新分頁專門檢視圖面：視窗佔滿整個分頁（construction-monitor.css 的 html.construction-view-tab），關閉後恢復一般視窗。
+ document.documentElement?.classList.add('construction-view-tab');
  // 視窗下方顯示「施工規劃」清單，關閉視窗後回到開啟前的位置。
  const planningTab=document.querySelector('[data-project-tab="planning"]');if(planningTab&&!planningTab.hidden)planningTab.click();
  document.title=`${CONSTRUCTION_VIEWS[view]}｜${[project?.code,project?.name].filter(Boolean).join(' ')||'施工規劃'}｜GUC ERP`;
- const done=()=>{if(!constructionViewLinkOpen)return;constructionViewLinkOpen=false;document.title=previousTitle;clearConstructionViewUrl();};
+ const done=()=>{if(!constructionViewLinkOpen)return;constructionViewLinkOpen=false;document.title=previousTitle;document.documentElement?.classList.remove('construction-view-tab');clearConstructionViewUrl();};
  try{
   if(view==='riser')await openConstructionRiser(projectId,{onClose:done});
   else{await openProjectDrawings(projectId);watchConstructionDrawingClose(done);}

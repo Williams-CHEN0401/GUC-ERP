@@ -345,6 +345,24 @@ function riserApplyOverrides(boxes,overrides,prefix=''){
     box.x=Math.max(0,box.x+Number(o.dx||0));box.y=Math.max(60,box.y+Number(o.dy||0));box.moved=true;
   }
 }
+// 展開設備清單的群組會往下長高；手動調整過的版面中，原本緊貼在下方的方框會被蓋住。
+// 套用手動位移後檢查：與展開的群組水平重疊、位置較低且距離不足的方框往下移，被移動的方框再連帶推移它下方的方框（只影響畫面，不改存檔的版面）。
+// 展開的群組高度：標題兩行，設備清單每列 22（第一列基線在方框頂端下 64），最後一列下方留白，清單不會畫到方框外。
+function riserGroupHeight(count){return count*22+54;}
+function riserMakeRoom(boxes,gap=14){
+  const all=[...boxes.values()],active=new Set(all.filter(b=>b.open)),order=new Map(all.map((b,i)=>[b,i]));
+  // 較低的方框往下移；位置完全相同時依排列順序，避免兩個方框互相不推。
+  const below=(a,b)=>b.y>a.y||(b.y===a.y&&(b.x>a.x||(b.x===a.x&&order.get(b)>order.get(a))));
+  for(let pass=0;active.size&&pass<=all.length;pass++){
+    let moved=false;
+    for(const a of all)for(const b of all){
+      if(a===b||!below(a,b)||!(active.has(a)||active.has(b))||b.x>=a.x+a.w||b.x+b.w<=a.x)continue;
+      const need=a.y+a.h+gap-b.y;if(need<=0)continue;
+      b.y+=need;active.add(b);moved=true;
+    }
+    if(!moved)break;
+  }
+}
 function riserBounds(boxes,width,height){let w=width,h=height;for(const b of boxes.values()){w=Math.max(w,b.x+b.w+60);h=Math.max(h,b.y+b.h+120);}return [Math.ceil(w),Math.ceil(h)];}
 function riserSnap(value){return Math.round(value/RISER_SNAP)*RISER_SNAP;}
 // 儲存前整理版面：移除未移動與過長（資料庫上限 600 字）的鍵。
@@ -385,7 +403,7 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
     let rows=1;
     for(const b of buildings){
       const n=nodes.filter(x=>x.buildingLabel===b&&x.floorLabel===f).length;
-      const g=[...groups.values()].filter(x=>x.building===b&&x.floor===f).reduce((sum,x)=>sum+(expanded.has(x.key)?Math.ceil((x.devices.length*22+30)/ROW):1),0)+(unlinked.has(`${b}\u0000${f}`)?1:0);
+      const g=[...groups.values()].filter(x=>x.building===b&&x.floor===f).reduce((sum,x)=>sum+(expanded.has(x.key)?Math.ceil((riserGroupHeight(x.devices.length)+14)/ROW):1),0)+(unlinked.has(`${b}\u0000${f}`)?1:0);
       rows=Math.max(rows,n,g);
     }
     const h=rows*ROW+PAD*2;bands.push({floor:f,y,h});
@@ -393,7 +411,7 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
       const x0=bi*COL+60;let ny=y+PAD,gy=y+PAD;
       nodes.filter(x=>x.buildingLabel===b&&x.floorLabel===f).sort((p,q)=>naturalCompare(p.code,q.code)).forEach(n=>{boxes.set(n.id,{kind:'node',id:n.id,x:x0+30,y:ny,w:NODE_W,h:NODE_H,device:n});ny+=ROW;});
       [...groups.values()].filter(g=>g.building===b&&g.floor===f).sort((p,q)=>naturalCompare(p.devices[0].code,q.devices[0].code)).forEach(g=>{
-        const open=expanded.has(g.key),h2=open?g.devices.length*22+30:NODE_H;
+        const open=expanded.has(g.key),h2=open?riserGroupHeight(g.devices.length):NODE_H;
         boxes.set(g.key,{kind:'group',id:g.key,x:x0+COL-GROUP_W-40,y:gy,w:GROUP_W,h:h2,group:g,open});gy+=open?Math.ceil((h2+14)/ROW)*ROW:ROW;
       });
       const pending=unlinked.get(`${b}\u0000${f}`);
@@ -401,7 +419,7 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
     });
     y+=h;
   }
-  riserApplyOverrides(boxes,overrides);
+  riserApplyOverrides(boxes,overrides);riserMakeRoom(boxes);
   // 線路：終端群組 → 節點（同樓層水平，跨樓層經節點右側通道）；節點 ↔ 節點（左側骨幹通道，跨建築物經上方通道）。
   const edges=[],lane=new Map();
   for(const g of groups.values()){
@@ -463,7 +481,7 @@ function riserTopology(devices,links,{system='',expanded=new Set(),overrides={},
   for(const n of nodes)if(!parent.has(n.id)&&!seen.has(n.id))place(n.id,0);
   for(const n of nodes)if(!seen.has(n.id))place(n.id,0);
   for(const g of groups.values())if(!seen.has(g.key))place(g.key,0);
-  const sizeOf=id=>{const g=groups.get(id);if(!g)return [NODE_W,NODE_H,false];const open=expanded.has(id);return [GROUP_W,open?g.devices.length*22+30:NODE_H,open];};
+  const sizeOf=id=>{const g=groups.get(id);if(!g)return [NODE_W,NODE_H,false];const open=expanded.has(id);return [GROUP_W,open?riserGroupHeight(g.devices.length):NODE_H,open];};
   const depthMax=Math.max(0,...level.values()),rowH=Array.from({length:depthMax+1},()=>NODE_H);
   for(const [id,d] of level)rowH[d]=Math.max(rowH[d],sizeOf(id)[1]);
   const bands=[],rowY=[];let y=TOP;
@@ -474,7 +492,7 @@ function riserTopology(devices,links,{system='',expanded=new Set(),overrides={},
     boxes.set(id,g?{kind:'group',id,x,y:rowY[d],w,h,group:g,open}:{kind:'node',id,x,y:rowY[d],w,h,device:devices.get(id)});
   }
   if(unlinked.length){unlinked.sort(byCode);bands.push({floor:'尚未連線',y,h:NODE_H+GAP});boxes.set('unlinked:topology',{kind:'unlinked',id:'unlinked:topology',label:'尚未連線',x:LEFT,y:y+24,w:GROUP_W,h:NODE_H,devices:unlinked});y+=NODE_H+GAP;}
-  riserApplyOverrides(boxes,overrides,'topo:');
+  riserApplyOverrides(boxes,overrides,'topo:');riserMakeRoom(boxes);
   const ports=list=>{const p=[...new Set(list.filter(Boolean))].sort(naturalCompare);return p.length<=1?p[0]||'':`${p[0]}～${p.at(-1)}`;};
   const path=(a,b)=>{const cx=a.x+a.w/2,cy=a.y,px=b.x+b.w/2,py=b.y+b.h,mid=Math.round(py+(cy-py)/2);return Math.abs(cx-px)<1?[[cx,cy],[cx,mid],[px,py]]:[[cx,cy],[cx,mid],[px,mid],[px,py]];};
   const edges=[];

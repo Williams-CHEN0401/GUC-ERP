@@ -299,6 +299,37 @@ test('riser manual layout: moved boxes keep snapped offsets, lines are redrawn f
   // 拓樸的手動位移以 topo: 為前綴，不影響昇位圖。
   assert.equal(c.riserLayout(devices,links,{overrides:{'topo:sw':{dx:400,dy:0}}}).boxes.get('sw').x,auto.boxes.get('sw').x);
 });
+test('expanded device list pushes boxes below it down instead of covering them (manual layout too); collapsed layout unchanged',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js');
+  const cam=(n,id)=>({id,code:'CAM'+n,type:'網路攝影機',location:'2F',building:'行政大樓'});
+  const pts=[{id:'sw',code:'SW-02',type:'PoE 交換器',floor:'2F',building:'行政大樓'},cam(10,'b1'),cam(11,'b2'),...[20,21,22,23,24].map(n=>cam(n,'a'+n)),cam(40,'c1'),cam(41,'c2')];
+  const devices=c.riserDevices([{content:'設備安裝',drawing_points:pts}]);
+  const link=(from,cable)=>({id:'l-'+from,from_equipment_id:from,to_equipment_id:'sw',cable_type:cable,status:'pending',quantity:1});
+  const links=[link('b1','網路線'),link('b2','網路線'),...[20,21,22,23,24].map(n=>link('a'+n,'光纖')),link('c1','同軸線'),link('c2','同軸線')];
+  const keyOf=(layout,code)=>[...layout.groups.values()].find(g=>g.devices.some(d=>d.code===code)).key;
+  const auto=c.riserLayout(devices,links),A=keyOf(auto,'CAM20'),B=keyOf(auto,'CAM10'),C=keyOf(auto,'CAM40'),y0=auto.boxes.get(B).y;
+  assert.deepEqual([auto.boxes.get(B).y,auto.boxes.get(A).y,auto.boxes.get(C).y],[y0,y0+64,y0+128],'auto order B, A, C');
+  // 手動版面：A 移到最上面、B 緊接在下方、C 再下一格（與正式站的情況相同：展開 A 後原本會蓋住 B）。
+  const overrides={[A]:{dx:0,dy:-64},[B]:{dx:0,dy:64},[C]:{dx:0,dy:0}};
+  const collapsed=c.riserLayout(devices,links,{overrides});
+  assert.deepEqual([collapsed.boxes.get(A).y,collapsed.boxes.get(B).y,collapsed.boxes.get(C).y],[y0,y0+64,y0+128],'collapsed manual layout is not changed');
+  const open=c.riserLayout(devices,links,{overrides,expanded:new Set([A])}),a=open.boxes.get(A),b=open.boxes.get(B),cc=open.boxes.get(C);
+  assert.equal(a.h,5*22+54);assert.equal(a.y,y0,'expanded group stays where it was placed');
+  // 最後一列設備的基線（方框頂端下 64＋22×(n−1)）在方框內，並留有下緣空白。
+  assert(a.y+64+4*22+8<=a.y+a.h,'last row is drawn inside the expanded box');
+  const svgOpen=c.riserSvg(open,{title:'t'}),lastRowY=Math.max(...[...svgOpen.matchAll(/<text data-riser-device="a\d+" x="[\d.]+" y="([\d.]+)"/g)].map(m=>+m[1]));
+  assert.equal(lastRowY,a.y+64+4*22);assert(lastRowY+8<=a.y+a.h);
+  assert.equal(b.y,a.y+a.h+14,'box below is pushed clear of the expanded list');
+  assert(cc.y>=b.y+b.h+14,'pushed box pushes the next one down too');
+  assert.deepEqual(plain(open.edges.find(e=>e.from===B).points[0]),[b.x,b.y+25],'line follows the pushed box');
+  assert(open.height>=cc.y+cc.h+120,'canvas grows');
+  // 不相鄰（水平不重疊）的方框不受影響；完全重疊的方框也會分開。
+  const boxes=new Map([['g',{id:'g',x:0,y:100,w:230,h:140,open:true}],['n',{id:'n',x:300,y:120,w:180,h:50}],['p',{id:'p',x:0,y:150,w:230,h:50}],['q',{id:'q',x:0,y:150,w:230,h:50}]]);
+  c.riserMakeRoom(boxes);
+  assert.equal(boxes.get('n').y,120);assert.equal(boxes.get('p').y,254);assert.equal(boxes.get('q').y,318);
+  const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');
+  assert.match(ui,/riserApplyOverrides\(boxes,overrides\);riserMakeRoom\(boxes\);/);assert.match(ui,/riserApplyOverrides\(boxes,overrides,'topo:'\);riserMakeRoom\(boxes\);/);
+});
 test('system topology: core on top, switch below, cameras grouped under the switch with port ranges, unlinked devices listed',()=>{
   const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
   const t=c.riserTopology(devices,links),core=t.boxes.get('core'),sw=t.boxes.get('sw'),group=[...t.groups.values()][0],g=t.boxes.get(group.key);
