@@ -90,7 +90,7 @@ function applyPermissionUI(){
  const scoped=state.currentUser?.project_scoped;
  if(scoped)document.querySelectorAll('[data-work-log-pickup],[data-work-log-attachment]').forEach(el=>el.hidden=true);
  const aliasAllowed=['inventory','purchases','pickups'].some(module=>canModule(module));document.querySelectorAll('#transactions [data-tab="aliases"],#itemAliasesPane').forEach(el=>el.hidden=!aliasAllowed);
- for(const [scope,tabs] of Object.entries({transactions:{pickups:'pickups',receipts:'purchases','supplier-returns':'purchases',returns:'purchases'},crm:{customers:'customers',suppliers:'suppliers'}})){
+ for(const [scope,tabs] of Object.entries({transactions:{pickups:'pickups',tools:'pickups',receipts:'purchases','supplier-returns':'purchases',returns:'purchases'},crm:{customers:'customers',suppliers:'suppliers'}})){
   const section=document.querySelector(`.page[data-page="${scope}"]`);if(!section)continue;
   for(const [tab,module]of Object.entries(tabs)){section.querySelectorAll(`[data-tab="${tab}"]`).forEach(el=>el.hidden=!canModule(module));section.querySelectorAll(`[data-pane="${tab}"]`).forEach(el=>el.hidden=!canModule(module));}
   const active=section.querySelector('.section-tabs [data-tab].active');if(active?.hidden)section.querySelector('.section-tabs [data-tab]:not([hidden])')?.click();

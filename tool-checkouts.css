@@ -1,0 +1,55 @@
+/* 工具領用單：沿用案場餘料入庫的對話框與清單樣式。 */
+#toolCheckoutPane [hidden],.tool-modal [hidden]{display:none!important}
+#toolCheckoutPane .tool-view-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+#toolCheckoutPane .tool-view-tabs button{border:1px solid var(--line);border-radius:999px;background:var(--surface,#fffefa);padding:8px 16px;color:var(--ink);font:inherit;min-height:40px;cursor:pointer}
+#toolCheckoutPane .tool-view-tabs button.active{background:var(--green-800,#3f5b45);border-color:var(--green-800,#3f5b45);color:#fff}
+#toolCheckoutPane [data-tool-message]:empty{display:none}#toolCheckoutPane .tool-error{color:var(--danger,#8b382d)}
+#toolCheckoutPane .filterbar{flex-wrap:wrap}#toolCheckoutPane .filterbar label{min-width:140px;flex:1}
+#toolCheckoutPane .table-card{overflow:auto;max-width:100%}#toolCheckoutPane table{min-width:960px}
+#toolCheckoutPane :is(th,td):nth-child(1),#toolCheckoutPane :is(th,td):nth-child(2){white-space:nowrap}
+#toolCheckoutPane .tool-summary{min-width:180px;max-width:360px}
+#toolCheckoutTable td:nth-child(3){min-width:96px}#toolCheckoutTable td:nth-child(4){min-width:120px}#toolCheckoutTable td:nth-child(7){min-width:96px}
+#toolCheckoutPane td.actions{white-space:nowrap}
+#toolCheckoutPane .tool-where{min-width:180px}#toolCheckoutPane .tool-where span{display:block;overflow-wrap:anywhere}#toolCheckoutPane .tool-where span+span{margin-top:4px}
+#toolCheckoutPane .tool-status{display:inline-block;white-space:nowrap;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700}
+#toolTable td:is(:nth-child(3),:nth-child(5),:nth-child(6),:nth-child(8)){white-space:nowrap}
+/* 較窄的桌面（≤1366px）：操作鈕與序號可換行，避免表格橫向捲動。須放在上方規則之後。 */
+@media(max-width:1366px){#toolCheckoutPane td.actions{white-space:normal;min-width:96px}#toolTable td:nth-child(5){white-space:normal}#toolCheckoutPane .tool-where{min-width:150px}}
+#toolCheckoutPane .tool-status-inactive{background:var(--canvas,#f4f3ea);color:var(--muted)}
+#toolCheckoutPane .tool-status-open{background:#fdf1dc;color:#8a5a12}#toolCheckoutPane .tool-status-partial{background:#e6eef7;color:#2f557d}#toolCheckoutPane .tool-status-returned{background:#e7ecdd;color:var(--green-800,#3f5b45)}
+#toolCheckoutPane .pagination{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}
+#toolCheckoutPane .pagination button{border:1px solid var(--line);border-radius:7px;background:var(--surface,#fffefa);padding:9px 14px;color:var(--ink)}#toolCheckoutPane .pagination button:disabled{opacity:.5;cursor:default}
+
+.tool-modal{width:min(980px,calc(100% - 30px));max-height:calc(100dvh - 30px);margin:auto;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--surface,#fffefa);color:var(--ink);overflow:hidden}
+.tool-modal.tool-modal-small{width:min(640px,calc(100% - 30px))}
+.tool-modal[open]{display:flex;flex-direction:column}.tool-modal::backdrop{background:#303b3480}
+.tool-modal .modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.tool-modal h2{margin:0;font-family:var(--interface-display);font-size:22px;font-weight:400}
+.tool-modal .modal-head p{margin:8px 0 0;color:var(--muted)}.tool-modal [data-tool-close]{border:0;background:transparent;color:var(--muted);font-size:24px;min-width:40px;min-height:40px}
+.tool-modal form{padding:18px 22px 20px;overflow:auto;overscroll-behavior:contain;min-height:0}
+.tool-modal fieldset{display:grid;gap:18px;border:0;padding:0;margin:0;min-width:0}
+.tool-modal .tool-form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.tool-modal label{display:grid;gap:6px;min-width:0}.tool-modal small{color:var(--muted);font-weight:400}
+.tool-modal :is(input:not([type=checkbox]),select,textarea){width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--surface,#fffefa);padding:11px 12px;color:var(--ink);font:inherit;min-height:44px}
+.tool-modal :is(input,select,textarea):focus{outline:0;border-color:#849573;box-shadow:0 0 0 3px #e7ecdd}
+.tool-modal input[readonly]{background:var(--canvas,#f4f3ea)}.tool-modal textarea{min-height:88px;resize:vertical}
+.tool-modal .tool-check{display:flex;align-items:center;gap:8px;align-self:end;min-height:44px}.tool-modal .tool-check input{width:18px;height:18px}
+.tool-modal .tool-borrower-chosen{margin:0 0 10px;color:var(--ink)}
+.tool-modal .tool-borrower-list{display:flex;flex-wrap:wrap;gap:8px;max-height:220px;overflow:auto;margin-top:10px}
+.tool-modal label.tool-borrower{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;cursor:pointer;background:var(--surface,#fffefa)}
+.tool-modal label.tool-borrower:has(input:checked){background:#e7ecdd;border-color:#849573}
+.tool-modal .tool-empty{margin:0;color:var(--muted)}
+/* 欄位標題對齊頂端；序號與刪除鈕對齊輸入框（標題列高度＋間距）。 */
+#toolCheckoutForm .tool-line{grid-template-columns:28px minmax(0,2fr) 90px 160px minmax(0,1fr) 70px;gap:9px;align-items:start}
+#toolCheckoutForm .tool-line>.batch-sequence{align-self:start;margin-top:43px}#toolCheckoutForm .tool-line>[data-tool-line-remove]{margin-top:35px}
+#toolCheckoutForm .tool-line label{display:grid;gap:6px}#toolCheckoutForm .tool-line small{min-height:1em}
+.tool-modal .tool-history{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}.tool-modal .tool-history h3{margin:0 0 8px;font-size:16px}
+.tool-modal .tool-history-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}.tool-modal .tool-history-list li{border-bottom:1px solid var(--line);padding-bottom:6px;overflow-wrap:anywhere}
+.tool-modal [data-tool-form-message]{color:var(--danger,#8b382d)}
+.tool-modal .form-submit{position:sticky;bottom:-20px;display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin:0;background:var(--surface,#fffefa);border-top:1px solid var(--line);padding:14px 0 2px}
+@media(max-width:780px){
+ .tool-modal,.tool-modal.tool-modal-small{width:calc(100% - 18px);max-height:calc(100dvh - 18px)}.tool-modal form{padding:15px 16px 16px}
+ .tool-modal .tool-form-grid,#toolCheckoutForm .tool-line{grid-template-columns:1fr}
+ #toolCheckoutForm .tool-line>:is(.batch-sequence,[data-tool-line-remove]){margin-top:0}#toolCheckoutForm .tool-line>.batch-sequence{align-self:center}
+ .tool-modal .form-submit{bottom:-16px}.tool-modal .form-submit button{width:100%}
+}
