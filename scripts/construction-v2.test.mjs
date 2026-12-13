@@ -314,7 +314,11 @@ test('expanded device list pushes boxes below it down instead of covering them (
   const collapsed=c.riserLayout(devices,links,{overrides});
   assert.deepEqual([collapsed.boxes.get(A).y,collapsed.boxes.get(B).y,collapsed.boxes.get(C).y],[y0,y0+64,y0+128],'collapsed manual layout is not changed');
   const open=c.riserLayout(devices,links,{overrides,expanded:new Set([A])}),a=open.boxes.get(A),b=open.boxes.get(B),cc=open.boxes.get(C);
-  assert.equal(a.h,5*22+30);assert.equal(a.y,y0,'expanded group stays where it was placed');
+  assert.equal(a.h,5*22+54);assert.equal(a.y,y0,'expanded group stays where it was placed');
+  // 最後一列設備的基線（方框頂端下 64＋22×(n−1)）在方框內，並留有下緣空白。
+  assert(a.y+64+4*22+8<=a.y+a.h,'last row is drawn inside the expanded box');
+  const svgOpen=c.riserSvg(open,{title:'t'}),lastRowY=Math.max(...[...svgOpen.matchAll(/<text data-riser-device="a\d+" x="[\d.]+" y="([\d.]+)"/g)].map(m=>+m[1]));
+  assert.equal(lastRowY,a.y+64+4*22);assert(lastRowY+8<=a.y+a.h);
   assert.equal(b.y,a.y+a.h+14,'box below is pushed clear of the expanded list');
   assert(cc.y>=b.y+b.h+14,'pushed box pushes the next one down too');
   assert.deepEqual(plain(open.edges.find(e=>e.from===B).points[0]),[b.x,b.y+25],'line follows the pushed box');

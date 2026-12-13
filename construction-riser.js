@@ -347,6 +347,8 @@ function riserApplyOverrides(boxes,overrides,prefix=''){
 }
 // 展開設備清單的群組會往下長高；手動調整過的版面中，原本緊貼在下方的方框會被蓋住。
 // 套用手動位移後檢查：與展開的群組水平重疊、位置較低且距離不足的方框往下移，被移動的方框再連帶推移它下方的方框（只影響畫面，不改存檔的版面）。
+// 展開的群組高度：標題兩行，設備清單每列 22（第一列基線在方框頂端下 64），最後一列下方留白，清單不會畫到方框外。
+function riserGroupHeight(count){return count*22+54;}
 function riserMakeRoom(boxes,gap=14){
   const all=[...boxes.values()],active=new Set(all.filter(b=>b.open)),order=new Map(all.map((b,i)=>[b,i]));
   // 較低的方框往下移；位置完全相同時依排列順序，避免兩個方框互相不推。
@@ -401,7 +403,7 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
     let rows=1;
     for(const b of buildings){
       const n=nodes.filter(x=>x.buildingLabel===b&&x.floorLabel===f).length;
-      const g=[...groups.values()].filter(x=>x.building===b&&x.floor===f).reduce((sum,x)=>sum+(expanded.has(x.key)?Math.ceil((x.devices.length*22+30)/ROW):1),0)+(unlinked.has(`${b}\u0000${f}`)?1:0);
+      const g=[...groups.values()].filter(x=>x.building===b&&x.floor===f).reduce((sum,x)=>sum+(expanded.has(x.key)?Math.ceil((riserGroupHeight(x.devices.length)+14)/ROW):1),0)+(unlinked.has(`${b}\u0000${f}`)?1:0);
       rows=Math.max(rows,n,g);
     }
     const h=rows*ROW+PAD*2;bands.push({floor:f,y,h});
@@ -409,7 +411,7 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
       const x0=bi*COL+60;let ny=y+PAD,gy=y+PAD;
       nodes.filter(x=>x.buildingLabel===b&&x.floorLabel===f).sort((p,q)=>naturalCompare(p.code,q.code)).forEach(n=>{boxes.set(n.id,{kind:'node',id:n.id,x:x0+30,y:ny,w:NODE_W,h:NODE_H,device:n});ny+=ROW;});
       [...groups.values()].filter(g=>g.building===b&&g.floor===f).sort((p,q)=>naturalCompare(p.devices[0].code,q.devices[0].code)).forEach(g=>{
-        const open=expanded.has(g.key),h2=open?g.devices.length*22+30:NODE_H;
+        const open=expanded.has(g.key),h2=open?riserGroupHeight(g.devices.length):NODE_H;
         boxes.set(g.key,{kind:'group',id:g.key,x:x0+COL-GROUP_W-40,y:gy,w:GROUP_W,h:h2,group:g,open});gy+=open?Math.ceil((h2+14)/ROW)*ROW:ROW;
       });
       const pending=unlinked.get(`${b}\u0000${f}`);
@@ -479,7 +481,7 @@ function riserTopology(devices,links,{system='',expanded=new Set(),overrides={},
   for(const n of nodes)if(!parent.has(n.id)&&!seen.has(n.id))place(n.id,0);
   for(const n of nodes)if(!seen.has(n.id))place(n.id,0);
   for(const g of groups.values())if(!seen.has(g.key))place(g.key,0);
-  const sizeOf=id=>{const g=groups.get(id);if(!g)return [NODE_W,NODE_H,false];const open=expanded.has(id);return [GROUP_W,open?g.devices.length*22+30:NODE_H,open];};
+  const sizeOf=id=>{const g=groups.get(id);if(!g)return [NODE_W,NODE_H,false];const open=expanded.has(id);return [GROUP_W,open?riserGroupHeight(g.devices.length):NODE_H,open];};
   const depthMax=Math.max(0,...level.values()),rowH=Array.from({length:depthMax+1},()=>NODE_H);
   for(const [id,d] of level)rowH[d]=Math.max(rowH[d],sizeOf(id)[1]);
   const bands=[],rowY=[];let y=TOP;
