@@ -184,6 +184,11 @@
 /* 施工規劃清冊：沿用網站對話框（modal-card）的標題列、底色與間距；內容區捲動，標題與狀態列固定。 */
 .matrix-import-dialog.roster-v2 { width:min(80rem,calc(100vw - 24px)); height:min(92dvh,62rem); max-height:calc(100dvh - 24px); padding:0; overflow:hidden; display:flex; flex-direction:column; border:0; border-radius:10px; background:var(--surface,#fffdf7); box-shadow:0 24px 80px #303b3433; }
 .roster-v2:not([open]) { display:none; }
+/* 新分頁開啟的工程圖、昇位圖／線路（construction-plan-ui.js 加上 html.construction-view-tab）：視窗佔滿整個分頁，兩側與上下不留邊；
+   背後的頁面不捲動，避免出現第二條捲軸。以 100% 計算寬度（固定定位的視窗以可視區域為準，不含捲軸寬度）。 */
+html.construction-view-tab { overflow:hidden; }
+html.construction-view-tab .matrix-import-dialog.roster-v2.riser-dialog { width:100%; max-width:100%; height:100%; max-height:100%; margin:0; border-radius:0; box-shadow:none; }
+html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .modal-card { width:100%; max-width:none; height:100%; max-height:100%; margin:0; border-radius:0; box-shadow:none; }
 /* 選擇要同步的設備：疊在清冊視窗上的較小視窗，手機版與清冊相同改為全螢幕（見下方 650px 規則）。 */
 .matrix-import-dialog.roster-site-picker { width:min(60rem,calc(100vw - 48px)); height:min(84dvh,52rem); }
 /* 弱電工程昇位圖／系統拓樸：檢視區沿用工程圖（.drawing-viewport／.drawing-stage／.drawing-zoom-controls），
