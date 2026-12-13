@@ -47,6 +47,63 @@ test('new plan logs use today and inherit project without prefilled notes or rep
  vm.runInContext('activeConstructionLogPlanId="plan"',c);
  assert.deepEqual(JSON.parse(JSON.stringify(c.constructionLogDefaults())),{projectId:'P',log_date:'2026-11-13',work_type:'工程施工',status:'in_progress',pending_content:'',completed_content:'',summary:'',workerIds:[],subcontractor_count:0});
 });
+const PROJECT='16e2fa0f-55bc-405f-9b24-7b4e33379a3a';
+function viewFixture(href=`https://erp.test/?page=crm&tab=projects`){
+ const c=fixture(),opened=[],toasts=[],calls=[];
+ const loc=new URL(href);
+ c.location={get href(){return loc.href;},get search(){return loc.search;}};
+ c.URL=URL;c.URLSearchParams=URLSearchParams;
+ c.history={replaceState:(_s,_t,url)=>{const next=new URL(url,loc.href);loc.search=next.search;loc.hash='';}};
+ c.window={open:(url,target)=>{const tab={opener:'parent'};opened.push({url,target,tab});return c.blockPopups?null:tab;}};
+ c.showToast=(message)=>toasts.push(message);
+ c.document.title='GUC ERP｜施工規劃';
+ c.state.projects=[{id:PROJECT,code:'P-001',name:'土庫國小'}];
+ c.openConstructionRiser=async(id,options)=>{calls.push(['riser',id]);c.riserOptions=options;};
+ const modal={classList:{set:new Set(),contains(name){return this.set.has(name);}},dataset:{}};
+ c.document.querySelector=selector=>selector==='#simpleModal'?modal:null;
+ c.openProjectDrawings=async id=>{calls.push(['drawings',id]);modal.classList.set.add('open');modal.dataset.type='constructionDrawingModal';};
+ c.MutationObserver=class{constructor(callback){c.observerCallback=callback;}observe(){}disconnect(){c.observerCallback=null;}};
+ return {c,opened,toasts,calls,modal,loc};
+}
+test('drawings and riser open in a new browser tab that reopens the view from the URL',()=>{
+ const {c,opened,toasts}=viewFixture();c.PREVIEW_MODE=false;
+ assert.equal(c.openConstructionView('riser',PROJECT),true);
+ assert.equal(opened[0].url,`/?page=projects&construction_view=riser&construction_view_project=${PROJECT}`);
+ assert.equal(opened[0].target,'_blank');assert.equal(opened[0].tab.opener,null);
+ assert.equal(c.openConstructionView('drawings',PROJECT),true);assert.match(opened[1].url,/construction_view=drawings/);
+ // 無效的圖面或專案、預覽模式、瀏覽器封鎖新分頁：回傳 false，由呼叫端在目前頁面開啟。
+ assert.equal(c.openConstructionView('roster',PROJECT),false);assert.equal(c.openConstructionView('riser','x'),false);assert.equal(opened.length,2);
+ c.PREVIEW_MODE=true;assert.equal(c.openConstructionView('riser',PROJECT),false);assert.equal(opened.length,2);
+ c.PREVIEW_MODE=false;c.blockPopups=true;assert.equal(c.openConstructionView('riser',PROJECT),false);assert.match(toasts[0],/改在目前頁面開啟/);
+ const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8'),drawings=readFileSync(new URL('../construction-drawings.js',import.meta.url),'utf8');
+ assert.match(ui,/openConstructionView\('riser',button\.dataset\.openRiser\)\)return;\s*openConstructionRiser\(button\.dataset\.openRiser\)/);
+ assert.match(drawings,/openConstructionView\('drawings',target\.dataset\.projectDrawings\)\) return;/);
+ assert.match(ui,/dialog\.remove\(\);onClose\?\.\(\);/);
+});
+test('new tab opens the riser from the URL, titles the tab and clears the URL when closed',async()=>{
+ const {c,calls,loc}=viewFixture(`https://erp.test/?page=projects&construction_view=riser&construction_view_project=${PROJECT}`);
+ await c.applyConstructionReportLink('projects');
+ assert.deepEqual(calls,[['riser',PROJECT]]);assert.equal(c.document.title,'昇位圖／線路｜P-001 土庫國小｜GUC ERP');
+ assert.match(loc.search,/construction_view=riser/,'reload keeps reopening while the window is open');
+ await c.applyConstructionReportLink('projects');assert.equal(calls.length,1,'a second page switch does not open another window');
+ c.riserOptions.onClose();
+ assert.equal(c.document.title,'GUC ERP｜施工規劃');assert.equal(loc.search,'?page=projects');
+});
+test('new tab opens the drawings from the URL and clears the URL when the drawing window closes',async()=>{
+ const {c,calls,modal,loc}=viewFixture(`https://erp.test/?page=projects&construction_view=drawings&construction_view_project=${PROJECT}`);
+ await c.applyConstructionReportLink('projects');
+ assert.deepEqual(calls,[['drawings',PROJECT]]);assert.equal(c.document.title,'工程圖｜P-001 土庫國小｜GUC ERP');
+ c.observerCallback();assert.match(loc.search,/construction_view=drawings/,'still open');
+ modal.classList.set.delete('open');c.observerCallback();
+ assert.equal(c.document.title,'GUC ERP｜施工規劃');assert.equal(loc.search,'?page=projects');
+ // 不正確的參數只移除，不開啟視窗；開啟失敗會提示並移除參數。
+ const bad=viewFixture(`https://erp.test/?page=projects&construction_view=riser&construction_view_project=not-a-uuid`);
+ await bad.c.applyConstructionReportLink('projects');assert.equal(bad.calls.length,0);assert.equal(bad.loc.search,'?page=projects');
+ const failed=viewFixture(`https://erp.test/?page=projects&construction_view=drawings&construction_view_project=${PROJECT}`);
+ failed.c.openProjectDrawings=async()=>{throw new Error('此案沒有可查看的施工規劃。');};
+ await failed.c.applyConstructionReportLink('projects');
+ assert.equal(failed.loc.search,'?page=projects');assert.equal(failed.c.document.title,'GUC ERP｜施工規劃');assert.match(failed.toasts[0],/沒有可查看/);
+});
 test('reread removes archived/unauthorized logs and obsolete owners from cached project',()=>{
  const c=fixture();c.lastSnapshot={site_work_logs:[{id:'old',project_id:'P',construction_plan_id:'plan'},{id:'ordinary',project_id:'P',construction_plan_id:null},{id:'other',project_id:'Q',construction_plan_id:'other-plan'}],site_work_log_workers:[{work_log_id:'old',user_id:'A'}],project_workers:[{project_id:'P',user_id:'former-owner'},{project_id:'Q',user_id:'B'}]};
  c.mergeConstructionContext({projects:[{id:'P'}],site_work_logs:[{id:'new',project_id:'P',construction_plan_id:'plan'}],site_work_log_workers:[{work_log_id:'new',user_id:'A'}],project_workers:[{project_id:'P',user_id:'owner'}]});

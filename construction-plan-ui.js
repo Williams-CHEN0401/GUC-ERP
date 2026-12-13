@@ -83,11 +83,55 @@ function canManageConstruction(project,action='UPDATE'){
  return canModule('projects')&&canModule('projects','UPDATE')&&(canAdmin()||(state.projectWorkers||[]).some(w=>w.projectId===project?.id&&w.userId===state.currentUser?.id));
 }
 function projectDrawingsButton(projectId,plans){
- return plans.some(plan=>plan.project_id===projectId) ? `<button type="button" class="outline" data-project-drawings="${esc(projectId)}">工程圖</button>` : '';
+ return plans.some(plan=>plan.project_id===projectId) ? `<button type="button" class="outline" data-project-drawings="${esc(projectId)}" title="在新分頁開啟">工程圖</button>` : '';
 }
 // 施工規劃清冊入口放在「工作管理 > 施工規劃」各專案的「工程圖」按鈕旁。
 function projectRosterButton(projectId,plans){
- return plans.some(plan=>plan.project_id===projectId) ? `<button type="button" class="outline" data-open-roster="${esc(projectId)}">施工規劃清冊</button><button type="button" class="outline" data-open-riser="${esc(projectId)}">昇位圖／線路</button>` : '';
+ return plans.some(plan=>plan.project_id===projectId) ? `<button type="button" class="outline" data-open-roster="${esc(projectId)}">施工規劃清冊</button><button type="button" class="outline" data-open-riser="${esc(projectId)}" title="在新分頁開啟">昇位圖／線路</button>` : '';
+}
+// 工程圖、昇位圖／線路有圖面，在新的瀏覽器分頁開啟，方便與其他分頁對照。新分頁沿用目前的登入，依網址參數自動開啟視窗：
+// 重新整理該分頁會再次開啟，關閉視窗後移除參數；分頁標題標示圖面與專案。瀏覽器不允許新分頁或預覽模式時，在目前頁面開啟。
+const CONSTRUCTION_VIEWS={drawings:'工程圖',riser:'昇位圖／線路'};
+let constructionViewLinkOpen=false;
+const constructionViewValid=(view,projectId)=>Object.prototype.hasOwnProperty.call(CONSTRUCTION_VIEWS,view)&&/^[0-9a-f-]{36}$/i.test(projectId||'');
+function constructionViewUrl(view,projectId){
+ const target=new URL(location.href);target.search='';target.hash='';
+ target.searchParams.set('page','projects');target.searchParams.set('construction_view',view);target.searchParams.set('construction_view_project',projectId);
+ return target.pathname+target.search;
+}
+// 回傳 true 表示已在新分頁開啟；false 時由呼叫端在目前頁面開啟。
+function openConstructionView(view,projectId){
+ if((typeof PREVIEW_MODE!=='undefined'&&PREVIEW_MODE)||!constructionViewValid(view,projectId))return false;
+ const tab=window.open(constructionViewUrl(view,projectId),'_blank');
+ if(!tab){showToast(`瀏覽器未允許開啟新分頁，${CONSTRUCTION_VIEWS[view]}改在目前頁面開啟。`,'未開啟新分頁');return false;}
+ try{tab.opener=null;}catch{}
+ return true;
+}
+function clearConstructionViewUrl(){
+ const target=new URL(location.href);target.searchParams.delete('construction_view');target.searchParams.delete('construction_view_project');
+ history.replaceState(null,'',target.pathname+target.search);
+}
+// 工程圖視窗沿用共用的 #simpleModal，不論以哪種方式關閉（關閉鈕、Esc、登入變更），視窗不再顯示工程圖時即結束。
+function watchConstructionDrawingClose(done){
+ const modal=document.querySelector('#simpleModal'),showing=()=>modal.classList.contains('open')&&modal.dataset.type==='constructionDrawingModal';
+ if(!showing()){done();return;}
+ const observer=new MutationObserver(()=>{if(showing())return;observer.disconnect();done();});
+ observer.observe(modal,{attributes:true,attributeFilter:['class','data-type']});
+}
+async function applyConstructionViewLink(params){
+ const view=params.get('construction_view'),projectId=params.get('construction_view_project')||'';
+ if(constructionViewLinkOpen)return;
+ if(!constructionViewValid(view,projectId)){clearConstructionViewUrl();return;}
+ const project=byId(state.projects||[],projectId),previousTitle=document.title;
+ constructionViewLinkOpen=true;
+ // 視窗下方顯示「施工規劃」清單，關閉視窗後回到開啟前的位置。
+ const planningTab=document.querySelector('[data-project-tab="planning"]');if(planningTab&&!planningTab.hidden)planningTab.click();
+ document.title=`${CONSTRUCTION_VIEWS[view]}｜${[project?.code,project?.name].filter(Boolean).join(' ')||'施工規劃'}｜GUC ERP`;
+ const done=()=>{if(!constructionViewLinkOpen)return;constructionViewLinkOpen=false;document.title=previousTitle;clearConstructionViewUrl();};
+ try{
+  if(view==='riser')await openConstructionRiser(projectId,{onClose:done});
+  else{await openProjectDrawings(projectId);watchConstructionDrawingClose(done);}
+ }catch(error){done();showToast(error.message,`無法開啟${CONSTRUCTION_VIEWS[view]}`);}
 }
 function constructionPlanButton(project){return constructionEligible(project)&&canConstructionPermission('construction_plans')?`<button type="button" class="outline" data-construction-project="${esc(project.id)}">施工規劃</button>`:"";}
 function constructionPlanById(id){return (state.constructionPlans||[]).find(p=>p.id===id);}
@@ -212,7 +256,9 @@ document.addEventListener("click",async event=>{
 });
 
 async function applyConstructionReportLink(page){
- const params=new URLSearchParams(location.search),key=page==='projects'?'construction_project_id':page==='worklogs'?'work_log_id':'';
+ const params=new URLSearchParams(location.search);
+ if(page==='projects'&&params.has('construction_view'))return applyConstructionViewLink(params);
+ const key=page==='projects'?'construction_project_id':page==='worklogs'?'work_log_id':'';
  const id=key&&params.get(key);if(!id)return;
  const target=new URL(location.href);target.searchParams.delete(key);history.replaceState(null,'',target.pathname+target.search);
  if(!/^[0-9a-f-]{36}$/i.test(id))return;
