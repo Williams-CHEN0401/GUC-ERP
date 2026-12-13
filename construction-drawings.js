@@ -522,6 +522,8 @@ document.addEventListener('click',async event => {
   const target = event.target.closest('[data-project-drawings],[data-drawing-reload],[data-drawing-view],[data-drawing-download],[data-drawing-new-batch]');
   if (!target) return;
   event.preventDefault();
+  // 工程圖在新的瀏覽器分頁開啟（openConstructionView）；無法開新分頁時在目前頁面開啟。
+  if (target.hasAttribute('data-project-drawings') && typeof openConstructionView === 'function' && openConstructionView('drawings',target.dataset.projectDrawings)) return;
   const form = document.querySelector('#modalForm');
   if (form.classList.contains('busy')) { showToast('工程圖仍在處理中，請等待完成。'); return; }
   try {

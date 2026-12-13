@@ -633,7 +633,8 @@ function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,relat
   parts.push('</svg>');return parts.join('');
 }
 
-async function openConstructionRiser(projectId){
+// onClose：視窗關閉後呼叫（新分頁開啟時用來還原分頁標題與網址）。
+async function openConstructionRiser(projectId,{onClose}={}){
   const dialog=document.createElement('dialog');dialog.className='matrix-import-dialog roster-v2 riser-dialog';dialog.setAttribute('aria-label','弱電工程昇位圖與線路');
   const tabs=[['diagram','昇位圖'],['topology','系統拓樸'],['links','線路清冊與配線設定'],['specs','設備規格'],['checks','工程檢核'],['versions','圖面版本']];
   dialog.innerHTML=`<header class="roster-head"><div><h2>弱電工程昇位圖與線路</h2><p>由施工規劃清冊（設備與配線節點）、線路與設備規格自動產生；修改設備編號、樓層、配線或規格後重新產生即反映。</p></div><button type="button" class="roster-close" data-riser-close aria-label="關閉">×</button></header>
@@ -1181,12 +1182,15 @@ async function openConstructionRiser(projectId){
   const endSession=()=>dialog.close();window.addEventListener('guc:session-changed',endSession);
   // Esc：覆蓋視窗式全螢幕（iOS）時先離開全螢幕，不關閉視窗。
   dialog.oncancel=event=>{if(busy){event.preventDefault();return;}if(viewer.host?.classList.contains('is-pseudo-fullscreen')){event.preventDefault();void toggleDrawingFullscreen(viewer);}};
-  dialog.onclose=()=>{window.removeEventListener('guc:session-changed',endSession);document.removeEventListener('fullscreenchange',onFullscreen);closeViewer();dialog.remove();};
+  dialog.onclose=()=>{window.removeEventListener('guc:session-changed',endSession);document.removeEventListener('fullscreenchange',onFullscreen);closeViewer();dialog.remove();onClose?.();};
   // 開啟時圖面適應視窗並置中（與工程圖相同）；滾輪、雙指或＋／－可放大閱讀。
   try{status.textContent='讀取中…';await load();status.textContent='';}
   catch(error){status.textContent=error.message;}
 }
+// 昇位圖／線路在新的瀏覽器分頁開啟（openConstructionView）；無法開新分頁時在目前頁面開啟。
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-open-riser]');
-  if(button)openConstructionRiser(button.dataset.openRiser).catch(error=>showToast(error.message));
+  if(!button)return;
+  if(typeof openConstructionView==='function'&&openConstructionView('riser',button.dataset.openRiser))return;
+  openConstructionRiser(button.dataset.openRiser).catch(error=>showToast(error.message));
 });
