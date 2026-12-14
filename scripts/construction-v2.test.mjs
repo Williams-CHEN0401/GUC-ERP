@@ -748,6 +748,10 @@ test('riser cable list sorts by cable number, from or to device code, naturally,
   const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8'),css=readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8');
   assert.match(ui,/<thead><tr>\$\{head\.cable_no\}<th>系統<\/th>\$\{head\.from\}\$\{head\.to\}<th>線材／規格<\/th>/);
   assert.match(ui,/<label>排序<select data-link-sort>/);
+  // 預設依線路編號小→大；排序選單沒有「預設順序」空白選項。
+  assert.match(ui,/let riserColorMode='node',riserExportKeys=null,riserLinkSort=\{key:'cable_no',direction:'asc'\};/);
+  assert.match(ui,/\[`\$\{key\}:desc`,`\$\{name\}（大→小）`\]\]\),linkSortValue\(\)\)\}<\/select>/);
+  assert.doesNotMatch(ui,/預設順序/);
   assert.match(ui,/riserLinkSort=\{key,direction:riserLinkSort\?\.key===key&&riserLinkSort\.direction==='asc'\?'desc':'asc'\};updateLinkTable\(key\);/);
   assert.match(css,/\.riser-dialog \.roster-table th > \.table-sort-button \{/);
 });

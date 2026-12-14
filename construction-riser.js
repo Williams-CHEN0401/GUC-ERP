@@ -23,7 +23,8 @@ const RISER_COLOR_MODES=[['node','依連接的交換器'],['cable','依線材類
 // 線路清冊表格可排序的欄位：[欄位, 表頭, 排序選單名稱]。
 const RISER_LINK_SORTS=[['cable_no','線路編號','線路編號'],['from','起點','起點設備編號'],['to','終點','終點設備編號']];
 // 使用者選擇的線路顏色、Excel 匯出欄位與線路清冊排序：在頁面開啟期間保留（關閉再開啟昇位圖視窗仍沿用）。
-let riserColorMode='node',riserExportKeys=null,riserLinkSort=null;
+// 線路清冊預設依線路編號小→大排序。
+let riserColorMode='node',riserExportKeys=null,riserLinkSort={key:'cable_no',direction:'asc'};
 
 // SVG／PNG 下載（以正確的檔案類型）；Excel 沿用共用匯出。
 function riserDownload(blob,name){const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
@@ -923,7 +924,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
       ${linkImportPanel()}`:'<p class="form-sync-hint">目前為檢視權限，可查看線路與匯出。</p>'}
       ${linkExportPanel()}
       <div class="drawing-filter-bar riser-link-sort-bar"><p class="roster-total">線路共 <b>${links.length}</b> 條</p>
-        <label>排序<select data-link-sort>${options(RISER_LINK_SORTS.flatMap(([key,,name])=>[[`${key}:asc`,`${name}（小→大）`],[`${key}:desc`,`${name}（大→小）`]]),linkSortValue(),'預設順序')}</select></label></div>
+        <label>排序<select data-link-sort>${options(RISER_LINK_SORTS.flatMap(([key,,name])=>[[`${key}:asc`,`${name}（小→大）`],[`${key}:desc`,`${name}（大→小）`]]),linkSortValue())}</select></label></div>
       ${linkTable()}`;
   }
   // Excel 匯出線路清冊：勾選要匯出的欄位（預設全部，選擇在頁面開啟期間保留），檢視權限也可匯出。
@@ -1170,7 +1171,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
     // 匯出欄位勾選：記住選擇（下次匯出沿用），並更新已選欄位數。
     if(event.target.closest('[data-export-column]')){riserExportKeys=[...body.querySelectorAll('[data-export-column]:checked')].map(i=>i.value);updateExportCount();return;}
     // 線路清冊排序選單（手機版沒有表頭時使用）：只重畫表格。
-    const linkSort=event.target.closest('[data-link-sort]');if(linkSort){const [key,direction]=linkSort.value.split(':');riserLinkSort=key?{key,direction:direction==='desc'?'desc':'asc'}:null;updateLinkTable();return;}
+    const linkSort=event.target.closest('[data-link-sort]');if(linkSort){const [key,direction]=linkSort.value.split(':');riserLinkSort={key:RISER_LINK_SORTS.some(([k])=>k===key)?key:'cable_no',direction:direction==='desc'?'desc':'asc'};updateLinkTable();return;}
     const cableType=event.target.closest('[name="cable_type"]');if(cableType?.form)syncFiberFields(cableType.form);
     const specFilterInput=event.target.closest('[data-spec-filter]');if(specFilterInput){specFilter[specFilterInput.dataset.specFilter]=specFilterInput.type==='checkbox'?specFilterInput.checked:specFilterInput.value;render();return;}
     const importFile=event.target.closest('[data-link-import-file]');if(importFile?.files[0]){void readLinkImport(importFile);return;}
