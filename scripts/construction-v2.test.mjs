@@ -721,6 +721,36 @@ test('riser Excel export lets users pick columns; picked columns keep the list o
   assert.match(ui,/data-riser-export="xlsx" \$\{chosen\.size\?'':'disabled'\}>匯出 Excel<\/button>/);
   assert.match(ui,/if\(riserExportKeys&&!riserExportKeys\.length\)throw Error\('請至少勾選一個要匯出的欄位。'\);/);
 });
+test('riser cable list sorts by cable number, from or to device code, naturally, blanks last, only on screen',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js');
+  const plans=[{id:'p',content:'設備安裝',items:[],drawing_points:[{id:'c2',code:'CAM2'},{id:'c10',code:'CAM10'},{id:'c9',code:'CAM9'},
+    {id:'sw5',code:'SW05',type:'PoE 交換器'},{id:'sw1',code:'SW01',type:'核心交換器'},{id:'sw2',code:'SW02',type:'核心交換器'}]}];
+  const devices=c.riserDevices(plans);
+  const raw=[
+    {id:'u1',from_equipment_id:'sw5',to_equipment_id:'sw1',cable_no:null},   // SW05-1
+    {id:'a',from_equipment_id:'c10',to_equipment_id:'sw5',cable_no:null,to_port:'P10'},
+    {id:'f',from_equipment_id:'c9',to_equipment_id:'sw5',cable_no:'F-01',to_port:'P9'},
+    {id:'g',from_equipment_id:'gone',to_equipment_id:'sw5',cable_no:null},   // 已移除的設備：沒有編號
+    {id:'b',from_equipment_id:'c2',to_equipment_id:'sw5',cable_no:null,to_port:'P2'},
+    {id:'u2',from_equipment_id:'sw5',to_equipment_id:'sw2',cable_no:null},   // SW05-2
+  ];
+  const links=c.riserEffectiveLinks(raw,plans,devices),ids=sort=>plain(c.riserSortLinks(links,devices,sort).map(l=>l.id));
+  assert.deepEqual(ids(null),['u1','a','f','g','b','u2']);
+  assert.deepEqual(ids({key:'bogus',direction:'asc'}),['u1','a','f','g','b','u2']);
+  // CAM2 在 CAM10 之前；沒有編號的（已移除設備）不論方向都排最後。
+  assert.deepEqual(ids({key:'cable_no',direction:'asc'}),['b','a','f','u1','u2','g']);
+  assert.deepEqual(ids({key:'cable_no',direction:'desc'}),['u2','u1','f','a','b','g']);
+  assert.deepEqual(ids({key:'from',direction:'asc'}),['b','f','a','u1','u2','g']);
+  // 終點相同時依連接埠（P2、P9、P10），沒有連接埠的排在後面。
+  assert.deepEqual(ids({key:'to',direction:'asc'}),['u1','u2','b','f','a','g']);
+  assert.deepEqual(ids({key:'to',direction:'desc'}),['a','f','b','g','u2','u1']);
+  assert.deepEqual(plain(links.map(l=>l.id)),['u1','a','f','g','b','u2']);
+  const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8'),css=readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8');
+  assert.match(ui,/<thead><tr>\$\{head\.cable_no\}<th>系統<\/th>\$\{head\.from\}\$\{head\.to\}<th>線材／規格<\/th>/);
+  assert.match(ui,/<label>排序<select data-link-sort>/);
+  assert.match(ui,/riserLinkSort=\{key,direction:riserLinkSort\?\.key===key&&riserLinkSort\.direction==='asc'\?'desc':'asc'\};updateLinkTable\(key\);/);
+  assert.match(css,/\.riser-dialog \.roster-table th > \.table-sort-button \{/);
+});
 test('roster adds devices from other main items with the same identity and details, skipping devices already listed',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
   const plans=[
