@@ -304,6 +304,10 @@
  /* 手機：平面圖可左右捲動（維持可讀的字級），設計功能只在電腦版提供 */
  .storage-floor{overflow:auto}
  .storage-fp-svg{min-width:640px;max-height:none}
+ /* 手機：立面圖每組至少 150px（品項名稱可讀），左右捲動時對齊組的左緣 */
+ .storage-elevation{padding:10px}
+ .storage-elevation .storage-bays{grid-template-columns:repeat(var(--bays,3),minmax(150px,1fr));padding:0 0 10px;scroll-snap-type:x proximity}
+ .storage-elevation .storage-bay{scroll-snap-align:start}
  .storage-mode{margin-left:0}
  .storage-mode button{flex:1;min-height:44px}
  .storage-type-list li{flex-wrap:wrap}
