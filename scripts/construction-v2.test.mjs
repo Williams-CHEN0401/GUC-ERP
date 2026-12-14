@@ -371,6 +371,27 @@ test('riser window views like the drawing viewer: fit and center, wheel/pinch zo
   // 放大上限：很大的圖面在手機上仍可放大到實際尺寸以上。
   const drawings=readFileSync(new URL('../construction-drawings.js',import.meta.url),'utf8');assert.match(drawings,/Math\.max\(z\.fit\*12,z\.maxScale\|\|0\)/);assert.match(ui,/maxScale:4/);
 });
+test('phones: the riser fills its view instead of shrinking to a strip; the drawing list sits below the drawing in fullscreen',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js');
+  const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8'),css=readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8');
+  // iPhone 直向檢視區 390×560、圖面 3060×1500（五棟建築物）：整張圖只有 0.127 倍（上下大片空白）；填滿檢視區為 0.373 倍，由左上角開始。
+  const box={width:390,height:560},fit=Math.min(390/3060,560/1500);
+  assert.deepEqual(plain(c.riserCoverView(box,3060,1500,fit)),{scale:560/1500,x:0,y:0});
+  // 高而窄的圖面填滿寬度、由上方開始；比檢視區小的圖面維持整張圖置中，不放大超過實際尺寸。
+  assert.deepEqual(plain(c.riserCoverView(box,660,1500,Math.min(390/660,560/1500))),{scale:390/660,x:0,y:0});
+  const small=c.riserCoverView(box,300,200,Math.min(390/300,560/200));assert.equal(small.scale,1.3);assert.equal(small.x,0);assert(small.y>0);
+  // 只有手機寬度使用填滿；「適應視窗」顯示整張圖，「重設視角」回到預設檢視。
+  assert.match(ui,/viewer\.autoFit==='all'\|\|[^;]*matchMedia\?\.\('\(max-width: 650px\)'\)\.matches\)return;/);
+  assert.match(ui,/function fitView\(\)\{viewer\.autoFit='all';drawingFit\(viewer\);\}/);
+  assert.match(ui,/if\(kind==='reset'\)\{viewer\.autoFit=true;riserFit\(\);return;\}/);
+  assert.match(ui,/new ResizeObserver\(\(\)=>\{if\(viewer\.autoFit\)riserFit\(\);\}\)/);
+  const phone=css.slice(css.indexOf('.drawing-filter-bar.riser-toolbar { display:grid'));
+  assert.match(phone,/\.riser-dialog \.roster-head p \{ display:none; \}/);assert.match(phone,/\.drawing-viewport\.riser-canvas \{ height:66dvh; \}/);
+  // 工程圖全螢幕（手機、平板）：設備清單不再固定浮在圖面底部，改排在圖面下方（橫向時在右側），工作區不被壓縮。
+  assert(!/drawing-side-panel \{ position:fixed/.test(css),'device list no longer floats over the drawing');
+  assert.match(css,/#drawingAnnotationViewer\.is-pseudo-fullscreen \.drawing-workspace \{ flex:0 0 auto; \}/);assert(!/\.drawing-workspace \{ flex:1; min-height:0; \}/.test(css));
+  assert.match(css,/#drawingAnnotationViewer\.is-pseudo-fullscreen \.drawing-side-panel \{ max-height:40dvh; \}/);
+});
 test('engineering checks with specs: PoE budget, ports, rack units and fiber cores; unknown when specs are missing',()=>{
   const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
   const none=c.riserChecks(devices,links);
@@ -614,6 +635,59 @@ test('riser lines are colored by the switch they connect to, labelled with its c
   const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');
   assert.match(ui,/<label>線路顏色<select data-riser-color>\$\{options\(RISER_COLOR_MODES,riserColorMode\)\}<\/select><\/label>/);
   assert.match(ui,/colorMode:riserColorMode\}\):riserLayout\(devices,links,\{\.\.\.filters,expanded,overrides,colorMode:riserColorMode\}\)/);
+});
+test('riser lines do not overlap: each line has its own attach point and lane; a system filter hides nodes without that system',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js');
+  // 兩台交換器在同一樓層，各接 3 組不同類型的終端設備（每組一條線）、交換器之間另有上聯；另有一台擴大機接喇叭（廣播系統）。
+  const pts=[{id:'core',code:'CORE',type:'網路交換器',floor:'1F',building:'A'},{id:'s1',code:'SW01',type:'PoE 交換器',floor:'1F',building:'A'},{id:'s2',code:'SW02',type:'24路POE集線器',floor:'1F',building:'A'},
+    {id:'amp',code:'AMP01',type:'擴大機',floor:'1F',building:'A'},
+    ...['網路攝影機','門口機','讀卡機'].flatMap((type,i)=>[{id:'a'+i,code:'CAM'+i,type,floor:'1F',building:'A'},{id:'b'+i,code:'CAM'+(i+10),type,floor:'2F',building:'A'}]),
+    {id:'spk',code:'SPK01',type:'喇叭',floor:'1F',building:'A'},
+    // B 棟：攝影機、喇叭接到 A 棟的交換器與擴大機，B 棟交換器上聯到 A 棟核心（跨建築物的線路經上方通道，不穿過 A 棟的線路）。
+    {id:'s3',code:'SW03',type:'PoE 交換器',floor:'1F',building:'B'},{id:'x1',code:'CAM90',type:'網路攝影機',floor:'1F',building:'B'},{id:'x2',code:'CAM91',type:'門口機',floor:'1F',building:'B'},
+    {id:'x3',code:'CAM92',type:'網路攝影機',floor:'2F',building:'B'},{id:'spk2',code:'SPK02',type:'喇叭',floor:'1F',building:'B'}];
+  const devices=c.riserDevices([{content:'設備安裝',drawing_points:pts}]);
+  const links=[...[0,1,2].flatMap(i=>[{id:'la'+i,from_equipment_id:'a'+i,to_equipment_id:'s1',cable_type:'網路線',system:'監視系統'},{id:'lb'+i,from_equipment_id:'b'+i,to_equipment_id:i%2?'s2':'s1',cable_type:'網路線',system:'監視系統'}]),
+    {id:'u1',from_equipment_id:'s1',to_equipment_id:'core',cable_type:'光纖',system:'監視系統'},{id:'u2',from_equipment_id:'s2',to_equipment_id:'core',cable_type:'光纖',system:'監視系統'},
+    {id:'u3',from_equipment_id:'s3',to_equipment_id:'core',cable_type:'光纖',system:'監視系統'},{id:'x1',from_equipment_id:'x1',to_equipment_id:'s1',cable_type:'網路線',system:'監視系統'},
+    {id:'x2',from_equipment_id:'x2',to_equipment_id:'s2',cable_type:'網路線',system:'監視系統'},{id:'x3',from_equipment_id:'x3',to_equipment_id:'s3',cable_type:'網路線',system:'監視系統'},
+    {id:'sp',from_equipment_id:'spk',to_equipment_id:'amp',cable_type:'喇叭線',system:'廣播系統'},{id:'sp2',from_equipment_id:'spk2',to_equipment_id:'amp',cable_type:'喇叭線',system:'廣播系統'}].map(l=>({row_version:1,status:'pending',quantity:1,...l}));
+  // 任兩條線路不可有共線且重疊的線段（交叉可以，重疊不行）。
+  const segments=layout=>layout.edges.flatMap(e=>e.points.slice(1).map((p,i)=>({id:e.id,a:e.points[i],b:p}))).filter(s=>s.a[0]!==s.b[0]||s.a[1]!==s.b[1]);
+  const overlap=(s,t)=>{
+    if(s.a[0]===s.b[0]&&t.a[0]===t.b[0]&&s.a[0]===t.a[0])return Math.min(Math.max(s.a[1],s.b[1]),Math.max(t.a[1],t.b[1]))-Math.max(Math.min(s.a[1],s.b[1]),Math.min(t.a[1],t.b[1]))>0;
+    if(s.a[1]===s.b[1]&&t.a[1]===t.b[1]&&s.a[1]===t.a[1])return Math.min(Math.max(s.a[0],s.b[0]),Math.max(t.a[0],t.b[0]))-Math.max(Math.min(s.a[0],s.b[0]),Math.min(t.a[0],t.b[0]))>0;
+    return false;
+  };
+  const assertNoOverlap=(layout,name)=>{
+    const list=segments(layout);
+    for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++)if(list[i].id!==list[j].id)assert(!overlap(list[i],list[j]),`${name}: ${list[i].id} overlaps ${list[j].id}`);
+    for(const e of layout.edges)for(let i=1;i<e.points.length;i++)assert(e.points[i][0]===e.points[i-1][0]||e.points[i][1]===e.points[i-1][1],'orthogonal segment');
+  };
+  const riser=c.riserLayout(devices,links),topo=c.riserTopology(devices,links);
+  assertNoOverlap(riser,'riser');assertNoOverlap(topo,'topology');
+  assertNoOverlap(c.riserLayout(devices,links,{expanded:new Set([...riser.groups.keys()])}),'riser expanded');
+  // 接到同一台交換器的線路，在交換器方框上各有不同的接點。
+  const ends=layout=>layout.edges.filter(e=>e.to==='s1').map(e=>e.points.at(-1).join(','));
+  assert.equal(new Set(ends(riser)).size,ends(riser).length);assert.equal(new Set(ends(topo)).size,ends(topo).length);
+  // 跨建築物：經上方通道（每條線各一層，在標題與說明下方），不在 A 棟的樓層帶中橫穿。
+  const crossEdges=riser.edges.filter(e=>['g:'+[...riser.groups.values()].find(g=>g.devices[0].code==='CAM90').key,'l:u3'].includes(e.id));
+  assert.equal(crossEdges.length,2);for(const e of crossEdges)assert.equal(e.points.length,6);
+  const channels=crossEdges.map(e=>e.points[2][1]);assert.equal(new Set(channels).size,2);for(const y of channels)assert(y<riser.TOP-20&&y>=62,`channel ${y} sits above the floor bands, below the heading`);
+  // 系統拓樸：連接埠標示各在自己的位置，不疊在一起。
+  const portAt=topo.edges.flatMap(e=>e.ports||[]).map(p=>`${p.x},${p.y}`);assert.equal(new Set(portAt).size,portAt.length);
+  // 選廣播系統：只畫擴大機與喇叭，不出現交換器（含名稱為「集線器」的交換器）及其他終端設備。
+  for(const layout of [c.riserLayout(devices,links,{system:'廣播系統'}),c.riserTopology(devices,links,{system:'廣播系統'})]){
+    assert.deepEqual(plain(layout.nodes.map(n=>n.code)),['AMP01']);
+    assert.deepEqual(plain([...layout.groups.values()].flatMap(g=>g.devices.map(d=>d.code)).sort()),['SPK01','SPK02']);
+    const svg=c.riserSvg(layout,{title:'測試'});assert(!/SW0\d|CORE/.test(svg),'no switch drawn for the broadcast system');
+  }
+  // 不篩選系統時仍畫出所有節點。
+  assert.deepEqual(plain(riser.nodes.map(n=>n.code).sort()),['AMP01','CORE','SW01','SW02','SW03']);
+  // 跨建築物線路很多時圖面往下移，上方通道不壓到標題與說明。
+  const many=c.riserDevices([{content:'設備安裝',drawing_points:[{id:'core',code:'CORE',type:'網路交換器',floor:'1F',building:'A'},...Array.from({length:12},(_,i)=>({id:'n'+i,code:'SW'+(i+10),type:'PoE 交換器',floor:'1F',building:'B'+(i%3)}))]}]);
+  const wide=c.riserLayout(many,Array.from({length:12},(_,i)=>({id:'w'+i,row_version:1,from_equipment_id:'n'+i,to_equipment_id:'core',cable_type:'光纖',status:'pending',quantity:1})));
+  assert(wide.TOP>96);for(const e of wide.edges)assert(Math.min(...e.points.map(p=>p[1]))>=62,'channels stay below the heading');assertNoOverlap(wide,'many crossings');
 });
 test('riser line forms: fiber cores only for fiber, actual length kept, estimated length, via nodes, status and sub-items removed',()=>{
   const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');

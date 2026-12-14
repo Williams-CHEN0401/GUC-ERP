@@ -223,6 +223,9 @@ html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .m
   .drawing-filter-bar.riser-toolbar { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .drawing-filter-bar.riser-toolbar > label { min-width:0; }
   .drawing-filter-bar.riser-toolbar > .riser-output { grid-column:1/-1; }
+  /* 手機版圖面加高，標題列不顯示說明文字，讓圖面有更多空間（上下仍留空間可捲動視窗）。 */
+  .riser-dialog .roster-head p { display:none; }
+  .drawing-viewport.riser-canvas { height:66dvh; }
 }
 .riser-check { display:inline-block; padding:2px 10px; border-radius:999px; font-size:.85em; white-space:nowrap; }
 .riser-check.warn { background:#fdecea; color:#9b2c22; }
@@ -396,7 +399,8 @@ html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .m
 .drawing-panel-head b, .drawing-panel-head small { display:block; }
 .drawing-side-panel label input { width:100%; }
 #drawingAnnotationViewer:fullscreen, #drawingAnnotationViewer.is-pseudo-fullscreen { position:fixed; inset:0; z-index:1000; margin:0; border-radius:0; background:#fffdf7; overflow:auto; padding:8px; box-sizing:border-box; display:flex; flex-direction:column; }
-#drawingAnnotationViewer:fullscreen .drawing-workspace, #drawingAnnotationViewer.is-pseudo-fullscreen .drawing-workspace { flex:1; min-height:0; }
+/* 工作區以內容高度排列（不壓縮），全螢幕畫面整體捲動，下方的狀態文字不會疊到設備清單上。 */
+#drawingAnnotationViewer:fullscreen .drawing-workspace, #drawingAnnotationViewer.is-pseudo-fullscreen .drawing-workspace { flex:0 0 auto; }
 #drawingAnnotationViewer:fullscreen .drawing-viewport, #drawingAnnotationViewer.is-pseudo-fullscreen .drawing-viewport { height:calc(100dvh - 150px); }
 #drawingAnnotationViewer:fullscreen .drawing-side-panel, #drawingAnnotationViewer.is-pseudo-fullscreen .drawing-side-panel { max-height:calc(100dvh - 150px); }
 #drawingAnnotationViewer:fullscreen .drawing-legend, #drawingAnnotationViewer.is-pseudo-fullscreen .drawing-legend { margin:4px 0; }
@@ -404,8 +408,9 @@ html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .m
   .drawing-workspace { grid-template-columns:1fr; }
   .drawing-side-panel { max-height:40vh; }
   .drawing-viewport { height:min(62vh,640px); }
-  #drawingAnnotationViewer:fullscreen .drawing-side-panel, #drawingAnnotationViewer.is-pseudo-fullscreen .drawing-side-panel { position:fixed; left:0; right:0; bottom:0; max-height:38dvh; z-index:2; border-radius:12px 12px 0 0; box-shadow:0 -6px 20px #0003; }
+  /* 全螢幕時設備清單排在圖面下方（往下捲動查看），不浮在圖面上遮住圖面與點位；圖面維持原本高度。 */
   #drawingAnnotationViewer:fullscreen .drawing-viewport, #drawingAnnotationViewer.is-pseudo-fullscreen .drawing-viewport { height:calc(100dvh - 130px); }
+  #drawingAnnotationViewer:fullscreen .drawing-side-panel, #drawingAnnotationViewer.is-pseudo-fullscreen .drawing-side-panel { max-height:40dvh; }
 }
 @media(max-width:650px){
   .drawing-zoom-controls { width:100%; }
@@ -418,6 +423,9 @@ html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .m
   .drawing-viewport { height:calc(100dvh - 90px); }
   .drawing-workspace { grid-template-columns:minmax(0,1fr) 200px; }
   .drawing-side-panel { max-height:calc(100dvh - 90px); }
+  /* 手機橫向全螢幕：設備清單在圖面右側（與一般檢視相同），不疊在圖面上。 */
+  #drawingAnnotationViewer:fullscreen .drawing-viewport, #drawingAnnotationViewer.is-pseudo-fullscreen .drawing-viewport { height:calc(100dvh - 90px); }
+  #drawingAnnotationViewer:fullscreen .drawing-side-panel, #drawingAnnotationViewer.is-pseudo-fullscreen .drawing-side-panel { max-height:calc(100dvh - 90px); }
 }
 .construction-matrix [data-cell-status="unassigned"] { color:#9aa59d; background:#f6f7f4; }
 /* 工程圖視窗分頁：工程圖與點位／上傳工程圖。與各頁主分頁（section-tabs）相同的底線樣式。
