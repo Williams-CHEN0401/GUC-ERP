@@ -134,6 +134,21 @@
 
 /* Reflow phone content while keeping chart labels at their actual text size. */
 .guc-report .gr-chart-scroll-hint{display:none;color:var(--gr-muted);margin-top:10px}
+/* 人員施工統計：施工人員與代工兩種長條；點選某一天在下方列出人員名稱。 */
+.guc-report .gr-personnel-chart>.gr-chart-legend{flex-direction:row;flex-wrap:wrap;gap:8px 14px}
+.guc-report .gr-worker-day{cursor:pointer;outline:none}
+.guc-report .gr-worker-day .gr-column-hit{fill:transparent;stroke:none}
+.guc-report .gr-worker-day:hover .gr-column-hit{fill:#4b604710}
+.guc-report .gr-worker-day.is-selected .gr-column-hit{fill:#4b604724}
+.guc-report .gr-worker-day:focus-visible .gr-column-hit{stroke:var(--gr-accent);stroke-width:2}
+.guc-report .gr-worker-detail{margin-top:10px;border-top:1px solid var(--gr-line);padding-top:10px}
+.guc-report .gr-worker-detail .gr-note{margin:0}
+.guc-report .gr-worker-detail-head{margin:0 0 6px}
+.guc-report .gr-worker-detail dl{display:grid;gap:6px;margin:0}
+.guc-report .gr-worker-detail dl>div{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;align-items:baseline}
+.guc-report .gr-worker-detail dt{display:flex;align-items:center;gap:6px;font-weight:600;white-space:nowrap}
+.guc-report .gr-worker-detail dt svg{flex:0 0 9px;display:block}
+.guc-report .gr-worker-detail dd{margin:0;overflow-wrap:anywhere}
 .guc-report .gr-estimates{margin-top:20px;border-top:1px solid var(--gr-line);padding-top:16px}
 .guc-report .gr-estimate-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .guc-report .gr-comparison-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:16px;margin-bottom:8px}
@@ -152,6 +167,7 @@
  .guc-report .gr-card,.guc-report .gr-heading,.guc-report .gr-kpi{overflow-wrap:anywhere}
  .guc-report .gr-chart-scroll-hint{display:block;font-size:var(--gr-body-size);line-height:1.6}
  .guc-report .gr-personnel-chart>.gr-chart-legend{justify-self:start}
+ .guc-report .gr-worker-detail dl>div{grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:560px){
  .guc-report .gr-kpis{grid-template-columns:minmax(0,1fr)}

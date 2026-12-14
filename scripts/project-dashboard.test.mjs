@@ -27,8 +27,9 @@ test('report geometry remains usable under production CSP without inline styles'
  const r=report();r.workerStats=[{name:'阿祥',constructionDays:14},{name:'阿勝',constructionDays:20}];r.dailyRows=[{date:'2026-11-11',dailyHeadcount:9},{date:'2026-11-12',dailyHeadcount:6}];
  const html=render({report:r});
  assert.doesNotMatch(html,/\sstyle=/);
- const bars=[...html.matchAll(/class="gr-column-bar"[^>]+height="([\d.]+)"/g)].map(m=>Number(m[1]));
- assert.equal(bars.length,2);assert(bars[0]>0);assert(Math.abs(bars[1]/bars[0]-2/3)<.0001);
+ const bars=kind=>[...html.matchAll(new RegExp(`class="gr-column-bar gr-${kind}-bar"[^>]+height="([\\d.]+)"`,'g'))].map(m=>Number(m[1]));
+ const workers=bars('worker');assert.equal(workers.length,2);assert(workers[0]>0);assert(Math.abs(workers[1]/workers[0]-2/3)<.0001);
+ assert.deepEqual(bars('contractor'),[0,0]);
  assert.match(html,/class="gr-gauge"/);assert.match(html,/class="gr-gantt-bar"/);
 });
 
@@ -38,8 +39,8 @@ test('personnel charts display one authoritative headcount per day instead of wo
  for(const tab of ['overview','workers'])for(const accounting of [false,true]){
   const html=render({report:r,tab,accounting});
   assert.deepEqual([...html.matchAll(/data-chart-value="([\d.]+)"/g)].map(m=>Number(m[1])),[2,5]);
-  assert.match(html,/每日施工人數直式長條圖：2026-11-11 2 人；2026-11-12 5 人/);
-  assert.match(html,/<span>施工人數<\/span>/);
+  assert.match(html,/每日施工人數直式長條圖（施工人員與代工）：2026-11-11 施工人員 2 人、代工 0 人；2026-11-12 施工人員 2 人、代工 3 人/);
+  assert.match(html,/<span>施工人員<\/span>/);assert.match(html,/<span>代工<\/span>/);
   assert.doesNotMatch(html,/人員施工天數直式長條圖/);
   const ticks=[...html.matchAll(/class="gr-axis-tick"[^>]*>([\d.,]+)<\/text>/g)].map(m=>Number(m[1].replaceAll(',','')));
   assert(ticks.length>1&&ticks.every(Number.isInteger));
@@ -48,8 +49,32 @@ test('personnel charts display one authoritative headcount per day instead of wo
 
 test('headcount chart keeps zero, omits unavailable values and never falls back to elapsed days',()=>{
  const r=report();r.workerStats=[{name:'甲',constructionDays:12}];r.dailyRows=[{date:'2026-11-10',dailyHeadcount:0},{date:'2026-11-11',dailyHeadcount:null},{date:'2026-11-12',dailyHeadcount:''},{date:'2026-11-13',dailyHeadcount:1.5},{date:'2026-11-14',dailyHeadcount:-1}];
- let html=render({report:r,tab:'workers'});assert.deepEqual([...html.matchAll(/data-chart-value="([\d.]+)"/g)].map(m=>Number(m[1])),[0]);assert.match(html,/2026-11-10 0 人/);
+ let html=render({report:r,tab:'workers'});assert.deepEqual([...html.matchAll(/data-chart-value="([\d.]+)"/g)].map(m=>Number(m[1])),[0]);assert.match(html,/2026-11-10 共 0 人/);
  r.dailyRows=[];html=render({report:r});assert.match(html,/沒有每日施工人數紀錄/);assert.doesNotMatch(html,/data-chart-value|NaN|Infinity/);
+});
+test('personnel chart splits workers and subcontractors per day and carries worker names for the click detail',()=>{
+ const r=report();
+ r.dailyRows=[
+  {date:'2026-12-05',dailyHeadcount:10,subcontractorCount:2,workerIds:['u1','u2'],workerNames:['賜勝','世樺']},
+  {date:'2026-12-05',dailyHeadcount:10,subcontractorCount:1,workerIds:['u2','u3','u4','u5','u6','u7','u8'],workerNames:['世樺','冠霖','治豪','柏翰','老闆','Williams','<b>阿明</b>']},
+  {date:'2026-12-06',dailyHeadcount:0,workerIds:[],workerNames:[]},
+  {date:'2026-12-07',dailyHeadcount:2,workerIds:['x1','x2'],workerNames:['阿明','阿明']},
+  {date:'2026-12-08',dailyHeadcount:3,subcontractorCount:3},
+ ];
+ const html=render({report:r,tab:'workers'}),attr=(date,name)=>html.match(new RegExp(`data-gr-worker-date="${date}"[^>]*?data-gr-${name}="([^"]*)"`))?.[1];
+ // 代工取同日最高人數，施工人員＝總數－代工。
+ assert.equal(attr('2026-12-05','worker-count'),'8');assert.equal(attr('2026-12-05','contractor-count'),'2');assert.equal(attr('2026-12-05','worker-total'),'10');
+ assert.equal(attr('2026-12-06','worker-count'),'0');assert.equal(attr('2026-12-08','worker-count'),'0');assert.equal(attr('2026-12-08','contractor-count'),'3');
+ // 姓名依人員去重、排序並跳脫；同日同名的不同人員加短識別碼。
+ const names=attr('2026-12-05','worker-names').split('、');assert.equal(names.length,8);assert.equal(new Set(names).size,8);assert(names.includes('&lt;b&gt;阿明&lt;/b&gt;'));
+ assert.equal(attr('2026-12-07','worker-names'),'阿明（x1）、阿明（x2）');
+ assert.match(html,/class="gr-column gr-worker-day" data-gr-worker-date="2026-12-05"[^>]*tabindex="0" role="button" aria-pressed="false" aria-label="2026-12-05 共 10 人：施工人員 8 人、代工 2 人。按下查看施工人員名稱"/);
+ assert.equal([...html.matchAll(/class="gr-column-bar gr-worker-bar"[^>]*fill="#2f7344"/g)].length,4);assert.equal([...html.matchAll(/class="gr-column-bar gr-contractor-bar"[^>]*fill="#b8782c"/g)].length,4);
+ assert.match(html,/<div class="gr-worker-detail" data-gr-worker-detail aria-live="polite"><p class="gr-note">點選日期的長條，查看當天的施工人員名稱。<\/p><\/div>/);
+ assert.doesNotMatch(html,/\sstyle=|<b>阿明/);
+ const source=readFileSync(new URL('../work-content-report.js',import.meta.url),'utf8');
+ assert.match(source,/const day=event\.target\.closest\('\[data-gr-worker-date\]'\);if\(day\)\{showWorkerDay\(day\);return;\}/);
+ assert.match(source,/if\(event\.key!=='Enter'&&event\.key!==' '\)return;const day=event\.target\.closest\?\.\('\[data-gr-worker-date\]'\)/);
 });
 function materialReport(){
  const r=report();
