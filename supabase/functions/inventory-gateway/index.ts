@@ -349,7 +349,7 @@ const OPERATION_MODULES:Record<string,string[]>={
  customers:["create_contract_service_type","update_contract_service_type","delete_contract_service_type","create_customer_department","update_customer_department","deactivate_customer_department","create_customer_category","update_customer_category","delete_customer_category","create_customer","update_customer","delete_customer","create_customer_contact","manage_customer_service"],
  suppliers:["create_supplier","update_supplier","delete_supplier"],
  appointments:["upsert_customer_appointment"],
- projects:["save_project_material_estimate","create_project","create_erp_project","update_erp_project","delete_erp_project","create_work_assignment","update_work_assignment","cancel_work_assignment","complete_work_assignment","acknowledge_work_assignment","close_work_content"],
+ projects:["save_project_material_estimate","create_project","create_erp_project","update_erp_project","delete_erp_project","create_work_assignment","update_work_assignment","update_work_assignment_group","cancel_work_assignment","complete_work_assignment","acknowledge_work_assignment","close_work_content"],
  inventory:["save_item_alias","import_item_aliases","bulk_update_inventory_items","create_product_category","update_product_category","delete_product_category","create_inventory_item","create_inventory_item_batch","update_inventory_item","delete_inventory_item","create_stock_adjustment","create_storage_layout","create_storage_location","update_storage_location","delete_storage_location","update_storage_location_categories","create_storage_assignment","update_storage_assignment","delete_storage_assignment","create_storage_remnant_placement","update_storage_remnant_placement","delete_storage_remnant_placement","save_storage_floor_plan","save_storage_shelf_type","delete_storage_shelf_type"],
  pickups:["create_pickup","create_pickup_batch","update_pickup","delete_pickups","update_pickup_document","delete_pickup_document","create_company_tool","update_company_tool","delete_company_tool","create_company_vehicle","update_company_vehicle","delete_company_vehicle","create_tool_checkout","update_tool_checkout","return_tool_checkout","delete_tool_checkout"],
  purchases:["create_supplier_return","update_supplier_return","delete_supplier_return","create_site_return","update_site_return","delete_site_return","cancel_site_return","delete_stock_receipt_document","create_stock_receipt_document","update_stock_receipt_document","create_stock_receipt_batch","update_stock_receipt","delete_stock_receipts"],
@@ -1720,6 +1720,19 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     if(operation==="update_work_assignment")assignmentSchedule(payload);
     const args={p_actor_user_id:user.id,p_actor:actor,p_id:id,p_row_version:version};
     return operation==="cancel_work_assignment"?rpc("cancel_work_assignment_v1",args):rpc("update_work_assignment_v1",{...args,p_payload:payload});
+  }
+  // 同次多人指派整批修改：同一交易內修改所有尚未完成人員的共同內容；各人的責任人不變。
+  if (operation === "update_work_assignment_group") {
+    if(!user)throw new Error("請先登入。");
+    requirePermission(user,"appointments");requirePermission(user,"projects");requirePermission(user,"projects","UPDATE");
+    const members=Array.isArray(payload.assignments)?payload.assignments.map(value=>{const row=value&&typeof value==="object"&&!Array.isArray(value)?value as Row:{};return {id:uuid(row.id),row_version:Number(row.row_version)};}):[];
+    if(members.length<2||members.length>30||members.some(row=>!row.id||!Number.isInteger(row.row_version)||row.row_version<1)||new Set(members.map(row=>row.id)).size!==members.length)throw new Error("整批修改需包含同次指派的 2 至 30 位人員，請重新整理。");
+    const status=text(payload.status),projectId=uuid(payload.project_id),instructions=limited(payload.instructions,2000);
+    const planId=text(payload.construction_plan_id)?uuid(payload.construction_plan_id):null,planItemId=text(payload.construction_item_id)?uuid(payload.construction_item_id):null;
+    if(status&&!["pending","in_progress"].includes(status))throw new Error("請選擇待處理或處理中；由責任人回報完成。");
+    if(!projectId||!instructions)throw new Error("請選擇工作內容並填寫 1 至 2000 字的工作說明。");
+    if((text(payload.construction_plan_id)&&!planId)||(text(payload.construction_item_id)&&!planItemId)||(planItemId&&!planId))throw new Error("請選擇有效的施工規劃與子項目。");
+    return rpc("update_work_assignment_group_v1",{p_actor_user_id:user.id,p_actor:actor,p_payload:{assignments:members,project_id:projectId,instructions,status:status||null,construction_plan_id:planId,construction_item_id:planItemId,...assignmentSchedule(payload)}});
   }
   if (operation === "create_work_assignment") {
     requireOperation(user,operation,payload,["admin"]);
