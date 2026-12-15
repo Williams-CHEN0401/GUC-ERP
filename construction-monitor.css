@@ -233,14 +233,14 @@ html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .m
 .riser-check.unknown { background:#eceee6; color:#4f5a49; }
 .riser-check.ok { background:#e5f3e8; color:#1f6b38; }
 .riser-dialog .roster-table td[data-label="狀態"] { white-space:nowrap; }
-/* 線路清冊排序：表頭沿用共用排序按鈕的外觀（table-sorting.css 只套用在主頁面 .content）；手機版改用表格上方的排序選單。 */
-.riser-dialog .roster-table thead th:has(> .table-sort-button) { padding:0; }
-.riser-dialog .roster-table th > .table-sort-button { display:flex; align-items:center; gap:.45rem; width:100%; min-height:44px; padding:14px 16px; margin:0; border:0; border-radius:0; box-shadow:none; background:transparent; color:inherit; font:inherit; letter-spacing:inherit; text-align:inherit; white-space:nowrap; cursor:pointer; }
-.riser-dialog .roster-table th > .table-sort-button:hover { background:rgba(72,96,67,.08); }
-.riser-dialog .roster-table th > .table-sort-button:focus-visible { outline:2px solid var(--primary,#496044); outline-offset:-3px; }
-.riser-dialog .roster-table th[aria-sort="ascending"] .table-sort-arrow, .riser-dialog .roster-table th[aria-sort="descending"] .table-sort-arrow { opacity:1; font-weight:800; }
-.riser-link-sort-bar { justify-content:space-between; }
-.riser-link-sort-bar .roster-total { margin:0 0 10px; }
+/* 線路清冊、設備清冊排序：表頭沿用共用排序按鈕的外觀（table-sorting.css 只套用在主頁面 .content）；手機版改用表格上方的排序選單。 */
+:is(.riser-dialog, .project-roster) .roster-table thead th:has(> .table-sort-button) { padding:0; }
+:is(.riser-dialog, .project-roster) .roster-table th > .table-sort-button { display:flex; align-items:center; gap:.45rem; width:100%; min-height:44px; padding:14px 16px; margin:0; border:0; border-radius:0; box-shadow:none; background:transparent; color:inherit; font:inherit; letter-spacing:inherit; text-align:inherit; white-space:nowrap; cursor:pointer; }
+:is(.riser-dialog, .project-roster) .roster-table th > .table-sort-button:hover { background:rgba(72,96,67,.08); }
+:is(.riser-dialog, .project-roster) .roster-table th > .table-sort-button:focus-visible { outline:2px solid var(--primary,#496044); outline-offset:-3px; }
+:is(.riser-dialog, .project-roster) .roster-table th:is([aria-sort="ascending"], [aria-sort="descending"]) .table-sort-arrow { opacity:1; font-weight:800; }
+:is(.riser-link-sort-bar, .roster-sort-bar) { justify-content:space-between; }
+:is(.riser-link-sort-bar, .roster-sort-bar) .roster-total { margin:0 0 10px; }
 /* 調整版面：拖曳設備或群組移動該元件，拖曳空白處移動圖面。 */
 .riser-layout-tools { align-items:center; flex-wrap:wrap; margin:6px 0; }
 .riser-canvas.editing { outline:2px dashed #c76b12; outline-offset:-2px; }

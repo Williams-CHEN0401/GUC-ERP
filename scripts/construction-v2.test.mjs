@@ -753,7 +753,7 @@ test('riser cable list sorts by cable number, from or to device code, naturally,
   assert.match(ui,/\[`\$\{key\}:desc`,`\$\{name\}（大→小）`\]\]\),linkSortValue\(\)\)\}<\/select>/);
   assert.doesNotMatch(ui,/預設順序/);
   assert.match(ui,/riserLinkSort=\{key,direction:riserLinkSort\?\.key===key&&riserLinkSort\.direction==='asc'\?'desc':'asc'\};updateLinkTable\(key\);/);
-  assert.match(css,/\.riser-dialog \.roster-table th > \.table-sort-button \{/);
+  assert.match(css,/:is\(\.riser-dialog, \.project-roster\) \.roster-table th > \.table-sort-button \{/);
 });
 test('roster adds devices from other main items with the same identity and details, skipping devices already listed',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
@@ -803,4 +803,33 @@ test('roster site sync: network cable number and cabinet come from the riser and
   assert.match(sql,/insert into public\.site_devices\([^)]*network_cable_no,cabinet,status/);
   assert.match(sql,/grant execute on function public\.sync_construction_roster_site_v1\(uuid,uuid,jsonb\) to service_role;/);
   assert.doesNotMatch(sql,/create table|alter table|drop /i);
+});
+
+test('roster device list sorts by column (header buttons and sort menu), natural order with blanks last',()=>{
+  const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
+  const pts=[{code:'CAM10',name:'10樓',type:''},{code:'CAM2',name:'2樓',type:'攝影機'},{code:'SW01',name:'',type:'PoE 交換器'},{code:'CAM1',name:'2樓',type:'攝影機'}];
+  const value=(p,key)=>p[key];
+  const codes=list=>[...list].map(p=>p.code).join(',');
+  // 未選擇排序（或不支援的欄位）：維持清冊原本的順序。
+  assert.equal(codes(c.rosterSortPoints(pts,null,value)),'CAM10,CAM2,SW01,CAM1');
+  assert.equal(codes(c.rosterSortPoints(pts,{key:'bogus',direction:'asc'},value)),'CAM10,CAM2,SW01,CAM1');
+  // 設備編號自然排序：CAM2 在 CAM10 之前；大→小反向。
+  assert.equal(codes(c.rosterSortPoints(pts,{key:'code',direction:'asc'},value)),'CAM1,CAM2,CAM10,SW01');
+  assert.equal(codes(c.rosterSortPoints(pts,{key:'code',direction:'desc'},value)),'SW01,CAM10,CAM2,CAM1');
+  // 數字依大小（2樓在10樓之前）；沒有值的排最後（兩個方向都是）；相同值依設備編號。
+  assert.equal(codes(c.rosterSortPoints(pts,{key:'name',direction:'asc'},value)),'CAM1,CAM2,CAM10,SW01');
+  assert.equal(codes(c.rosterSortPoints(pts,{key:'type',direction:'desc'},value)),'SW01,CAM2,CAM1,CAM10');
+  assert.equal(pts[0].code,'CAM10','排序不改動清冊資料');
+  assert.deepEqual([...vm.runInContext('ROSTER_SORTS',c)].map(([key])=>key),['code','name','type','location','building','wiring','item']);
+  // 畫面：表頭排序按鈕與表格上方的排序選單；排序只重畫表格。
+  const src=readFileSync(new URL('../construction-roster.js',import.meta.url),'utf8');
+  for(const key of ['code','name','type','location','building','item'])assert.match(src,new RegExp(`sortHead\\('${key}'\\)`));
+  assert.match(src,/showWiring\?sortHead\('wiring'\):''/);
+  assert.match(src,/<select data-roster-sort>/);
+  assert.match(src,/data-roster-list><table class="roster-table">/);
+  assert.match(src,/target\.hasAttribute\('data-roster-sort-key'\)[^\n]*updateListTable\(key\)/);
+  assert.match(src,/event\.target\.matches\('\[data-roster-sort\]'\)[^\n]*updateListTable\(\)/);
+  const css=readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8');
+  assert.match(css,/:is\(\.riser-dialog, \.project-roster\) \.roster-table th > \.table-sort-button \{/);
+  assert.match(css,/:is\(\.riser-link-sort-bar, \.roster-sort-bar\) \{ justify-content:space-between; \}/);
 });

@@ -42,6 +42,29 @@ fieldset { min-width: 0; }
 :is(.table-card, .table-wrap) { min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
 :is(.form-grid, .filterbar, .panel-head, .page-actions, .pagination-bar) > * { min-width: 0; }
 :is(.form-grid, .filterbar) :is(input, select, textarea) { max-width: 100%; }
+/* 日期、時間欄位：iPad／iPhone 的瀏覽器（Safari、Chrome 等皆為 WebKit）以系統按鈕樣式繪製時，會改用 content-box
+   並加上最小寬度，寬度 100% 再加上內距與框線後超出所在欄位、文字置中，與相鄰欄位重疊。
+   iOS／iPadOS 改用一般輸入框的繪製方式（點選仍開啟系統日期選擇器），寬度留在所在欄位內、文字靠左；電腦版外觀不變。 */
+input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]) {
+  box-sizing: border-box; min-width: 0; max-width: 100%;
+}
+@supports (-webkit-touch-callout: none) {
+  input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]) { -webkit-appearance: none; appearance: none; }
+}
+input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"])::-webkit-date-and-time-value {
+  margin: 0; text-align: left; min-height: 1.2em; min-height: 1lh;
+}
+/* 平板（觸控、寬度 700px 以上）：清單各欄依內容決定寬度（每欄最寬約 16 個字，超過才換行），表頭不換行、
+   中文詞不拆成單字；表格比畫面寬時在清單框內左右捲動，不再把文字擠成直式。分類表維持原樣。
+   首頁的維修品與待辦工作在平板改為上下排列，避免並排過窄、待辦清單超出卡片。 */
+@media (pointer: coarse) and (min-width: 700px) {
+  :is(.table-card, .table-wrap, .roster-table-scroll, .gr-table) table:not([data-pane="categories"] table, [data-customer-pane="categories"] table) { width: max-content; min-width: 100%; }
+  :is(.table-card, .table-wrap, .roster-table-scroll, .gr-table) table:not([data-pane="categories"] table, [data-customer-pane="categories"] table) thead :is(th, th > button) { white-space: nowrap; }
+  :is(.table-card, .table-wrap, .roster-table-scroll, .gr-table) table:not([data-pane="categories"] table, [data-customer-pane="categories"] table) td { word-break: keep-all; overflow-wrap: break-word; max-width: 16em; }
+  .dashboard-focus .table-card table { table-layout: auto; }
+  .dashboard-focus .table-card table :is(th, td) { width: auto; }
+  .dashboard-pair { grid-template-columns: minmax(0, 1fr); }
+}
 .sidebar { overflow-y: auto; }
 .sidebar :is(.brand, .sidebar-foot) { flex-shrink: 0; }
 .brand > div { min-width: 0; overflow-wrap: anywhere; }
