@@ -350,7 +350,7 @@ const OPERATION_MODULES:Record<string,string[]>={
  suppliers:["create_supplier","update_supplier","delete_supplier"],
  appointments:["upsert_customer_appointment"],
  projects:["save_project_material_estimate","create_project","create_erp_project","update_erp_project","delete_erp_project","create_work_assignment","update_work_assignment","cancel_work_assignment","complete_work_assignment","acknowledge_work_assignment","close_work_content"],
- inventory:["save_item_alias","import_item_aliases","bulk_update_inventory_items","create_product_category","update_product_category","delete_product_category","create_inventory_item","create_inventory_item_batch","update_inventory_item","delete_inventory_item","create_stock_adjustment","create_storage_layout","create_storage_location","update_storage_location","delete_storage_location","update_storage_location_categories","create_storage_assignment","update_storage_assignment","delete_storage_assignment","create_storage_remnant_placement","update_storage_remnant_placement","delete_storage_remnant_placement"],
+ inventory:["save_item_alias","import_item_aliases","bulk_update_inventory_items","create_product_category","update_product_category","delete_product_category","create_inventory_item","create_inventory_item_batch","update_inventory_item","delete_inventory_item","create_stock_adjustment","create_storage_layout","create_storage_location","update_storage_location","delete_storage_location","update_storage_location_categories","create_storage_assignment","update_storage_assignment","delete_storage_assignment","create_storage_remnant_placement","update_storage_remnant_placement","delete_storage_remnant_placement","save_storage_floor_plan","save_storage_shelf_type","delete_storage_shelf_type"],
  pickups:["create_pickup","create_pickup_batch","update_pickup","delete_pickups","update_pickup_document","delete_pickup_document","create_company_tool","update_company_tool","delete_company_tool","create_company_vehicle","update_company_vehicle","delete_company_vehicle","create_tool_checkout","update_tool_checkout","return_tool_checkout","delete_tool_checkout"],
  purchases:["create_supplier_return","update_supplier_return","delete_supplier_return","create_site_return","update_site_return","delete_site_return","cancel_site_return","delete_stock_receipt_document","create_stock_receipt_document","update_stock_receipt_document","create_stock_receipt_batch","update_stock_receipt","delete_stock_receipts"],
  repairs:["upsert_repair_item","delete_repair_item"],
@@ -429,7 +429,7 @@ function toolRequest(operation:string,payload:Row,actor:string):[string,Row] {
  return ["save_tool_checkout_v1",{p_actor:actor,p_action:action,p_payload:out}];
 }
 // 倉儲配置（倉庫／排／組／層、品項上架位置）：沿用 inventory 權限；SQL 端再次檢查權限、版本與層級規則。
-const STORAGE_OPERATIONS=new Set(["create_storage_layout","create_storage_location","update_storage_location","delete_storage_location","update_storage_location_categories","create_storage_assignment","update_storage_assignment","delete_storage_assignment","create_storage_remnant_placement","update_storage_remnant_placement","delete_storage_remnant_placement"]);
+const STORAGE_OPERATIONS=new Set(["create_storage_layout","create_storage_location","update_storage_location","delete_storage_location","update_storage_location_categories","create_storage_assignment","update_storage_assignment","delete_storage_assignment","create_storage_remnant_placement","update_storage_remnant_placement","delete_storage_remnant_placement","save_storage_floor_plan","save_storage_shelf_type","delete_storage_shelf_type"]);
 const storageCode=(value:unknown,label:string)=>{const code=text(value).toUpperCase();if(!/^[A-Z0-9]{1,10}$/.test(code))throw Error(`${label}限 1–10 個英文字母或數字。`);return code;};
 const storageVersion=(value:unknown)=>{const n=Number(value);if(!Number.isInteger(n)||n<1)throw Error("資料版本不正確，請重新載入。");return n;};
 const storageBool=(value:unknown,label:string)=>{if(value!==undefined&&typeof value!=="boolean")throw Error(`${label}格式不正確。`);return value===true;};
@@ -485,6 +485,48 @@ function storageRequest(operation:string,payload:Row,actor:string):[string,Row] 
   const mode=text(payload.mode)||"replace";
   if(!["replace","add","remove"].includes(mode))throw Error("種類規劃操作不正確。");
   return ["set_storage_location_categories_v1",{p_actor:actor,p_payload:{mode,location_ids:storageIds(payload.location_ids,1,200,"層"),category_ids:storageIds(payload.category_ids,mode==="replace"?0:1,30,"貨品種類")}}];
+ }
+ // 倉庫平面圖：地板尺寸＋全部圖塊（貨架＝排、走道、區域標示）一次儲存；SQL 端再檢查排、版本與地板範圍。
+ if(operation==="save_storage_floor_plan"){
+  const warehouse=uuid(payload.warehouse_id);if(!warehouse)throw Error("倉庫識別碼不正確，請重新載入。");
+  const int=(value:unknown,min:number,max:number,label:string)=>{const n=Number(value);if(typeof value!=="number"||!Number.isInteger(n)||n<min||n>max)throw Error(`${label}須為 ${min}–${max} 的整數。`);return n;};
+  const out:Row={warehouse_id:warehouse,width_cm:int(payload.width_cm,100,50000,"地板寬（公分）"),depth_cm:int(payload.depth_cm,100,50000,"地板深（公分）"),grid_cm:payload.grid_cm===undefined?50:Number(payload.grid_cm)};
+  if(![10,25,50,100].includes(out.grid_cm as number))throw Error("格線須為 10、25、50 或 100 公分。");
+  if(payload.row_version!==undefined&&payload.row_version!==null)out.row_version=storageVersion(payload.row_version);
+  if(!Array.isArray(payload.blocks)||payload.blocks.length>500)throw Error("平面圖最多 500 個圖塊。");
+  out.blocks=payload.blocks.map((value:unknown)=>{
+   if(!value||typeof value!=="object"||Array.isArray(value))throw Error("圖塊格式不正確。");
+   const b=value as Row,kind=text(b.kind);
+   if(!["shelf","aisle","zone"].includes(kind))throw Error("圖塊種類不正確。");
+   const block:Row={kind,x_cm:int(b.x_cm,0,50000,"圖塊位置"),y_cm:int(b.y_cm,0,50000,"圖塊位置"),width_cm:int(b.width_cm,10,50000,"圖塊長度"),depth_cm:int(b.depth_cm,10,50000,"圖塊寬度"),rotation:int(b.rotation,0,345,"旋轉角度")};
+   if((block.rotation as number)%15)throw Error("旋轉角度須為每 15 度一格。");
+   if(b.id!==undefined&&b.id!==null&&b.id!==""){const id=uuid(b.id);if(!id)throw Error("圖塊識別碼不正確，請重新載入。");block.id=id;}
+   if(kind==="shelf"){
+    const location=uuid(b.location_id);if(!location)throw Error("貨架須對應此倉庫的排。");block.location_id=location;
+    if(b.shelf_type_id!==undefined&&b.shelf_type_id!==null&&b.shelf_type_id!==""){const type=uuid(b.shelf_type_id);if(!type)throw Error("貨架種類不正確，請重新選擇。");block.shelf_type_id=type;}
+   }else if(text(b.location_id)||text(b.shelf_type_id))throw Error("走道與區域標示不能指定排或貨架種類。");
+   storageText(b,"label",40,"圖塊標籤",block);
+   return block;
+  });
+  return ["save_storage_floor_plan_v1",{p_actor:actor,p_payload:out}];
+ }
+ // 貨架種類：使用者自訂名稱與顏色，平面圖上的貨架以顏色區分。
+ if(operation==="delete_storage_shelf_type"){
+  const id=uuid(payload.id);if(!id)throw Error("貨架種類識別碼不正確，請重新載入。");
+  return ["delete_storage_shelf_type_v1",{p_actor:actor,p_id:id,p_row_version:storageVersion(payload.row_version)}];
+ }
+ if(operation==="save_storage_shelf_type"){
+  const out:Row={};
+  if(payload.id!==undefined&&payload.id!==null&&payload.id!==""){
+   const id=uuid(payload.id);if(!id)throw Error("貨架種類識別碼不正確，請重新載入。");
+   out.id=id;out.row_version=storageVersion(payload.row_version);
+   if(Object.hasOwn(payload,"is_active")){if(typeof payload.is_active!=="boolean")throw Error("啟用狀態格式不正確。");out.is_active=payload.is_active;}
+  }
+  if(!out.id||Object.hasOwn(payload,"name")){const name=limited(payload.name,40);if(!name)throw Error("請填寫貨架種類名稱（最多 40 字）。");out.name=name;}
+  if(!out.id||Object.hasOwn(payload,"color")){const color=text(payload.color).toLowerCase();if(!/^#[0-9a-f]{6}$/.test(color))throw Error("請選擇顏色。");out.color=color;}
+  storageText(payload,"note",200,"備註",out);
+  if(payload.sort_order!==undefined&&payload.sort_order!==null&&payload.sort_order!==""){const n=Number(payload.sort_order);if(!Number.isInteger(n)||n<0||n>100000)throw Error("排序須為 0–100000 的整數。");out.sort_order=n;}
+  return ["save_storage_shelf_type_v1",{p_actor:actor,p_payload:out}];
  }
  // 餘料箱（案場餘料入庫的散料，每列一箱）逐箱指定放置的層。
  if(operation==="delete_storage_remnant_placement"){
@@ -631,7 +673,7 @@ async function restrictedSnapshot(user:AppUser,scopeName:string,optionsOnly=fals
 // 取貨或進貨人員的受限快照也附上倉儲配置（唯讀），供單據位置提示與唯讀配置圖使用；讀取失敗只列入 errors。
 async function withStorageSnapshot(user:AppUser,snapshot:Row,optionsOnly:boolean):Promise<Row> {
  if(optionsOnly)return snapshot;
- try{return {...snapshot,inventory_storage:await rpc("inventory_storage_read_v2",{p_actor:user.id,p_filters:{}})};}
+ try{return {...snapshot,inventory_storage:await rpc("inventory_storage_read_v3",{p_actor:user.id,p_filters:{}})};}
  catch(error){return {...snapshot,errors:[...(Array.isArray(snapshot.errors)?snapshot.errors:[]),{dataset:"inventory_storage",message:error instanceof Error?error.message:"資料載入失敗。"}]};}
 }
 
@@ -802,7 +844,7 @@ async function scopedSnapshot(user: AppUser, scopeName: string, optionsOnly = fa
     if(scopedData&&name==="customer_departments")return [name,await customerDepartmentRows(scopedData.customers)] as const;
     if(scopedData&&protectedDatasets.includes(name))return [name,scopedData[name]||[]] as const;
     if(name==="item_aliases")return [name,((await rpc("item_aliases_read_v1",{p_actor:user.id,p_filters:{integration:true}})) as Row).records] as const;
-    if(name==="inventory_storage")return [name,await rpc("inventory_storage_read_v2",{p_actor:user.id,p_filters:{}})] as const;
+    if(name==="inventory_storage")return [name,await rpc("inventory_storage_read_v3",{p_actor:user.id,p_filters:{}})] as const;
     const definition = datasets[name];
     if(name==="accounts"&&user.permissions&&!hasPermission(user,"users"))return [name,[]] as const;
     if (definition.adminOnly && user.role !== "admin" && !(["accounts","app_roles"].includes(name)&&user.permissions&&hasPermission(user,"users"))) return [name, []] as const;
@@ -2281,14 +2323,14 @@ function redactAuditValue(value: unknown, depth=0): unknown {
   if(typeof value==="string")return value.replace(/Bearer\s+\S+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:password|token|secret|密碼)\s*[:=]\s*[^\s,;]+/gi,"[已遮蔽]");
   return value;
 }
-const AUDIT_ENTITIES:Record<string,string[]>={"customers":["customer_departments","customer_categories","customers","customer_contacts","customer_contract_services","contract_service_types"],"projects":["project_material_estimates","project","projects","project_workers","construction_plans","construction_plan_items","construction_plan_assignees","construction_details","maintenance_details","project_costs"],"assignments":["work_assignment","work_assignments"],"worklogs":["site_work_logs","site_work_log_workers","site_assets","attachments","work_log_access_requests"],"repairs":["repair_items","repair_item","maintenance_events","maintenance_event_equipment","maintenance_event_workers","maintenance_event_result"],"phone":["phone_systems","phone_extensions","phone_terminal_points","phone_terminal_import_logs","phone_system_credentials","phone_terminal_versions"],"monitoring":["sites","site_devices","site_device_credentials","monitoring_device_imports","access_device_imports","site_spreadsheet_imports","site_spreadsheet_templates"],"inventory":["supplier_item_aliases","inventory_item","inventory_items","product_categories","stock_adjustment","stock_adjustments","suppliers","bulk_update_batches","bulk_update_batch_items","inventory_storage_locations","inventory_storage_location_categories","inventory_storage_assignments","inventory_storage_remnant_placements"],"transactions":["stock_receipt","stock_receipts","stock_receipt_customers","stock_transaction_documents","pickup_record","pickup_records","supplier_return_documents","supplier_return_lines","supplier_return_customers","site_return_documents","site_return_lines","company_tools","company_vehicles","tool_checkout_documents","tool_checkout_borrowers","tool_checkout_lines"],"accounts":["app_user","app_users","session","app_roles","role_permissions","project_access","erp_private_access"],"accounting":["accounting_material_prices","accounting_worker_wages","supplier_payment_terms","accounting_payroll","accounting_payables"],"performance":["performance_access","performance_reviews","performance_periods","performance_templates","performance_shared_tasks"],"system":["system_operation","system_backup"]};
+const AUDIT_ENTITIES:Record<string,string[]>={"customers":["customer_departments","customer_categories","customers","customer_contacts","customer_contract_services","contract_service_types"],"projects":["project_material_estimates","project","projects","project_workers","construction_plans","construction_plan_items","construction_plan_assignees","construction_details","maintenance_details","project_costs"],"assignments":["work_assignment","work_assignments"],"worklogs":["site_work_logs","site_work_log_workers","site_assets","attachments","work_log_access_requests"],"repairs":["repair_items","repair_item","maintenance_events","maintenance_event_equipment","maintenance_event_workers","maintenance_event_result"],"phone":["phone_systems","phone_extensions","phone_terminal_points","phone_terminal_import_logs","phone_system_credentials","phone_terminal_versions"],"monitoring":["sites","site_devices","site_device_credentials","monitoring_device_imports","access_device_imports","site_spreadsheet_imports","site_spreadsheet_templates"],"inventory":["supplier_item_aliases","inventory_item","inventory_items","product_categories","stock_adjustment","stock_adjustments","suppliers","bulk_update_batches","bulk_update_batch_items","inventory_storage_locations","inventory_storage_location_categories","inventory_storage_assignments","inventory_storage_remnant_placements","inventory_storage_shelf_types","inventory_storage_floor_plans","inventory_storage_floor_blocks"],"transactions":["stock_receipt","stock_receipts","stock_receipt_customers","stock_transaction_documents","pickup_record","pickup_records","supplier_return_documents","supplier_return_lines","supplier_return_customers","site_return_documents","site_return_lines","company_tools","company_vehicles","tool_checkout_documents","tool_checkout_borrowers","tool_checkout_lines"],"accounts":["app_user","app_users","session","app_roles","role_permissions","project_access","erp_private_access"],"accounting":["accounting_material_prices","accounting_worker_wages","supplier_payment_terms","accounting_payroll","accounting_payables"],"performance":["performance_access","performance_reviews","performance_periods","performance_templates","performance_shared_tasks"],"system":["system_operation","system_backup"]};
 // Metadata only: never persist submitted passwords, salary values or request bodies.
 function auditOperation(operation:string,payload:Row){
  const needed=operationPermission(operation,payload),module=needed?.module||"";
  const types:Record<string,string>={users:"app_users",settings:"app_roles",customers:"customers",suppliers:"suppliers",appointments:"work_assignments",projects:"project",inventory:"inventory_item",pickups:"pickup_record",purchases:"stock_receipt",repairs:"repair_items",phone:"phone_extensions",credentials:"phone_system_credentials",monitoring:"site_devices",monitoring_import:"monitoring_device_imports",history:"maintenance_events",worklogs:"site_work_logs",equipment:"site_devices",backup:"system_backup"};
  let entityType=types[module]||"system_operation";
   if(operation.includes("item_alias"))entityType="supplier_item_aliases";
-  if(STORAGE_OPERATIONS.has(operation))entityType=operation.includes("remnant")?"inventory_storage_remnant_placements":operation.includes("assignment")?"inventory_storage_assignments":operation.includes("categories")?"inventory_storage_location_categories":"inventory_storage_locations";
+  if(STORAGE_OPERATIONS.has(operation))entityType=operation.includes("floor_plan")?"inventory_storage_floor_plans":operation.includes("shelf_type")?"inventory_storage_shelf_types":operation.includes("remnant")?"inventory_storage_remnant_placements":operation.includes("assignment")?"inventory_storage_assignments":operation.includes("categories")?"inventory_storage_location_categories":"inventory_storage_locations";
   if(TOOL_OPERATIONS.has(operation))entityType=operation.endsWith("company_tool")?"company_tools":operation.endsWith("company_vehicle")?"company_vehicles":"tool_checkout_documents";
  if(/supplier_return/.test(operation))entityType="supplier_return_documents";
  else if(/site_return/.test(operation))entityType="site_return_documents";
@@ -2557,7 +2599,7 @@ async function handleRequest(request: Request) {
         return json({scope:"performance",performance:result,current_user:publicUser(user),errors:[]});
       }
       authorizeRead(user,params,request.headers.get("x-guc-system")==="site");
-      if(params.get("scope")==="inventory_storage"){const history=params.get("history_id");if(history&&!uuid(history))throw Error("位置識別碼不正確。");return json({inventory_storage:await rpc("inventory_storage_read_v2",{p_actor:user.id,p_filters:history?{history_id:history}:{}}),current_user:publicUser(user)});}
+      if(params.get("scope")==="inventory_storage"){const history=params.get("history_id");if(history&&!uuid(history))throw Error("位置識別碼不正確。");return json({inventory_storage:await rpc("inventory_storage_read_v3",{p_actor:user.id,p_filters:history?{history_id:history}:{}}),current_user:publicUser(user)});}
       if(params.get("scope")==="item_aliases")return json(await rpc("item_aliases_read_v1",{p_actor:user.id,p_filters:{q:params.get("q")||"",supplier_id:params.get("supplier_id")||"",status:params.get("status")||"",history_id:params.get("history_id")||null,export:params.get("export")==="1"}}));
       if(params.get("scope")==="system_backup_authorization")return json({current_user:publicUser(user),authorized:true,action:params.get("action"),capabilities:{view:hasPermission(user,"system_backups","VIEW"),create:hasPermission(user,"system_backups","CREATE"),restore:hasPermission(user,"system_backups","UPDATE")}});
       if(params.get("entity")!=="shared_work_log")params.forEach(value=>assertPrivatePayload(value));

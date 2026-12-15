@@ -7,7 +7,7 @@ const STORAGE_MOBILE_QUERY='(max-width: 780px)';
 
 function storageNormalize(raw){
  const d=raw&&typeof raw==='object'?raw:{},list=value=>Array.isArray(value)?value:[];
- return {locations:list(d.locations),categories:list(d.categories),assignments:list(d.assignments),remnants:list(d.remnants),permissions:d.permissions&&typeof d.permissions==='object'?d.permissions:{}};
+ return {locations:list(d.locations),categories:list(d.categories),assignments:list(d.assignments),remnants:list(d.remnants),shelf_types:list(d.shelf_types),floor_plans:list(d.floor_plans).map(p=>({...p,blocks:list(p?.blocks)})),permissions:d.permissions&&typeof d.permissions==='object'?d.permissions:{}};
 }
 function storageCompare(a,b){return (Number(a.sort_order)||0)-(Number(b.sort_order)||0)||String(a.code).localeCompare(String(b.code),'en',{numeric:true});}
 function storageIndex(raw){
@@ -23,8 +23,11 @@ function storageIndex(raw){
  const boxById=new Map(),boxesAt=new Map(),boxesOf=new Map();
  for(const r of data.remnants){boxById.set(r.id,r);push(boxesOf,r.inventory_item_id,r);if(r.placement?.location_id)push(boxesAt,r.placement.location_id,r);}
  const unplacedBoxes=data.remnants.filter(storageBoxPlaceable);
+ // 貨架種類與各倉庫的平面圖（read_v3）；舊版資料沒有這兩項時視為尚未設計。
+ const typeById=new Map(data.shelf_types.map(t=>[t.id,t])),plans=new Map(data.floor_plans.map(p=>[p.warehouse_id,p]));
  return {data,byId,path,kids:id=>kids.get(id||'')||[],at:id=>byLocation.get(id)||[],of:id=>byItem.get(id)||[],cats:id=>cats.get(id)||[],
-  box:id=>boxById.get(id),boxesAt:id=>boxesAt.get(id)||[],boxesOf:id=>boxesOf.get(id)||[],unplacedBoxes:()=>unplacedBoxes};
+  box:id=>boxById.get(id),boxesAt:id=>boxesAt.get(id)||[],boxesOf:id=>boxesOf.get(id)||[],unplacedBoxes:()=>unplacedBoxes,
+  shelfType:id=>typeById.get(id),plan:id=>plans.get(id)||null};
 }
 function storageMeters(value){return Math.round((Number(value)||0)*100)/100;}
 // 可以指定位置的餘料箱：入庫單有效、仍有剩餘米數、尚未放到任何層。
@@ -109,6 +112,70 @@ function storageSearch(index,items,query,aliasTerms=()=>[]){
  results.sort((a,b)=>String(a.item.code).localeCompare(String(b.item.code),'en',{numeric:true}));
  return {results,tiers,pathHits};
 }
+
+// 倉庫平面圖：每個倉庫一張（地板寬深與格線，單位公分）。圖塊＝貨架（對應排，排內的組沿長邊由左到右等分）、走道、區域標示。
+// 座標為圖塊中心，以中心旋轉（每 15 度）；畫面用 SVG（viewBox 單位＝公分），顏色用 SVG 的 fill 屬性，不用 style 屬性（網站 CSP）。
+const STORAGE_FLOOR={grid:50,margin:100,bay:100,depth:60,aisle:150,maxCm:50000,maxBlocks:500};
+const STORAGE_FLOOR_KINDS={shelf:'貨架',aisle:'走道',zone:'區域標示'};
+const STORAGE_SHELF_DEFAULT='#9a9584';
+function storageColor(value){const c=String(value||'').toLowerCase();return /^#[0-9a-f]{6}$/.test(c)?c:STORAGE_SHELF_DEFAULT;}
+// 貨架上的文字顏色：依底色亮度選白字或深色字。
+function storageTextColor(hex){const c=storageColor(hex),lin=i=>{const v=parseInt(c.slice(i,i+2),16)/255;return v<=0.03928?v/12.92:((v+0.055)/1.055)**2.4;};return 0.2126*lin(1)+0.7152*lin(3)+0.0722*lin(5)>0.179?'#26302a':'#ffffff';}
+function storageSwatchSvg(color){return `<svg class="storage-swatch" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><rect width="12" height="12" rx="3" fill="${storageColor(color)}"/></svg>`;}
+// 旋轉後外框的一半寬、深（與 save_storage_floor_plan_v1 相同算法）。
+function storageBlockExtents(b){const r=(Number(b.rotation)||0)*Math.PI/180,c=Math.abs(Math.cos(r)),s=Math.abs(Math.sin(r)),w=Number(b.width_cm)||0,d=Number(b.depth_cm)||0;return {hx:(w*c+d*s)/2,hy:(w*s+d*c)/2};}
+// 圖塊（旋轉後的外框）是否在地板內；與資料庫相同容許 1 公分誤差。
+function storageBlockInside(b,width,depth){const {hx,hy}=storageBlockExtents(b);return b.x_cm-hx>=-1&&b.x_cm+hx<=width+1&&b.y_cm-hy>=-1&&b.y_cm+hy<=depth+1;}
+// 兩個旋轉矩形是否重疊（分離軸定理；邊貼邊不算重疊）。
+function storageBlocksOverlap(a,b){
+ const axis=x=>{const r=(Number(x.rotation)||0)*Math.PI/180;return [[Math.cos(r),Math.sin(r)],[-Math.sin(r),Math.cos(r)]];};
+ const reach=(x,[nx,ny])=>{const [[ux,uy],[vx,vy]]=axis(x);return x.width_cm/2*Math.abs(ux*nx+uy*ny)+x.depth_cm/2*Math.abs(vx*nx+vy*ny);};
+ const dx=b.x_cm-a.x_cm,dy=b.y_cm-a.y_cm;
+ return [...axis(a),...axis(b)].every(n=>Math.abs(dx*n[0]+dy*n[1])<reach(a,n)+reach(b,n)-0.5);
+}
+// 貨架、走道互相重疊時提示；區域標示可以蓋在其他圖塊上。
+function storageFloorOverlaps(blocks){const solid=blocks.filter(b=>b.kind!=='zone'),out=[];for(let i=0;i<solid.length;i++)for(let j=i+1;j<solid.length;j++)if(storageBlocksOverlap(solid[i],solid[j]))out.push([solid[i],solid[j]]);return out;}
+function storageSnap(value,grid){return Math.round(value/grid)*grid;}
+// 拖曳或用方向鍵移動：外框左上角對齊格線，並限制在地板內。
+function storageFloorPlace(b,x,y,width,depth,grid){
+ const {hx,hy}=storageBlockExtents(b),fit=(v,h,max)=>h*2>=max?max/2:Math.min(max-h,Math.max(h,v));
+ return {x_cm:Math.round(fit(storageSnap(x-hx,grid)+hx,hx,width)),y_cm:Math.round(fit(storageSnap(y-hy,grid)+hy,hy,depth))};
+}
+// 貨架預設大小：每組 100 公分寬、深 60 公分。
+function storageShelfSize(index,rowId){return {width_cm:Math.max(1,index.kids(rowId).length)*STORAGE_FLOOR.bay,depth_cm:STORAGE_FLOOR.depth};}
+// 尚未設計平面圖時的自動排列：排由上往下排列，排與排之間放走道（與清單檢視相同順序）；設計時可再調整。
+function storageFloorAuto(index,warehouseId){
+ const F=STORAGE_FLOOR,rows=index.kids(warehouseId),sizes=rows.map(r=>storageShelfSize(index,r.id).width_cm),longest=Math.max(400,...sizes),blocks=[];
+ rows.forEach((r,i)=>{
+  const top=F.margin+i*(F.depth+F.aisle);
+  blocks.push({kind:'shelf',location_id:r.id,shelf_type_id:null,label:'',x_cm:F.margin+sizes[i]/2,y_cm:top+F.depth/2,width_cm:sizes[i],depth_cm:F.depth,rotation:0});
+  if(i<rows.length-1)blocks.push({kind:'aisle',location_id:null,shelf_type_id:null,label:'走道',x_cm:F.margin+longest/2,y_cm:top+F.depth+F.aisle/2,width_cm:longest,depth_cm:F.aisle,rotation:0});
+ });
+ const width=Math.min(F.maxCm,Math.ceil((longest+F.margin*2)/F.grid)*F.grid),depth=Math.min(F.maxCm,Math.max(400,Math.ceil((F.margin*2+rows.length*F.depth+Math.max(0,rows.length-1)*F.aisle)/F.grid)*F.grid));
+ return {warehouse_id:warehouseId,width_cm:width,depth_cm:depth,grid_cm:F.grid,row_version:null,blocks,auto:true};
+}
+// 新放上平面圖的貨架：放在目前所有圖塊下方（隔一個走道寬），地板不夠時自動加大。
+function storageFloorAppend(draft,b){
+ const F=STORAGE_FLOOR,grid=draft.grid_cm||F.grid,{hx,hy}=storageBlockExtents(b),bottom=Math.max(0,...draft.blocks.map(x=>x.y_cm+storageBlockExtents(x).hy));
+ b.x_cm=Math.round(F.margin+hx);b.y_cm=Math.round((bottom?bottom+F.aisle:F.margin)+hy);
+ draft.width_cm=Math.min(F.maxCm,Math.max(draft.width_cm,Math.ceil((b.x_cm+hx+F.margin)/grid)*grid));
+ draft.depth_cm=Math.min(F.maxCm,Math.max(draft.depth_cm,Math.ceil((b.y_cm+hy+F.margin)/grid)*grid));
+ return b;
+}
+// 送出的平面圖：地板尺寸＋全部圖塊（有 id 的更新、沒有 id 的新增、沒送出的刪除）；走道與區域標示不帶排與貨架種類。
+function storageFloorPayload(draft){
+ const out={warehouse_id:draft.warehouse_id,width_cm:Math.round(draft.width_cm),depth_cm:Math.round(draft.depth_cm),grid_cm:draft.grid_cm,blocks:draft.blocks.map(b=>{
+  const x={kind:b.kind,label:b.kind==='shelf'?'':String(b.label||'').trim().slice(0,40),x_cm:Math.round(b.x_cm),y_cm:Math.round(b.y_cm),width_cm:Math.round(b.width_cm),depth_cm:Math.round(b.depth_cm),rotation:Number(b.rotation)||0};
+  if(b.id)x.id=b.id;if(b.kind==='shelf'){x.location_id=b.location_id;if(b.shelf_type_id)x.shelf_type_id=b.shelf_type_id;}
+  return x;
+ })};
+ if(draft.row_version)out.row_version=draft.row_version;
+ return out;
+}
+// 指定位置時貨架的狀態：任一層建議放入＝suggested，任一層可放＝placeable，其餘＝blocked。
+function storageShelfPlaceState(index,rowId,itemIds,categoryIds){const states=storageTiersUnder(index,rowId).map(t=>storageTierPlaceState(index,t.id,itemIds,categoryIds));return states.includes('suggested')?'suggested':states.includes('placeable')?'placeable':'blocked';}
+// 一排（貨架）上的品項與餘料箱數。
+function storageRowCount(index,rowId){return storageTiersUnder(index,rowId).reduce((n,t)=>n+index.at(t.id).length+index.boxesAt(t.id).length,0);}
 
 const storageCache={source:undefined,index:storageIndex(null)};
 function storageCurrentIndex(){if(storageCache.source!==state.inventoryStorage){storageCache.source=state.inventoryStorage;storageCache.index=storageIndex(state.inventoryStorage);}return storageCache.index;}
@@ -245,6 +312,9 @@ function refreshSiteReturnStorage(){
  const unassignedItems=()=>items().filter(i=>i.stockStatus==='active'&&!index.of(i.id).length);
  const meters=value=>storageMeters(value);
  const byCode=(a,b)=>String(a.code).localeCompare(String(b.code),'en',{numeric:true});
+ // 檢視方式（平面圖／清單）記在瀏覽器，下次開啟沿用。
+ const MODE_KEY='guc-inventory-storage-mode';
+ const savedMode=()=>{try{return localStorage.getItem(MODE_KEY)==='list'?'list':'floor';}catch{return 'floor';}};
 
  function dialog(title,body,{wide=false}={}){
   const d=document.createElement('dialog');d.className='storage-dialog'+(wide?' storage-dialog-wide':'');d.setAttribute('aria-label',title);
@@ -287,7 +357,7 @@ function refreshSiteReturnStorage(){
  window.renderInventoryStorage=()=>refreshAll(false);
 
  function createView(root,{readonly=false}={}){
-  const view={root,readonly,warehouseId:'',tierId:'',query:'',focusCat:'',editing:false,placing:null,selected:{items:new Set(),boxes:new Set()},collapsed:new Set(),collapsedFor:'',showUnassigned:false,sheet:false,inspect:null,search:{results:[],tiers:new Set()}};
+  const view={root,readonly,mode:savedMode(),rowId:'',design:null,drag:null,saving:false,warehouseId:'',tierId:'',query:'',focusCat:'',editing:false,placing:null,selected:{items:new Set(),boxes:new Set()},collapsed:new Set(),collapsedFor:'',showUnassigned:false,sheet:false,inspect:null,search:{results:[],tiers:new Set()}};
   root.classList.add('storage-view');root.classList.toggle('storage-readonly',readonly);
   root.innerHTML=`<div class="page-actions storage-head"><div><h2>倉儲配置</h2><p>記錄品項放在哪一層；數量仍以即時庫存（期初＋進貨－取貨＋盤點）為準。</p></div><div class="storage-head-actions" data-st-region="actions"></div></div>
 <div class="storage-toolbar"><div class="storage-seg" role="group" aria-label="切換倉庫" data-st-region="warehouses"></div><label class="search storage-search">⌕<input type="search" data-st-search placeholder="搜尋品項編號、品名、品牌、型號或位置代碼（例：1F-A-2）" aria-label="搜尋品項或位置" autocomplete="off"></label><div class="storage-toolbar-actions" data-st-region="tools"></div></div>
@@ -310,10 +380,16 @@ function refreshSiteReturnStorage(){
    const row=storageAncestors(index,view.tierId)[1];if(row)view.collapsed.delete(row.id);
   }
   if(!canEdit)view.editing=false;
+  // 平面圖設計中：換倉庫或切到清單時結束設計（呼叫端先確認未儲存的修改）；已刪除的排不再留在草稿上。
+  if(view.design&&(view.readonly||view.mode!=='floor'||view.design.warehouse_id!==view.warehouseId))view.design=null;
+  if(view.design)view.design.blocks=view.design.blocks.filter(b=>b.kind!=='shelf'||index.byId.get(b.location_id)?.parent_id===view.design.warehouse_id);
+  if(!view.rowId||index.byId.get(view.rowId)?.parent_id!==view.warehouseId)view.rowId=storageAncestors(index,view.tierId)[1]?.id||index.kids(view.warehouseId)[0]?.id||'';
   if(view.inspect&&view.inspect.tierId!==view.tierId)view.inspect=null;
   storagePruneSelection(index,items(),view.selected);
   view.root.classList.toggle('storage-editing',view.editing);
-  region(view,'actions').innerHTML=(p.create?'<button type="button" class="primary" data-st="layout">＋ 快速建立倉庫</button>':'')+(canEdit&&warehouses.length?`<button type="button" class="outline${view.editing?' is-on':''}" data-st="edit" aria-pressed="${view.editing}">${view.editing?'完成編輯':'編輯配置'}</button>`:'');
+  view.root.classList.toggle('storage-designing',!!view.design);
+  const floor=view.mode==='floor',wh=index.byId.get(view.warehouseId),canDesign=floor&&!view.readonly&&!!wh&&!mobile()&&!!(index.plan(view.warehouseId)?p.update:p.create),canTypes=floor&&!!(p.create||p.update||p.delete);
+  region(view,'actions').innerHTML=(p.create?'<button type="button" class="primary" data-st="layout">＋ 快速建立倉庫</button>':'')+(floor?(canDesign&&!view.design?'<button type="button" class="outline" data-st="design">設計平面圖</button>':'')+(canTypes?'<button type="button" class="outline" data-st="shelf-types">貨架種類</button>':''):canEdit&&warehouses.length?`<button type="button" class="outline${view.editing?' is-on':''}" data-st="edit" aria-pressed="${view.editing}">${view.editing?'完成編輯':'編輯配置'}</button>`:'');
   region(view,'warehouses').innerHTML=warehouses.map(w=>`<button type="button" class="${w.id===view.warehouseId?'is-on':''}${storageActive(w)?'':' is-inactive'}" data-st-warehouse="${esc(w.id)}" aria-pressed="${w.id===view.warehouseId}">${esc(w.name||w.code+' 倉庫')}${storageActive(w)?'':'（停用）'}</button>`).join('');
   const boxCount=index.unplacedBoxes().length;
   region(view,'tools').innerHTML=(view.readonly?'':`<button type="button" class="outline" data-st="toggle-unassigned" aria-expanded="${view.showUnassigned}">未上架 <span class="storage-badge">${unassignedItems().length}</span>${boxCount?` <span class="storage-badge is-remnant" title="未上架餘料箱">餘料箱 ${boxCount}</span>`:''}</button>`)+'<button type="button" class="outline" data-st="reload">重新讀取</button>';
@@ -324,7 +400,16 @@ function refreshSiteReturnStorage(){
  function renderLegend(view){
   const used=[...new Set(storageTiersUnder(index,view.warehouseId).flatMap(t=>index.cats(t.id)))].sort((a,b)=>catName(a).localeCompare(catName(b),'zh-Hant'));
   if(view.focusCat&&!used.includes(view.focusCat))view.focusCat='';
-  region(view,'legend').innerHTML=used.length?`<div class="storage-chips" role="group" aria-label="依規劃種類篩選">${used.map(id=>`<button type="button" class="storage-chip${view.focusCat===id?' is-on':view.focusCat?' is-off':''}" data-st-cat="${esc(id)}" aria-pressed="${view.focusCat===id}">${storageCategorySwatch(id)}${esc(catName(id))}</button>`).join('')}</div><p class="storage-hint">點種類只看該種類；色條＝該層規劃種類；⚠＝有種類不符的品項；⛔＝位置已停用。</p>`:'';
+  const chips=used.length?`<div class="storage-chips" role="group" aria-label="依規劃種類篩選">${used.map(id=>`<button type="button" class="storage-chip${view.focusCat===id?' is-on':view.focusCat?' is-off':''}" data-st-cat="${esc(id)}" aria-pressed="${view.focusCat===id}">${storageCategorySwatch(id)}${esc(catName(id))}</button>`).join('')}</div><p class="storage-hint">點種類只看該種類；色條＝該層規劃種類；⚠＝有種類不符的品項；⛔＝位置已停用。</p>`:'';
+  region(view,'legend').innerHTML=(view.mode==='floor'?shelfLegend(view):'')+chips;
+ }
+ // 平面圖的貨架種類圖例：本倉庫平面圖用到的種類與貨架數（未指定種類＝未分類）。
+ function shelfLegend(view){
+  const fp=view.design||index.plan(view.warehouseId),counts=new Map();if(!fp)return '';
+  for(const b of fp.blocks)if(b.kind==='shelf')counts.set(b.shelf_type_id||'',(counts.get(b.shelf_type_id||'')||0)+1);
+  if(!counts.size)return '';
+  const rows=[...counts].map(([id,n])=>{const t=index.shelfType(id);return {name:t?.name||'未分類',color:t?.color||'',n,order:t?Number(t.sort_order)||0:1e9};}).sort((a,b)=>a.order-b.order||a.name.localeCompare(b.name,'zh-Hant'));
+  return `<div class="storage-fp-legend" role="list" aria-label="貨架種類"><b>貨架種類</b>${rows.map(r=>`<span role="listitem">${storageSwatchSvg(r.color)}${esc(r.name)}（${r.n}）</span>`).join('')}</div>`;
  }
  // 指定中的項目（view.placing＝{items:[品項 id],boxes:[餘料箱 id]}）：已刪除、已上架或已用完的項目先剔除，全部剔除時結束指定。
  function livePlacing(pl){
@@ -340,25 +425,29 @@ function refreshSiteReturnStorage(){
   if(!pl){banner.hidden=true;banner.innerHTML='';return;}
   const it=pl.items.length?item(pl.items[0]):null,box=pl.boxes.length?index.box(pl.boxes[0]):null,boxItem=box&&item(box.inventory_item_id),single=pl.items.length+pl.boxes.length===1;
   banner.hidden=false;
-  banner.innerHTML=`<span>${!single?`請點選要放入已選 ${esc(storageSelectionText(pl.items.length,pl.boxes.length))}的層。綠框＝規劃種類都相符或不限種類，灰色＝已停用${pl.items.length?'或已放有其中的品項':''}。`:box?`請點選要放入餘料箱「${esc(box.label)}」（${esc(boxItem.code)} ${esc(boxItem.name)}，剩 ${esc(storageMeters(box.remaining_meters))} 米）的層。綠框＝規劃種類相符或不限種類，灰色＝已停用。`:`請點選要放入「${esc(it.code)} ${esc(it.name)}」的層。綠框＝規劃種類相符或不限種類，灰色＝已停用或已放在該層。`}</span><span class="storage-banner-actions"><button type="button" class="outline" data-st="place-select">改用下拉選單</button><button type="button" class="outline" data-st="place-cancel">取消</button></span>`;
+  banner.innerHTML=`<span>${!single?`請點選要放入已選 ${esc(storageSelectionText(pl.items.length,pl.boxes.length))}的層。綠框＝規劃種類都相符或不限種類，灰色＝已停用${pl.items.length?'或已放有其中的品項':''}。`:box?`請點選要放入餘料箱「${esc(box.label)}」（${esc(boxItem.code)} ${esc(boxItem.name)}，剩 ${esc(storageMeters(box.remaining_meters))} 米）的層。綠框＝規劃種類相符或不限種類，灰色＝已停用。`:`請點選要放入「${esc(it.code)} ${esc(it.name)}」的層。綠框＝規劃種類相符或不限種類，灰色＝已停用或已放在該層。`}${view.mode==='floor'?'<small class="storage-banner-floor">平面圖：先點貨架，再點下方立面圖中的層。</small>':''}</span><span class="storage-banner-actions"><button type="button" class="outline" data-st="place-select">改用下拉選單</button><button type="button" class="outline" data-st="place-cancel">取消</button></span>`;
  }
  function tools(view,l,siblings){
   const p=perms(view),i=siblings.indexOf(l),horizontal=l.kind==='bay';
   return `<span class="storage-tools">${p.update&&siblings.length>1?`<button type="button" data-st-move="${esc(l.id)}" data-dir="-1" ${i<=0?'disabled':''} aria-label="${esc(l.path_code)} 往${horizontal?'左':'上'}移" title="往${horizontal?'左':'上'}移">${horizontal?'◀':'▲'}</button><button type="button" data-st-move="${esc(l.id)}" data-dir="1" ${i>=siblings.length-1?'disabled':''} aria-label="${esc(l.path_code)} 往${horizontal?'右':'下'}移" title="往${horizontal?'右':'下'}移">${horizontal?'▶':'▼'}</button>`:''}${p.update?`<button type="button" data-st-edit="${esc(l.id)}" aria-label="修改 ${esc(l.path_code)}" title="修改">✎</button>`:''}${p.delete?`<button type="button" class="storage-danger" data-st-delete="${esc(l.id)}" aria-label="刪除 ${esc(l.path_code)}" title="刪除">🗑</button>`:''}</span>`;
  }
- function tierHtml(view,t){
+ // items：貨架立面（平面圖點開貨架）在每層列出前 3 個品項或餘料箱名稱。
+ function tierHtml(view,t,{items=false}={}){
   const cats=index.cats(t.id),list=index.at(t.id),boxes=index.boxesAt(t.id),active=storageActive(t),mismatch=list.some(a=>storageIsMismatch(index,t.id,item(a.inventory_item_id)))||boxes.some(r=>storageIsMismatch(index,t.id,item(r.inventory_item_id)));
+  const names=items?[...list.map(a=>item(a.inventory_item_id)?.name||'已刪除的品項'),...boxes.map(r=>`餘料箱 ${r.label}`)]:[];
+  const itemsHtml=items?`<span class="storage-tier-items">${names.length?names.slice(0,3).map(n=>`<span>${esc(n)}</span>`).join('')+(names.length>3?`<span class="storage-muted">另 ${names.length-3} 項</span>`:''):'<span class="storage-muted">（空）</span>'}</span>`:'';
   const pl=view.placing,place=pl?storageTierPlaceState(index,t.id,pl.items,placingItems(pl).map(it=>it.categoryId)):'',count=list.length+boxes.length;
   const cls=['storage-tier',t.id===view.tierId?'is-selected':'',view.search.tiers.has(t.id)?'is-hit':'',view.focusCat&&!cats.includes(view.focusCat)?'is-dim':'',count?'':'is-empty',active?'':'is-inactive',place==='blocked'?'is-blocked':place==='suggested'?'is-placeable is-suggested':place?'is-placeable':''].filter(Boolean).join(' ');
-  return `<button type="button" class="${cls}" data-st-tier="${esc(t.id)}" aria-pressed="${t.id===view.tierId}" aria-label="${esc(t.path_code)}，${esc(catsLabel(cats))}，${list.length} 個品項${boxes.length?`、${boxes.length} 個餘料箱`:''}${active?'':'，已停用'}${mismatch?'，有種類不符的品項':''}"><span class="storage-strip${cats.length?'':' is-none'}">${cats.map(id=>`${storageCategorySwatch(id)}`).join('')}</span><span class="storage-tier-label"><b>${esc(tierLabel(t))}</b><span>${esc(catsLabel(cats))}</span></span><span class="storage-tier-flags">${active?'':'<span aria-hidden="true">⛔</span>'}${mismatch?'<span aria-hidden="true">⚠</span>':''}${count?`<span class="storage-badge">${count}</span>`:''}</span></button>`;
+  return `<button type="button" class="${cls}" data-st-tier="${esc(t.id)}" aria-pressed="${t.id===view.tierId}" aria-label="${esc(t.path_code)}，${esc(catsLabel(cats))}，${list.length} 個品項${boxes.length?`、${boxes.length} 個餘料箱`:''}${active?'':'，已停用'}${mismatch?'，有種類不符的品項':''}"><span class="storage-strip${cats.length?'':' is-none'}">${cats.map(id=>`${storageCategorySwatch(id)}`).join('')}</span><span class="storage-tier-label"><b>${esc(tierLabel(t))}</b><span>${esc(catsLabel(cats))}</span>${itemsHtml}</span><span class="storage-tier-flags">${active?'':'<span aria-hidden="true">⛔</span>'}${mismatch?'<span aria-hidden="true">⚠</span>':''}${count?`<span class="storage-badge">${count}</span>`:''}</span></button>`;
  }
  function renderPlan(view){
   const plan=region(view,'plan'),p=perms(view);
   if(!state.inventoryStorage){plan.innerHTML='<p class="storage-empty">倉儲配置資料尚未載入，請按「重新讀取」。</p>';return;}
   const wh=index.byId.get(view.warehouseId);
   if(!wh){plan.innerHTML=`<div class="storage-empty"><p>尚未建立倉庫。</p><p class="storage-hint">${p.create?'按「＋ 快速建立倉庫」，一次建立倉庫、排、組、層（例如 1F：A、B、C 三排，每排 3 組，每組 3 層）。':'請由具有庫存新增權限的人員建立倉庫配置。'}</p></div>`;return;}
+  if(view.mode==='floor'){renderFloor(view,wh);return;}
   const rows=index.kids(wh.id),warehouses=index.kids('');
-  const head=`<div class="storage-plan-head"><h3>${esc(wh.name||wh.code+' 倉庫')} <span class="storage-code">${esc(wh.code)}</span>${storageActive(wh)?'':'<span class="storage-tag is-inactive">已停用</span>'}</h3><span class="storage-hint">${rows.length} 排・${storageTiersUnder(index,wh.id).length} 層　點任一層查看內容</span>${view.editing?tools(view,wh,warehouses):''}</div>`;
+  const head=`<div class="storage-plan-head"><h3>${esc(wh.name||wh.code+' 倉庫')} <span class="storage-code">${esc(wh.code)}</span>${storageActive(wh)?'':'<span class="storage-tag is-inactive">已停用</span>'}</h3><span class="storage-hint">${rows.length} 排・${storageTiersUnder(index,wh.id).length} 層　點任一層查看內容</span>${view.editing?tools(view,wh,warehouses):''}${modeSwitch(view)}</div>`;
   const body=rows.map((r,ri)=>{
    const bays=index.kids(r.id),tierCount=storageTiersUnder(index,r.id).length,itemCount=storageTiersUnder(index,r.id).reduce((n,t)=>n+index.at(t.id).length+index.boxesAt(t.id).length,0),collapsed=view.collapsed.has(r.id);
    return `<section class="storage-row${collapsed?' is-collapsed':''}${storageActive(r)?'':' is-inactive'}" data-st-row="${esc(r.id)}"><div class="storage-row-label"><button type="button" class="storage-row-toggle" data-st-toggle="${esc(r.id)}" aria-expanded="${!collapsed}"><b>${esc(r.code)}</b><small>${esc(r.name||'排')}</small><span class="storage-row-meta">${tierCount} 層・${itemCount} 項</span></button>${view.editing?tools(view,r,rows):''}</div><div class="storage-bays" data-bays="${Math.max(1,bays.length)}">${bays.map(b=>`<div class="storage-bay${storageActive(b)?'':' is-inactive'}"><div class="storage-bay-title"><span>第 ${esc(b.code)} 組${b.name?'｜'+esc(b.name):''}</span>${view.editing?tools(view,b,bays):''}</div>${[...index.kids(b.id)].reverse().map(t=>tierHtml(view,t)).join('')}${view.editing&&p.create?`<button type="button" class="storage-add" data-st-add="tier" data-parent="${esc(b.id)}">＋ 新增層</button>`:''}</div>`).join('')}${view.editing&&p.create?`<button type="button" class="storage-add storage-add-bay" data-st-add="bay" data-parent="${esc(r.id)}">＋ 新增組</button>`:''}${bays.length||view.editing?'':'<p class="storage-hint">此排尚未建立組。</p>'}</div></section>${ri<rows.length-1?'<div class="storage-aisle" aria-hidden="true">走　道</div>':''}`;
@@ -367,6 +456,329 @@ function refreshSiteReturnStorage(){
   // 網站 CSP（style-src 'self'）會擋下 HTML 的 style 屬性，組數改用 CSSOM 設定。
   plan.querySelectorAll('.storage-bays[data-bays]').forEach(el=>el.style.setProperty('--bays',el.dataset.bays));
  }
+ // ── 平面圖 ──────────────────────────────────────────────
+ const SVG_NS='http://www.w3.org/2000/svg';
+ let svgSeq=0,fpSeq=0;
+ const fpKey=()=>`new-${++fpSeq}`;
+ const fpUnit=fp=>Math.max(fp.width_cm,fp.depth_cm)/100;
+ const fpNum=n=>Math.round(n*10)/10;
+ const fpMeters=cm=>`${Math.round(cm)/100}`;
+ const rowName=r=>r?`${r.code} 排`:'已刪除的排';
+ const blockName=b=>b.kind==='shelf'?rowName(index.byId.get(b.location_id)):(b.label||STORAGE_FLOOR_KINDS[b.kind]);
+ function modeSwitch(view){
+  if(view.design)return '';
+  const floor=view.mode==='floor';
+  return `<div class="storage-seg storage-mode" role="group" aria-label="檢視方式"><button type="button" class="${floor?'is-on':''}" data-st-mode="floor" aria-pressed="${floor}">平面圖</button><button type="button" class="${floor?'':'is-on'}" data-st-mode="list" aria-pressed="${!floor}">清單</button></div>`;
+ }
+ function setMode(view,mode){
+  if(view.mode===mode)return;
+  view.mode=mode;view.editing=false;try{localStorage.setItem(MODE_KEY,mode);}catch{}
+  render(view);
+ }
+ function fpContext(view,fp,design,{overlaps=true}={}){
+  const pl=view.placing;
+  return {u:fpUnit(fp),id:view.svgId||(view.svgId=`storage-fp-${++svgSeq}`),design,pl,cats:pl?placingItems(pl).map(it=>it.categoryId):[],
+   overlap:design&&overlaps?new Set(storageFloorOverlaps(design.blocks).flat()):new Set()};
+ }
+ // 一個圖塊：外層只平移（文字保持正立），內層旋轉；貨架以種類顏色填色、組以細線分隔、粗線為取貨面。
+ function blockSvg(view,b,ctx){
+  const w=Number(b.width_cm),d=Number(b.depth_cm),u=ctx.u,design=ctx.design,shelf=b.kind==='shelf',row=shelf?index.byId.get(b.location_id):null;
+  const cls=['storage-fp-block',`storage-fp-${b.kind}`];
+  let title=blockName(b),attrs='',fill='',ink='',label=b.label||STORAGE_FLOOR_KINDS[b.kind],extra='',dividers='',front='';
+  if(shelf){
+   const type=index.shelfType(b.shelf_type_id),bays=index.kids(b.location_id).length,tiers=storageTiersUnder(index,b.location_id),count=storageRowCount(index,b.location_id);
+   fill=storageColor(type?.color);ink=storageTextColor(fill);label=row?row.code:'?';
+   title=`${rowName(row)}｜${type?type.name:'未分類'}｜${bays} 組・${tiers.length} 層・${count} 項`;
+   if(count)extra=`<tspan class="storage-fp-count" dx="${fpNum(Math.min(w,d)*0.12+u*0.3)}">${count}</tspan>`;
+   if(bays>1)dividers=`<path class="storage-fp-bays" d="${Array.from({length:bays-1},(_,i)=>`M${fpNum(-w/2+w*(i+1)/bays)} ${fpNum(-d/2)}V${fpNum(d/2)}`).join('')}"/>`;
+   front=`<line class="storage-fp-front" x1="${fpNum(-w/2)}" y1="${fpNum(d/2)}" x2="${fpNum(w/2)}" y2="${fpNum(d/2)}"/>`;
+   if(row&&!storageActive(row))cls.push('is-inactive');
+   if(!design){
+    if(view.rowId===b.location_id)cls.push('is-selected');
+    if(tiers.some(t=>view.search.tiers.has(t.id)))cls.push('is-hit');
+    if(view.focusCat&&!tiers.some(t=>index.cats(t.id).includes(view.focusCat)))cls.push('is-dim');
+    if(ctx.pl){const state=storageShelfPlaceState(index,b.location_id,ctx.pl.items,ctx.cats);cls.push(state==='blocked'?'is-blocked':state==='suggested'?'is-suggested':'is-placeable');}
+    attrs=` data-st-shelf="${esc(b.location_id)}" tabindex="0" role="button" aria-pressed="${view.rowId===b.location_id}" aria-label="${esc(title)}"`;
+   }
+  }
+  if(design){
+   if(design.selected===b.key)cls.push('is-selected');
+   if(ctx.overlap.has(b))cls.push('is-overlap');
+   if(!storageBlockInside(b,design.width_cm,design.depth_cm))cls.push('is-outside');
+   attrs=` data-fp-key="${esc(b.key)}" tabindex="0" role="button" aria-label="${esc(title)}（可拖曳移動）"`;
+  }else if(!shelf)attrs=' aria-hidden="true"';
+  const fs=shelf?Math.min(Math.max(Math.min(w,d)*0.6,u*1.6),u*4.5):Math.min(Math.max(Math.min(w,d)*0.4,u*1.4),u*3.5),hs=u*0.8;
+  const body=`<rect class="storage-fp-body" x="${fpNum(-w/2)}" y="${fpNum(-d/2)}" width="${fpNum(w)}" height="${fpNum(d)}" rx="${fpNum(Math.min(w,d)*0.06)}"${shelf?` fill="${fill}"`:b.kind==='aisle'?` fill="url(#${ctx.id}-hatch)"`:''}/>`;
+  const handle=design&&design.selected===b.key?`<rect class="storage-fp-handle" data-fp-resize="${esc(b.key)}" x="${fpNum(w/2-hs)}" y="${fpNum(d/2-hs)}" width="${fpNum(hs*2)}" height="${fpNum(hs*2)}" rx="${fpNum(hs*0.3)}"/>`:'';
+  const text=`<text class="storage-fp-label" font-size="${fpNum(fs)}" text-anchor="middle" dominant-baseline="central"${shelf?` fill="${ink}" stroke="${fill}" stroke-width="${fpNum(fs*0.16)}"`:''}>${esc(label)}${extra}</text>`;
+  return `<g class="${cls.join(' ')}" transform="translate(${fpNum(b.x_cm)} ${fpNum(b.y_cm)})"${attrs}><title>${esc(title)}</title><g transform="rotate(${Number(b.rotation)||0})">${body}${dividers}${front}</g>${text}${handle?`<g transform="rotate(${Number(b.rotation)||0})">${handle}</g>`:''}</g>`;
+ }
+ function floorSvg(view,fp,design){
+  const W=fp.width_cm,D=fp.depth_cm,ctx=fpContext(view,fp,design),u=ctx.u,pad=u*1.2,id=ctx.id,hatch=fpNum(u*1.6);
+  let grid=fp.grid_cm||STORAGE_FLOOR.grid;while(Math.max(W,D)/grid>150)grid*=2;
+  // 區域標示在最下層、走道其次、貨架在最上層；設計中選取的圖塊最後畫（調整大小的方塊不被遮住）。
+  const order={zone:0,aisle:1,shelf:2},blocks=[...fp.blocks].sort((a,b)=>order[a.kind]-order[b.kind]||(design?Number(a.key===design.selected)-Number(b.key===design.selected):0));
+  const wh=index.byId.get(fp.warehouse_id);
+  return `<svg class="storage-fp-svg" xmlns="${SVG_NS}" viewBox="${fpNum(-pad)} ${fpNum(-pad)} ${fpNum(W+pad*2)} ${fpNum(D+pad*2)}" role="group" aria-label="${esc(wh?.name||wh?.code||'')} 平面圖，地板 ${fpMeters(W)} × ${fpMeters(D)} 公尺"><defs><pattern id="${id}-grid" width="${grid}" height="${grid}" patternUnits="userSpaceOnUse"><path class="storage-fp-gridline" d="M${grid} 0H0V${grid}" stroke-width="${fpNum(u*0.08)}"/></pattern><pattern id="${id}-hatch" width="${hatch}" height="${hatch}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="storage-fp-hatchbg" width="${hatch}" height="${hatch}"/><line class="storage-fp-hatchline" x1="0" y1="0" x2="0" y2="${hatch}" stroke-width="${fpNum(u*0.35)}"/></pattern></defs><rect class="storage-fp-floor" width="${W}" height="${D}"/><rect class="storage-fp-grid" width="${W}" height="${D}" fill="url(#${id}-grid)"/>${blocks.map(b=>blockSvg(view,b,ctx)).join('')}<rect class="storage-fp-outline" width="${W}" height="${D}"/></svg>`;
+ }
+ // 貨架立面：點平面圖上的貨架後，在下方依「組」由左到右、「層」由上到下列出各層的品項；點層＝與清單檢視相同的層內容與指定流程。
+ function elevationHtml(view){
+  const row=index.byId.get(view.rowId);if(!row||row.parent_id!==view.warehouseId)return '';
+  const block=(index.plan(view.warehouseId)?.blocks||[]).find(b=>b.location_id===row.id),type=index.shelfType(block?.shelf_type_id),bays=index.kids(row.id),tiers=storageTiersUnder(index,row.id);
+  return `<section class="storage-elevation" data-st-elevation aria-label="${esc(rowName(row))}貨架立面"><div class="storage-elevation-head"><h4>${storageSwatchSvg(type?.color)}${esc(rowName(row))}${row.name?`｜${esc(row.name)}`:''}<span class="storage-tag">${esc(type?.name||'未分類')}</span>${storageActive(row)?'':'<span class="storage-tag is-inactive">已停用</span>'}</h4><span class="storage-hint">${bays.length} 組・${tiers.length} 層・${storageRowCount(index,row.id)} 項｜每組由上往下為最上層到第 1 層，點任一層查看或指定品項</span></div><div class="storage-bays" data-bays="${Math.max(1,bays.length)}">${bays.map(b=>`<div class="storage-bay${storageActive(b)?'':' is-inactive'}"><div class="storage-bay-title"><span>第 ${esc(b.code)} 組${b.name?'｜'+esc(b.name):''}</span></div>${[...index.kids(b.id)].reverse().map(t=>tierHtml(view,t,{items:true})).join('')||'<p class="storage-hint">此組尚未建立層。</p>'}</div>`).join('')||'<p class="storage-hint">此排尚未建立組，請切到「清單」並按「編輯配置」新增組與層。</p>'}</div></section>`;
+ }
+ function floorWarnings(d){
+  const outside=d.blocks.filter(b=>!storageBlockInside(b,d.width_cm,d.depth_cm)),over=storageFloorOverlaps(d.blocks),list=[];
+  if(outside.length)list.push(`超出地板：${outside.map(blockName).join('、')}（請移回地板內或加大地板，否則無法儲存）`);
+  if(over.length)list.push(`重疊：${over.slice(0,8).map(([a,b])=>`${blockName(a)} 與 ${blockName(b)}`).join('、')}${over.length>8?` 等 ${over.length} 處`:''}`);
+  if(d.blocks.length>STORAGE_FLOOR.maxBlocks)list.push(`圖塊超過 ${STORAGE_FLOOR.maxBlocks} 個，請刪除部分走道或區域標示。`);
+  return list.length?`<p class="storage-warn">${list.map(x=>'⚠ '+esc(x)).join('<br>')}</p>`:'';
+ }
+ function designTray(view,d){
+  const placed=new Set(d.blocks.filter(b=>b.kind==='shelf').map(b=>b.location_id)),loose=index.kids(d.warehouse_id).filter(r=>!placed.has(r.id));
+  return loose.length?`<span class="storage-hint">尚未放上平面圖的排：</span>${loose.map(r=>`<button type="button" class="storage-chip" data-fp-place="${esc(r.id)}">＋ ${esc(rowName(r))}</button>`).join('')}`:'<span class="storage-hint">所有的排都已放上平面圖。</span>';
+ }
+ function renderFloor(view,wh){
+  const plan=region(view,'plan'),p=perms(view),design=view.design,saved=index.plan(wh.id),fp=design||saved||storageFloorAuto(index,wh.id),rows=index.kids(wh.id);
+  const state=design?'（設計中，尚未儲存）':saved?'':'（自動排列，尚未設計）';
+  const head=`<div class="storage-plan-head"><h3>${esc(wh.name||wh.code+' 倉庫')} <span class="storage-code">${esc(wh.code)}</span>${storageActive(wh)?'':'<span class="storage-tag is-inactive">已停用</span>'}</h3><span class="storage-hint">${rows.length} 排・${storageTiersUnder(index,wh.id).length} 層・<span data-fp-size>地板 ${fpMeters(fp.width_cm)} × ${fpMeters(fp.depth_cm)} 公尺</span>${state}</span>${modeSwitch(view)}</div>`;
+  const canvas=`<div class="storage-floor${design?' is-designing':''}" data-fp-canvas>${floorSvg(view,fp,design)}</div>`;
+  if(design){
+   const bar=`<div class="storage-fp-bar storage-form"><label>地板寬（公尺）<input type="number" data-fp-floor="width" min="1" max="500" step="0.5" value="${fpMeters(design.width_cm)}"></label><label>地板深（公尺）<input type="number" data-fp-floor="depth" min="1" max="500" step="0.5" value="${fpMeters(design.depth_cm)}"></label><label>格線<select data-fp-floor="grid">${[10,25,50,100].map(g=>`<option value="${g}" ${g===design.grid_cm?'selected':''}>${g} 公分</option>`).join('')}</select></label><span class="storage-fp-tools"><button type="button" class="outline" data-st="fp-add-aisle">＋ 走道</button><button type="button" class="outline" data-st="fp-add-zone">＋ 區域標示</button>${p.create?'<button type="button" class="outline" data-st="fp-add-row">＋ 新增排</button>':''}<button type="button" class="outline" data-st="fp-auto">自動排列</button></span><span class="storage-fp-save"><button type="button" class="outline" data-st="design-cancel" data-fp-busy>取消</button><button type="button" class="primary" data-st="design-save" data-fp-busy>儲存平面圖</button></span></div>`;
+   plan.innerHTML=head+bar+`<p class="storage-hint">拖曳圖塊移動（對齊格線），拖曳選取圖塊右下角的方塊調整大小；選取後可用方向鍵移動（Shift＝5 格）、R 旋轉 15 度（Shift＋R 反向）、Delete 移出平面圖。粗線＝貨架取貨面，貨架內的組由左到右為第 1 組起。</p>`+canvas+`<div class="storage-fp-warn" data-fp-warn role="status">${floorWarnings(design)}</div><div class="storage-fp-tray" data-fp-tray>${designTray(view,design)}</div>`;
+  }else{
+   const placed=new Set(fp.blocks.filter(b=>b.kind==='shelf').map(b=>b.location_id)),loose=saved?rows.filter(r=>!placed.has(r.id)):[];
+   const tray=loose.length?`<div class="storage-fp-tray"><span class="storage-hint">未擺放到平面圖的排：</span>${loose.map(r=>`<button type="button" class="storage-chip${r.id===view.rowId?' is-on':''}" data-st-shelf="${esc(r.id)}" aria-pressed="${r.id===view.rowId}">${esc(rowName(r))}</button>`).join('')}</div>`:'';
+   plan.innerHTML=head+`<p class="storage-hint">點平面圖上的貨架，下方會列出該排各組、各層的品項。顏色＝貨架種類，粗線＝取貨面，數字＝品項與餘料箱數。${rows.length?'':'此倉庫尚未建立排。'}</p>`+canvas+tray+elevationHtml(view);
+  }
+  // 網站 CSP（style-src 'self'）會擋下 HTML 的 style 屬性，組數改用 CSSOM 設定。
+  plan.querySelectorAll('.storage-bays[data-bays]').forEach(el=>el.style.setProperty('--bays',el.dataset.bays));
+ }
+ // 設計中只重畫平面圖、提示與待放清單（不重畫工具列，輸入中的欄位不會失去焦點）。
+ function paintFloor(view,{focus=false}={}){
+  const d=view.design,plan=region(view,'plan'),canvas=plan.querySelector('[data-fp-canvas]');if(!d)return;
+  if(!canvas){renderPlan(view);return;}
+  canvas.innerHTML=floorSvg(view,d,d);
+  const warn=plan.querySelector('[data-fp-warn]'),tray=plan.querySelector('[data-fp-tray]'),size=plan.querySelector('[data-fp-size]');
+  if(warn)warn.innerHTML=floorWarnings(d);if(tray)tray.innerHTML=designTray(view,d);if(size)size.textContent=`地板 ${fpMeters(d.width_cm)} × ${fpMeters(d.depth_cm)} 公尺`;
+  if(focus&&d.selected)canvas.querySelector(`[data-fp-key="${CSS.escape(d.selected)}"]`)?.focus({preventScroll:true});
+ }
+ function selectShelf(view,rowId){
+  const row=index.byId.get(rowId);if(!row)return;
+  const tiers=storageTiersUnder(index,rowId);
+  view.rowId=rowId;view.sheet=false;
+  if(tiers.length&&!tiers.some(t=>t.id===view.tierId))view.tierId=(tiers.find(t=>index.at(t.id).length||index.boxesAt(t.id).length)||tiers[0]).id;
+  render(view);
+  region(view,'plan').querySelector('[data-st-elevation]')?.scrollIntoView({block:'nearest',behavior:'smooth'});
+ }
+ function startDesign(view){
+  const wh=index.byId.get(view.warehouseId);if(!wh||mobile())return;
+  const saved=index.plan(wh.id),base=saved||storageFloorAuto(index,wh.id);
+  view.design={warehouse_id:wh.id,row_version:saved?.row_version||null,width_cm:base.width_cm,depth_cm:base.depth_cm,grid_cm:base.grid_cm||STORAGE_FLOOR.grid,blocks:base.blocks.map(b=>({...b,key:b.id||fpKey()})),selected:'',dirty:false};
+  view.placing=null;view.editing=false;render(view);
+  region(view,'plan').scrollIntoView({block:'start',behavior:'smooth'});
+ }
+ // 離開設計（取消、換倉庫、開始指定位置）：有未儲存的修改時先確認。
+ function leaveDesign(view){
+  if(!view.design)return true;
+  if(view.design.dirty&&!confirm('平面圖尚未儲存，確定放棄這次的修改？'))return false;
+  view.design=null;view.drag=null;return true;
+ }
+ async function saveDesign(view){
+  const d=view.design;if(!d||view.saving)return;
+  const outside=d.blocks.filter(b=>!storageBlockInside(b,d.width_cm,d.depth_cm));
+  if(outside.length){showToast(`${outside.map(blockName).join('、')} 超出地板範圍，請移回地板內或加大地板。`,'無法儲存');return;}
+  if(d.blocks.length>STORAGE_FLOOR.maxBlocks){showToast(`平面圖最多 ${STORAGE_FLOOR.maxBlocks} 個圖塊。`,'無法儲存');return;}
+  const over=storageFloorOverlaps(d.blocks);
+  if(over.length&&!confirm(`有 ${over.length} 處貨架或走道重疊：${over.slice(0,5).map(([a,b])=>`${blockName(a)} 與 ${blockName(b)}`).join('、')}${over.length>5?' 等':''}。\n\n仍要儲存嗎？`))return;
+  const buttons=[...region(view,'plan').querySelectorAll('[data-fp-busy]')];
+  view.saving=true;buttons.forEach(b=>b.disabled=true);
+  try{await write('save_storage_floor_plan',storageFloorPayload(d));view.design=null;await reload();showToast('平面圖已儲存');}
+  catch(error){showToast(error.message,'平面圖儲存失敗');}
+  finally{view.saving=false;buttons.forEach(b=>b.disabled=false);}
+ }
+ const selectedBlock=view=>view.design?.blocks.find(b=>b.key===view.design.selected)||null;
+ function designChanged(view,{focus=false,full=false}={}){
+  view.design.dirty=true;
+  if(full){renderPlan(view);renderLegend(view);if(focus)paintFloor(view,{focus});}else paintFloor(view,{focus});
+  syncInspector(view);
+ }
+ function addBlock(view,kind){
+  const d=view.design;if(!d)return;
+  const b={key:fpKey(),kind,location_id:null,shelf_type_id:null,label:kind==='aisle'?'走道':'區域',rotation:0,...(kind==='aisle'?{width_cm:300,depth_cm:150}:{width_cm:300,depth_cm:300})};
+  Object.assign(b,storageFloorPlace(b,d.width_cm/2,d.depth_cm/2,d.width_cm,d.depth_cm,d.grid_cm));
+  d.blocks.push(b);d.selected=b.key;designChanged(view,{focus:true});
+ }
+ function addShelfBlock(view,rowId){
+  const d=view.design;if(!d||!index.byId.has(rowId)||d.blocks.some(b=>b.kind==='shelf'&&b.location_id===rowId))return;
+  const b={key:fpKey(),kind:'shelf',location_id:rowId,shelf_type_id:null,label:'',rotation:0,...storageShelfSize(index,rowId)};
+  storageFloorAppend(d,b);d.blocks.push(b);d.selected=b.key;designChanged(view,{focus:true,full:true});
+ }
+ function copyBlock(view){
+  const d=view.design,b=selectedBlock(view);if(!b||b.kind==='shelf')return;
+  const c={...b,key:fpKey()};delete c.id;
+  Object.assign(c,storageFloorPlace(c,b.x_cm+d.grid_cm*2,b.y_cm+d.grid_cm*2,d.width_cm,d.depth_cm,d.grid_cm));
+  d.blocks.push(c);d.selected=c.key;designChanged(view,{focus:true});
+ }
+ function removeBlock(view,b){const d=view.design;if(!d||!b)return;d.blocks=d.blocks.filter(x=>x!==b);d.selected='';designChanged(view,{full:b.kind==='shelf'});}
+ function rotateBlock(view,b,delta){
+  const d=view.design;b.rotation=(((Number(b.rotation)||0)+delta)%360+360)%360;
+  Object.assign(b,storageFloorPlace(b,b.x_cm,b.y_cm,d.width_cm,d.depth_cm,d.grid_cm));
+ }
+ // 自動排列：依排的順序重排全部貨架與走道（保留貨架種類與既有圖塊），區域標示不動。
+ function autoArrange(view){
+  const d=view.design;if(!d||!confirm('依排的順序重新排列全部貨架與走道？\n貨架種類會保留，區域標示不動；儲存前都可以再調整或取消。'))return;
+  const auto=storageFloorAuto(index,d.warehouse_id),shelves=new Map(d.blocks.filter(b=>b.kind==='shelf').map(b=>[b.location_id,b])),aisles=d.blocks.filter(b=>b.kind==='aisle');
+  const blocks=auto.blocks.map(b=>{const old=b.kind==='shelf'?shelves.get(b.location_id):aisles.shift();return {...b,key:old?.key||fpKey(),...(old?.id?{id:old.id}:{}),shelf_type_id:b.kind==='shelf'?old?.shelf_type_id||null:null,label:b.kind==='shelf'?'':old?.label||b.label};});
+  d.blocks=[...blocks,...d.blocks.filter(b=>b.kind==='zone')];d.width_cm=Math.max(d.width_cm,auto.width_cm);d.depth_cm=Math.max(d.depth_cm,auto.depth_cm);d.selected='';
+  designChanged(view,{full:true});
+ }
+ function applyFloorField(view,input){
+  const d=view.design;if(!d)return;
+  if(input.dataset.fpFloor==='grid')d.grid_cm=[10,25,50,100].includes(Number(input.value))?Number(input.value):STORAGE_FLOOR.grid;
+  else{const cm=Math.round(Number(input.value)*100);if(!Number.isFinite(cm)||!input.value)return;const v=Math.min(STORAGE_FLOOR.maxCm,Math.max(100,cm));d[input.dataset.fpFloor==='width'?'width_cm':'depth_cm']=v;input.value=fpMeters(v);}
+  designChanged(view);
+ }
+ function applyBlockField(view,input){
+  const b=selectedBlock(view);if(!b)return;
+  const name=input.dataset.fpField,value=input.value;
+  if(name==='location_id'){if(!index.byId.has(value))return;b.location_id=value;}
+  else if(name==='shelf_type_id')b.shelf_type_id=value||null;
+  else if(name==='label')b.label=value.trim().slice(0,40);
+  else if(name==='rotation')b.rotation=Number(value)||0;
+  else{const n=Math.round(Number(value));if(!value||!Number.isFinite(n))return;b[name]=['width_cm','depth_cm'].includes(name)?Math.min(STORAGE_FLOOR.maxCm,Math.max(10,n)):Math.min(STORAGE_FLOOR.maxCm,Math.max(0,n));}
+  designChanged(view,{full:name==='location_id'});
+  if(name==='shelf_type_id')renderLegend(view);
+ }
+ // 圖塊設定（設計中右側面板）：種類、排、貨架種類、大小、位置與旋轉。
+ function renderInspector(view){
+  const panel=region(view,'panel'),d=view.design,p=perms(view),b=selectedBlock(view);
+  panel.dataset.fpFor=b?.key||'';
+  if(!b){
+   const counts=Object.keys(STORAGE_FLOOR_KINDS).map(k=>`${d.blocks.filter(x=>x.kind===k).length} 個${STORAGE_FLOOR_KINDS[k]}`).join('、');
+   panel.innerHTML=`<div class="storage-panel-top"><div class="storage-crumb">設計平面圖</div></div><h3>圖塊設定</h3><p class="storage-hint">點選平面圖上的貨架、走道或區域標示，即可調整貨架種類、大小、位置與旋轉角度。</p><p class="storage-hint">目前：${esc(counts)}。</p><p class="storage-hint">貨架對應「排」；排內的組與層請在「清單」檢視的「編輯配置」修改。平面圖只記錄擺放位置，不會改動排、組、層與品項。</p>`;
+   return;
+  }
+  const shelf=b.kind==='shelf',used=new Set(d.blocks.filter(x=>x.kind==='shelf'&&x!==b).map(x=>x.location_id));
+  const rows=index.kids(d.warehouse_id).filter(r=>!used.has(r.id)||r.id===b.location_id),types=index.data.shelf_types.filter(t=>t.is_active||t.id===b.shelf_type_id);
+  const num=(name,label,min)=>`<label>${label}<input type="number" data-fp-field="${name}" min="${min}" max="${STORAGE_FLOOR.maxCm}" step="1" value="${Math.round(Number(b[name])||0)}"></label>`;
+  const fields=shelf?`<label>排<select data-fp-field="location_id">${rows.map(r=>`<option value="${esc(r.id)}" ${r.id===b.location_id?'selected':''}>${esc(rowName(r))}${r.name?'｜'+esc(r.name):''}（${index.kids(r.id).length} 組）${storageActive(r)?'':'（停用）'}</option>`).join('')}</select></label><label>貨架種類<span class="storage-fp-type"><select data-fp-field="shelf_type_id"><option value="">未分類</option>${types.map(t=>`<option value="${esc(t.id)}" ${t.id===b.shelf_type_id?'selected':''}>${esc(t.name)}${t.is_active?'':'（停用）'}</option>`).join('')}</select>${p.create||p.update?'<button type="button" class="outline" data-st="shelf-types">管理</button>':''}</span></label>`:`<label>標籤<input data-fp-field="label" maxlength="40" value="${esc(b.label||'')}" placeholder="${esc(STORAGE_FLOOR_KINDS[b.kind])}"></label>`;
+  panel.innerHTML=`<div class="storage-panel-top"><div class="storage-crumb">設計平面圖｜${esc(STORAGE_FLOOR_KINDS[b.kind])}</div></div><h3 data-fp-name>${esc(blockName(b))}</h3>
+<div class="storage-form storage-fp-inspector">${fields}<div class="storage-fp-grid">${num('width_cm',shelf?'長度（公分）':'長（公分）',10)}${num('depth_cm',shelf?'深度（公分）':'寬（公分）',10)}${num('x_cm','中心 X（公分）',0)}${num('y_cm','中心 Y（公分）',0)}</div>
+<label>旋轉角度<select data-fp-field="rotation">${Array.from({length:24},(_,i)=>i*15).map(r=>`<option value="${r}" ${r===Number(b.rotation)?'selected':''}>${r} 度</option>`).join('')}</select></label>
+<div class="storage-fp-rotate" role="group" aria-label="旋轉"><button type="button" class="outline" data-fp-rotate="-90">↺ 90°</button><button type="button" class="outline" data-fp-rotate="-15">↺ 15°</button><button type="button" class="outline" data-fp-rotate="15">↻ 15°</button><button type="button" class="outline" data-fp-rotate="90">↻ 90°</button></div>
+<div class="storage-fp-block-actions">${shelf?'':'<button type="button" class="outline" data-st="fp-copy">複製</button>'}<button type="button" class="outline storage-danger" data-st="fp-remove">${shelf?'移出平面圖':'刪除'}</button></div>
+${shelf?`<p class="storage-hint">${esc(rowName(index.byId.get(b.location_id)))}共 ${index.kids(b.location_id).length} 組、${storageTiersUnder(index,b.location_id).length} 層；長度方向由左到右為第 1 組起，粗線一側為取貨面。移出平面圖不會刪除排與品項。</p>`:''}</div>`;
+ }
+ // 拖曳或鍵盤調整後，只更新面板中的數值（正在輸入的欄位不覆蓋）；換了選取的圖塊才重畫面板。
+ function syncInspector(view){
+  const panel=region(view,'panel'),b=selectedBlock(view);
+  if(!view.design||(panel.dataset.fpFor||'')!==(b?.key||'')){renderPanel(view);return;}
+  if(!b)return;
+  for(const input of panel.querySelectorAll('[data-fp-field]')){
+   const name=input.dataset.fpField,value=name==='shelf_type_id'?b.shelf_type_id||'':name==='label'?b.label||'':name==='location_id'?b.location_id:String(Math.round(Number(b[name])||0));
+   if(document.activeElement!==input&&input.value!==value)input.value=value;
+  }
+  const title=panel.querySelector('[data-fp-name]');if(title)title.textContent=blockName(b);
+ }
+ // 拖曳：指標座標換算成平面圖的公分座標；移動時只換掉該圖塊，放開後再整張重畫（重疊與超出提示）。
+ function svgPoint(svg,event){const m=svg.getScreenCTM();if(!m)return null;const pt=new DOMPoint(event.clientX,event.clientY).matrixTransform(m.inverse());return {x:pt.x,y:pt.y};}
+ function repaintBlock(view,b){
+  const old=view.drag?.svg.querySelector(`[data-fp-key="${CSS.escape(b.key)}"]`);if(!old)return;
+  const holder=document.createElementNS(SVG_NS,'g');holder.innerHTML=blockSvg(view,b,fpContext(view,view.design,view.design,{overlaps:false}));
+  old.replaceWith(holder.firstElementChild);
+ }
+ function fpPointerDown(view,event){
+  const d=view.design;if(!d||event.button!==0||!event.target.closest('[data-fp-canvas] svg'))return;
+  const handle=event.target.closest('[data-fp-resize]'),g=event.target.closest('[data-fp-key]');
+  if(!g){if(d.selected){d.selected='';paintFloor(view);renderPanel(view);}return;}
+  const key=handle?handle.dataset.fpResize:g.dataset.fpKey,b=d.blocks.find(x=>x.key===key);if(!b)return;
+  event.preventDefault();
+  if(d.selected!==key){d.selected=key;paintFloor(view);renderPanel(view);}
+  const svg=region(view,'plan').querySelector('[data-fp-canvas] svg'),start=svg&&svgPoint(svg,event);if(!start)return;
+  view.drag={key,mode:handle?'resize':'move',start,origin:{x:b.x_cm,y:b.y_cm},moved:false,pointer:event.pointerId,svg};
+  try{svg.setPointerCapture(event.pointerId);}catch{}
+ }
+ function fpPointerMove(view,event){
+  const drag=view.drag,d=view.design;if(!drag||!d||event.pointerId!==drag.pointer)return;
+  const pt=svgPoint(drag.svg,event),b=d.blocks.find(x=>x.key===drag.key);if(!pt||!b)return;
+  const dx=pt.x-drag.start.x,dy=pt.y-drag.start.y;
+  if(!drag.moved&&Math.hypot(dx,dy)<fpUnit(d)*0.6)return;
+  drag.moved=true;d.dirty=true;
+  if(drag.mode==='move')Object.assign(b,storageFloorPlace(b,drag.origin.x+dx,drag.origin.y+dy,d.width_cm,d.depth_cm,d.grid_cm));
+  else{
+   // 調整大小：以中心為準對稱放大縮小（沿圖塊自己的長、深方向），對齊格線。
+   const r=(Number(b.rotation)||0)*Math.PI/180,lx=(pt.x-b.x_cm)*Math.cos(r)+(pt.y-b.y_cm)*Math.sin(r),ly=-(pt.x-b.x_cm)*Math.sin(r)+(pt.y-b.y_cm)*Math.cos(r);
+   const size=v=>Math.min(STORAGE_FLOOR.maxCm,Math.max(10,storageSnap(Math.abs(v)*2,d.grid_cm)||d.grid_cm));
+   b.width_cm=size(lx);b.depth_cm=size(ly);
+  }
+  repaintBlock(view,b);
+ }
+ function fpPointerUp(view,event){
+  const drag=view.drag;if(!drag||event.pointerId!==drag.pointer)return;
+  view.drag=null;
+  if(drag.moved){paintFloor(view,{focus:true});syncInspector(view);}
+  else region(view,'plan').querySelector(`[data-fp-canvas] [data-fp-key="${CSS.escape(drag.key)}"]`)?.focus({preventScroll:true});
+ }
+ // 鍵盤：方向鍵移動一格（Shift＝5 格）、R 旋轉 15 度（Shift＋R 反向）、Delete／Backspace 移出平面圖、Esc 取消選取。
+ function fpKeydown(view,event){
+  const d=view.design,g=event.target.closest?.('[data-fp-key]');if(!d||!g)return false;
+  const b=d.blocks.find(x=>x.key===g.dataset.fpKey);if(!b)return false;
+  const step=(event.shiftKey?5:1)*d.grid_cm,moves={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]};
+  if(moves[event.key]){const [dx,dy]=moves[event.key];Object.assign(b,storageFloorPlace(b,b.x_cm+dx,b.y_cm+dy,d.width_cm,d.depth_cm,d.grid_cm));}
+  else if(event.key==='r'||event.key==='R')rotateBlock(view,b,event.shiftKey?-15:15);
+  else if(event.key==='Delete'||event.key==='Backspace'){event.preventDefault();removeBlock(view,b);return true;}
+  else if(event.key==='Enter'||event.key===' '){event.preventDefault();if(d.selected!==b.key){d.selected=b.key;paintFloor(view,{focus:true});renderPanel(view);}return true;}
+  else if(event.key==='Escape'){event.preventDefault();d.selected='';paintFloor(view);renderPanel(view);return true;}
+  else return false;
+  event.preventDefault();d.selected=b.key;designChanged(view,{focus:true});return true;
+ }
+ // 新增排（設計中）：建立排、組、層後放到平面圖上（尚未儲存）。
+ function openAddRowDialog(view){
+  const wh=index.byId.get(view.warehouseId);if(!wh)return;
+  const d=dialog(`新增排：${wh.name||wh.code+' 倉庫'}`,`<form class="storage-form"><div class="form-grid"><label>排代碼<input name="code" required maxlength="10" pattern="[A-Za-z0-9]{1,10}" value="${esc(storageNextCode(index.kids(wh.id),'row'))}" autocomplete="off"><small>英文字母或數字，最多 10 字。</small></label><label>組數<input name="bays" type="number" min="1" max="20" step="1" required value="3"><small>每組預設寬 100 公分。</small></label><label>每組層數<input name="tiers" type="number" min="1" max="10" step="1" required value="3"><small>層由下往上編號（1＝最下層）。</small></label></div><p class="storage-hint">建立排、組、層後會放到平面圖上（平面圖尚未儲存），可再拖曳到實際位置。</p><p class="storage-error" data-st-error role="alert"></p><div class="form-submit"><button type="submit" class="primary">建立並放上平面圖</button></div></form>`);
+  const f=d.querySelector('form');
+  f.onsubmit=event=>{event.preventDefault();void submitting(d,async()=>{
+   const code=f.elements.code.value.trim().toUpperCase();if(index.kids(wh.id).some(r=>r.code===code))throw Error(`已有 ${code} 排。`);
+   await write('create_storage_layout',{warehouse_code:wh.code,row_codes:[code],bays_per_row:Number(f.elements.bays.value),tiers_per_bay:Number(f.elements.tiers.value)});
+   d.close();await reload();
+   const row=index.kids(wh.id).find(r=>r.code===code);if(row)addShelfBlock(view,row.id);
+   showToast(`已建立 ${code} 排，請記得儲存平面圖`);
+  });};
+ }
+ // 貨架種類：名稱＋顏色（例如重型貨架、輕型層架、線材架）；使用中的種類不能刪除，可改為停用。
+ function openShelfTypesDialog(view){
+  const d=dialog('貨架種類','<div data-st-types></div>'),box=d.querySelector('[data-st-types]');
+  let editing='';
+  const paint=()=>{
+   const p=perms(view),types=index.data.shelf_types,used=new Map();
+   for(const plan of index.data.floor_plans)for(const b of plan.blocks)if(b.shelf_type_id)used.set(b.shelf_type_id,(used.get(b.shelf_type_id)||0)+1);
+   const cur=types.find(t=>t.id===editing)||null,color=cur?.color||STORAGE_PALETTE[types.length%STORAGE_PALETTE.length];if(!cur)editing='';
+   const list=types.map(t=>`<li class="${t.is_active?'':'is-inactive'}">${storageSwatchSvg(t.color)}<span><b>${esc(t.name)}</b>${t.is_active?'':'<span class="storage-tag is-inactive">停用</span>'}<small>${used.get(t.id)||0} 個貨架${t.note?'｜'+esc(t.note):''}</small></span><span class="storage-type-actions">${p.update?`<button type="button" class="outline" data-type-edit="${esc(t.id)}">修改</button><button type="button" class="outline" data-type-toggle="${esc(t.id)}" data-st-busy>${t.is_active?'停用':'啟用'}</button>`:''}${p.delete?`<button type="button" class="outline storage-danger" data-type-delete="${esc(t.id)}" data-st-busy>刪除</button>`:''}</span></li>`).join('');
+   const form=(cur?p.update:p.create)?`<form class="storage-form storage-type-form"><h3>${cur?`修改「${esc(cur.name)}」`:'新增貨架種類'}</h3><div class="form-grid"><label>名稱<input name="name" required maxlength="40" value="${esc(cur?.name||'')}" placeholder="例如：重型貨架" autocomplete="off"></label><label>顏色<input name="color" type="color" value="${esc(storageColor(color))}"></label><label class="span-2">備註（選填）<input name="note" maxlength="200" value="${esc(cur?.note||'')}"></label></div><div class="form-submit">${cur?'<button type="button" class="outline" data-type-new>改為新增</button>':''}<button type="submit" class="primary">${cur?'儲存修改':'新增種類'}</button></div></form>`:'';
+   box.innerHTML=`<p class="storage-hint">平面圖上的貨架以種類顏色區分，例如重型貨架、輕型層架、線材架、棧板區。停用的種類不能再指定給其他貨架，已使用的貨架維持原色。</p><ul class="storage-type-list">${list||'<li class="storage-hint">尚未建立貨架種類。</li>'}</ul>${form}<p class="storage-error" data-st-error role="alert"></p>`;
+   box.querySelector('input[name=name]')?.focus();
+  };
+  const done=async message=>{await reload();paint();showToast(message);};
+  box.addEventListener('click',event=>{
+   const btn=event.target.closest('button');if(!btn||btn.disabled)return;
+   if(btn.dataset.typeEdit!=null){editing=btn.dataset.typeEdit;paint();return;}
+   if(btn.dataset.typeNew!=null){editing='';paint();return;}
+   const t=index.data.shelf_types.find(x=>x.id===(btn.dataset.typeToggle||btn.dataset.typeDelete));if(!t)return;
+   if(btn.dataset.typeToggle)void submitting(d,async()=>{await write('save_storage_shelf_type',{id:t.id,row_version:t.row_version,is_active:!t.is_active});await done(`${t.name} 已${t.is_active?'停用':'啟用'}`);});
+   if(btn.dataset.typeDelete&&confirm(`刪除貨架種類「${t.name}」？`))void submitting(d,async()=>{await write('delete_storage_shelf_type',{id:t.id,row_version:t.row_version});if(editing===t.id)editing='';await done(`已刪除 ${t.name}`);});
+  });
+  box.addEventListener('submit',event=>{
+   event.preventDefault();const f=event.target,cur=index.data.shelf_types.find(t=>t.id===editing);
+   void submitting(d,async()=>{
+    const payload={name:f.elements.name.value.trim(),color:f.elements.color.value,note:f.elements.note.value.trim()};
+    await write('save_storage_shelf_type',cur?{...payload,id:cur.id,row_version:cur.row_version}:payload);
+    editing='';await done(cur?`${payload.name} 已更新`:`已新增 ${payload.name}`);
+   });
+  });
+  paint();
+ }
+
  function renderResults(view){
   const box=region(view,'results');
   if(!view.query.trim()){box.innerHTML='';return;}
@@ -433,7 +845,8 @@ function refreshSiteReturnStorage(){
   return `<article class="storage-item storage-box-item${state?' is-inactive':''}"><div class="storage-item-name"><b>${esc(it?.name||'已刪除的品項')}</b><span class="storage-tag is-remnant">餘料箱</span>${mismatch?'<span class="storage-tag is-mismatch">種類不符</span>':''}${state?`<span class="storage-tag is-inactive">${esc(state)}</span>`:''}</div><div class="storage-item-qty">剩 ${esc(meters(r.remaining_meters))} 米</div><div class="storage-item-meta"><span class="storage-code">${esc(it?.code||'—')}</span> ${esc(r.label)}｜入庫 ${esc(meters(r.received_meters))} 米｜${esc(r.return_date||'')}${pl.note?`<br>備註：${esc(pl.note)}`:''}</div>${actions&&!view.inspect?`<div class="storage-item-actions">${actions}</div>`:''}</article>`;
  }
  function renderPanel(view){
-  const panel=region(view,'panel'),p=perms(view),t=index.byId.get(view.tierId);
+  if(view.design){renderInspector(view);return;}
+  const panel=region(view,'panel'),p=perms(view),t=index.byId.get(view.tierId);delete panel.dataset.fpFor;
   if(!t){panel.innerHTML='<p class="storage-hint">點選配置圖上的任一層，查看規劃種類與品項。</p>';return;}
   const cats=index.cats(t.id),list=[...index.at(t.id)],boxes=index.boxesAt(t.id),active=storageActive(t);
   list.sort((a,b)=>{const x=item(a.inventory_item_id),y=item(b.inventory_item_id);return String(x?.category||'').localeCompare(String(y?.category||''),'zh-Hant')||String(x?.name||'').localeCompare(String(y?.name||''),'zh-Hant');});
@@ -453,7 +866,8 @@ ${boxes.length?`<section class="storage-sec storage-boxes-sec"><div class="stora
 
  function selectTier(view,id,{open=true}={}){
   const path=storageAncestors(index,id);if(!path.length)return;
-  view.warehouseId=path[0].id;view.tierId=id;view.sheet=open&&mobile();
+  if(view.design&&(path[0].id!==view.design.warehouse_id||view.design.dirty)&&!leaveDesign(view))return;
+  view.design=null;view.warehouseId=path[0].id;view.tierId=id;view.rowId=path[1]?.id||view.rowId;view.sheet=open&&mobile();
   if(view.collapsedFor===view.warehouseId&&path[1])view.collapsed.delete(path[1].id);
   render(view);
   view.root.querySelector(`[data-st-tier="${CSS.escape(id)}"]`)?.scrollIntoView({block:'nearest',behavior:'smooth'});
@@ -462,7 +876,11 @@ ${boxes.length?`<section class="storage-sec storage-boxes-sec"><div class="stora
  function startSelection(view,placing){
   const pl=livePlacing(placing);if(!pl)return;
   if(mobile()){openSelectionDialog(view,pl);return;}
-  view.placing=pl;view.showUnassigned=true;render(view);
+  if(!leaveDesign(view))return;
+  view.placing=pl;view.showUnassigned=true;
+  // 平面圖：目前的貨架沒有建議放入的層時，先開啟第一個有建議層的貨架。
+  if(view.mode==='floor'){const cats=placingItems(pl).map(it=>it.categoryId);if(storageShelfPlaceState(index,view.rowId,pl.items,cats)!=='suggested'){const best=index.kids(view.warehouseId).find(r=>storageShelfPlaceState(index,r.id,pl.items,cats)==='suggested');if(best)view.rowId=best.id;}}
+  render(view);
   region(view,'plan').scrollIntoView({block:'start',behavior:'smooth'});
  }
  function startPlacing(view,itemId){startSelection(view,{items:[itemId],boxes:[]});}
@@ -722,10 +1140,16 @@ ${boxes.length?`<section class="storage-sec storage-boxes-sec"><div class="stora
  function bind(view){
   const root=view.root;
   root.addEventListener('click',event=>{
+   // 平面圖上的貨架（SVG 圖塊或未擺放的排）：在下方開啟貨架立面。
+   const shelf=event.target.closest('[data-st-shelf]');
+   if(shelf&&root.contains(shelf)&&!view.design){selectShelf(view,shelf.dataset.stShelf);return;}
    const target=event.target.closest('button,[data-st]');if(!target||!root.contains(target)||target.disabled)return;
    const ds=target.dataset;
    if(ds.stTier){if(view.placing)void placeInto(view,ds.stTier);else selectTier(view,ds.stTier);return;}
-   if(ds.stWarehouse){view.warehouseId=ds.stWarehouse;view.tierId='';view.sheet=false;render(view);return;}
+   if(ds.stWarehouse){if(ds.stWarehouse!==view.warehouseId&&!leaveDesign(view))return;view.warehouseId=ds.stWarehouse;view.tierId='';view.rowId='';view.sheet=false;render(view);return;}
+   if(ds.stMode){setMode(view,ds.stMode);return;}
+   if(ds.fpPlace){addShelfBlock(view,ds.fpPlace);return;}
+   if(ds.fpRotate){const b=selectedBlock(view);if(b){rotateBlock(view,b,Number(ds.fpRotate));designChanged(view);}return;}
    if(ds.stCat){view.focusCat=view.focusCat===ds.stCat?'':ds.stCat;render(view);return;}
    if(ds.stGo){selectTier(view,ds.stGo);return;}
    if(ds.stToggle){if(mobile()){view.collapsed.has(ds.stToggle)?view.collapsed.delete(ds.stToggle):view.collapsed.add(ds.stToggle);render(view);}return;}
@@ -738,7 +1162,17 @@ ${boxes.length?`<section class="storage-sec storage-boxes-sec"><div class="stora
    if(ds.stAssignment){void assignmentAction(view,ds.stAssignment,ds.act);return;}
    if(ds.stBox){void boxAction(view,ds.stBox,ds.act);return;}
    const action=ds.st;if(!action)return;
-   if(action==='layout')openLayoutDialog(view);
+   if(action==='layout'){if(leaveDesign(view))openLayoutDialog(view);}
+   if(action==='design')startDesign(view);
+   if(action==='design-cancel'){if(leaveDesign(view))render(view);}
+   if(action==='design-save')void saveDesign(view);
+   if(action==='fp-add-aisle')addBlock(view,'aisle');
+   if(action==='fp-add-zone')addBlock(view,'zone');
+   if(action==='fp-add-row')openAddRowDialog(view);
+   if(action==='fp-auto')autoArrange(view);
+   if(action==='fp-copy')copyBlock(view);
+   if(action==='fp-remove')removeBlock(view,selectedBlock(view));
+   if(action==='shelf-types')openShelfTypesDialog(view);
    if(action==='edit'){view.editing=!view.editing;render(view);}
    if(action==='toggle-unassigned'){view.showUnassigned=!view.showUnassigned;if(!view.showUnassigned)view.placing=null;render(view);if(view.showUnassigned)region(view,'unassigned').scrollIntoView({block:'nearest',behavior:'smooth'});}
    if(action==='reload')void reload();
@@ -759,12 +1193,29 @@ ${boxes.length?`<section class="storage-sec storage-boxes-sec"><div class="stora
    if(event.target.matches('[data-st-select-all]'))toggleSelectAll(view,event.target.dataset.stSelectAll);
    if(event.target.matches('[data-st-onshelf]')&&view.inspect){event.target.checked?view.inspect.off.delete(event.target.dataset.stOnshelf):view.inspect.off.add(event.target.dataset.stOnshelf);renderPanel(view);}
    if(event.target.matches('[data-st-unassigned-cat]'))renderUnassigned(view);
+   if(event.target.matches('[data-fp-field]'))applyBlockField(view,event.target);
+   if(event.target.matches('[data-fp-floor]'))applyFloorField(view,event.target);
   });
   root.addEventListener('input',event=>{
-   if(event.target.matches('[data-st-search]')){view.query=event.target.value;view.search=storageSearch(index,items(),view.query,aliasTerms);renderPlan(view);renderResults(view);}
+   if(event.target.matches('[data-st-search]')){
+    view.query=event.target.value;view.search=storageSearch(index,items(),view.query,aliasTerms);
+    // 平面圖：目前的貨架沒有搜尋結果時，改開第一個有結果的貨架。
+    if(view.mode==='floor'&&!view.design&&view.search.tiers.size&&!storageTiersUnder(index,view.rowId).some(t=>view.search.tiers.has(t.id))){const hit=[...view.search.tiers].map(id=>storageAncestors(index,id)).find(path=>path[0]?.id===view.warehouseId&&path[1]);if(hit)view.rowId=hit[1].id;}
+    renderPlan(view);renderResults(view);
+   }
    if(event.target.matches('[data-st-unassigned-q]'))renderUnassigned(view);
   });
-  root.addEventListener('keydown',event=>{if(event.key!=='Escape')return;if(view.placing){view.placing=null;render(view);event.preventDefault();}else if(view.sheet){view.sheet=false;view.root.classList.remove('storage-sheet-open');event.preventDefault();}});
+  root.addEventListener('keydown',event=>{
+   if(view.design&&fpKeydown(view,event))return;
+   const shelf=event.target.closest?.('[data-st-shelf]');
+   if(shelf&&shelf.tagName.toLowerCase()==='g'&&(event.key==='Enter'||event.key===' ')){event.preventDefault();selectShelf(view,shelf.dataset.stShelf);root.querySelector(`[data-st-shelf="${CSS.escape(shelf.dataset.stShelf)}"]`)?.focus({preventScroll:true});return;}
+   if(event.key!=='Escape')return;if(view.placing){view.placing=null;render(view);event.preventDefault();}else if(view.sheet){view.sheet=false;view.root.classList.remove('storage-sheet-open');event.preventDefault();}
+  });
+  // 平面圖設計：拖曳移動、拖曳右下角調整大小。
+  root.addEventListener('pointerdown',event=>fpPointerDown(view,event));
+  root.addEventListener('pointermove',event=>fpPointerMove(view,event));
+  root.addEventListener('pointerup',event=>fpPointerUp(view,event));
+  root.addEventListener('pointercancel',event=>fpPointerUp(view,event));
  }
 
  const pane=document.getElementById('inventoryStoragePane');

@@ -15,7 +15,8 @@ const frontend=read('../inventory-storage.js');
 const id=n=>`30000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const permission=(module,...actions)=>({module,...Object.fromEntries(['view','create','update','delete'].map(action=>['can_'+action,actions.includes(action)]))});
 const remnantMigration=read('../supabase/migrations/20261206200000_inventory_storage_remnant_placements.sql');
-const STORAGE_RPCS=/^((generate_storage_layout|save_storage_location|delete_storage_location|set_storage_location_categories|save_storage_assignment|delete_storage_assignment|save_storage_remnant_placement|delete_storage_remnant_placement)_v1|inventory_storage_read_v2)$/;
+const STORAGE_RPCS=/^((generate_storage_layout|save_storage_location|delete_storage_location|set_storage_location_categories|save_storage_assignment|delete_storage_assignment|save_storage_remnant_placement|delete_storage_remnant_placement|save_storage_floor_plan|save_storage_shelf_type|delete_storage_shelf_type)_v1|inventory_storage_read_v3)$/;
+const floorMigration=read('../supabase/migrations/20261214100000_inventory_storage_floor_plans.sql');
 
 function gateway(permissions){
  let handler;const calls=[];
@@ -23,7 +24,7 @@ function gateway(permissions){
  const c=vm.createContext({AsyncLocalStorage,performance,URL,URLSearchParams,Request,Response,Headers,AbortController,setTimeout,clearTimeout,crypto,console,Deno:{env:{get:()=>''},serve:fn=>handler=fn}});
  vm.runInContext(gatewaySource,c);c.currentUser=withWebsiteAccess(async()=>user);
  c.get=c.getAll=async()=>[];c.db=async()=>Response.json([],{status:201});
- c.rpc=async(name,args)=>{calls.push({name,args:JSON.parse(JSON.stringify(args))});return name==='inventory_storage_read_v2'?{locations:[],categories:[],assignments:[],permissions:{manage:true}}:{ok:true};};
+ c.rpc=async(name,args)=>{calls.push({name,args:JSON.parse(JSON.stringify(args))});return name==='inventory_storage_read_v3'?{locations:[],categories:[],assignments:[],permissions:{manage:true}}:{ok:true};};
  const send=async(operation,payload)=>{const r=await handler(new Request('https://example.test/inventory-gateway',{method:'POST',body:JSON.stringify({operation,payload})}));return {status:r.status,body:await r.json()};};
  const get=async(query,headers={})=>{const r=await handler(new Request('https://example.test/inventory-gateway?'+query,{headers}));return {status:r.status,body:await r.json()};};
  return {c,send,get,storageCalls:()=>calls.filter(call=>STORAGE_RPCS.test(call.name))};
@@ -138,7 +139,7 @@ test('remnant box placements are normalized: one box per call, the line id canno
 test('pickup and purchase viewers can read the map; history needs inventory; other modules are denied',async()=>{
  for(const module of ['pickups','purchases','inventory']){
   const g=gateway([permission(module,'view')]),r=await g.get('scope=inventory_storage');
-  assert.equal(r.status,200,module);assert.deepEqual(g.storageCalls(),[{name:'inventory_storage_read_v2',args:{p_actor:id(1),p_filters:{}}}]);
+  assert.equal(r.status,200,module);assert.deepEqual(g.storageCalls(),[{name:'inventory_storage_read_v3',args:{p_actor:id(1),p_filters:{}}}]);
   assert.ok(Array.isArray(r.body.inventory_storage.locations));
  }
  const pickup=gateway([permission('pickups','view')]);
@@ -158,11 +159,11 @@ test('inventory and transactions snapshots carry storage data from the same read
  for(const module of ['pickups','purchases']){
   const p=gateway([permission(module,'view','create')]),transactions=await p.get('scope=transactions');
   assert.equal(transactions.status,200,module);assert.deepEqual(transactions.body.inventory_storage.permissions,{manage:true},module);
-  assert.deepEqual(p.storageCalls(),[{name:'inventory_storage_read_v2',args:{p_actor:id(1),p_filters:{}}}],module);
+  assert.deepEqual(p.storageCalls(),[{name:'inventory_storage_read_v3',args:{p_actor:id(1),p_filters:{}}}],module);
   const options=gateway([permission(module,'view','create')]),choices=await options.get('scope=transactions&options_only=1');
   assert.equal(choices.status,200);assert.ok(!Object.hasOwn(choices.body,'inventory_storage'),'option refresh stays reference-only');assert.deepEqual(options.storageCalls(),[]);
  }
- const failing=gateway([permission('pickups','view')]);failing.c.rpc=async name=>{if(name==='inventory_storage_read_v2')throw Error('relation does not exist');return {};};
+ const failing=gateway([permission('pickups','view')]);failing.c.rpc=async name=>{if(name==='inventory_storage_read_v3')throw Error('relation does not exist');return {};};
  const degraded=await failing.get('scope=transactions');assert.equal(degraded.status,200);assert.ok(degraded.body.errors.some(error=>error.dataset==='inventory_storage'));
 });
 
@@ -513,5 +514,166 @@ test('remnant migration adds one private placement table and new functions witho
  assert.match(remnantMigration,/perform public\.inventory_storage_actor_v1\(p_actor,'DELETE'\);/);
  assert.match(remnantMigration,/v_base jsonb := public\.inventory_storage_read_v1\(p_actor, p_filters\)/,'read permissions come from read_v1');
  assert.match(remnantMigration,/raise exception '種類不符：% 不在 % 的規劃種類內，請確認後再放入。'/,'the front end reuses the same confirm-and-retry flow');
- assert.ok(!/inventory_storage_read_v1/.test(gatewayTs),'the gateway reads through v2 everywhere');
+ assert.ok(!/inventory_storage_read_v[12]\b/.test(gatewayTs),'the gateway reads through v3 everywhere');
+});
+
+// 倉庫平面圖：每個倉庫一張，圖塊＝貨架（對應排）、走道、區域標示；貨架種類＝名稱＋顏色。
+const shelfBlock=(n,extra={})=>({kind:'shelf',location_id:id(n),x_cm:250,y_cm:130,width_cm:300,depth_cm:60,rotation:0,...extra});
+const floorPayload=(blocks,extra={})=>({warehouse_id:id(1),width_cm:2000,depth_cm:1200,grid_cm:50,blocks,...extra});
+
+test('floor plan and shelf type operations reuse inventory permissions and reach SQL as validated payloads',async()=>{
+ const g=manager();
+ for(const [operation,payload,action] of [['save_storage_floor_plan',floorPayload([]),'CREATE'],['save_storage_floor_plan',floorPayload([],{row_version:3}),'UPDATE'],['save_storage_shelf_type',{name:'重型貨架',color:'#3274B9'},'CREATE'],['save_storage_shelf_type',{id:id(5),row_version:1,is_active:false},'UPDATE'],['delete_storage_shelf_type',{id:id(5),row_version:1},'DELETE']])
+  assert.deepEqual({...g.c.operationPermission(operation,payload)},{module:'inventory',action},operation);
+ const blocks=[shelfBlock(2,{id:id(20),shelf_type_id:id(5),label:'  '}),{kind:'aisle',label:' 主走道 ',x_cm:1000,y_cm:300,width_cm:2000,depth_cm:150,rotation:90},{kind:'zone',x_cm:1900,y_cm:1100,width_cm:200,depth_cm:200,rotation:345}];
+ assert.equal((await g.send('save_storage_floor_plan',floorPayload(blocks,{row_version:2,grid_cm:25}))).status,201);
+ assert.equal((await g.send('save_storage_shelf_type',{name:' 線材架 ',color:'#B7791F',note:'網路線'})).status,201);
+ assert.equal((await g.send('delete_storage_shelf_type',{id:id(5),row_version:4})).status,201);
+ assert.deepEqual(g.storageCalls(),[
+  {name:'save_storage_floor_plan_v1',args:{p_actor:id(1),p_payload:{warehouse_id:id(1),width_cm:2000,depth_cm:1200,grid_cm:25,row_version:2,blocks:[
+   {kind:'shelf',x_cm:250,y_cm:130,width_cm:300,depth_cm:60,rotation:0,id:id(20),location_id:id(2),shelf_type_id:id(5),label:''},
+   {kind:'aisle',x_cm:1000,y_cm:300,width_cm:2000,depth_cm:150,rotation:90,label:'主走道'},
+   {kind:'zone',x_cm:1900,y_cm:1100,width_cm:200,depth_cm:200,rotation:345}]}}},
+  {name:'save_storage_shelf_type_v1',args:{p_actor:id(1),p_payload:{name:'線材架',color:'#b7791f',note:'網路線'}}},
+  {name:'delete_storage_shelf_type_v1',args:{p_actor:id(1),p_id:id(5),p_row_version:4}}]);
+ const viewer=gateway([permission('inventory','view')]),picker=gateway([permission('pickups','view','create','update','delete')]),updater=gateway([permission('inventory','view','update')]);
+ for(const h of [viewer,picker]){
+  for(const [operation,payload] of [['save_storage_floor_plan',floorPayload([])],['save_storage_shelf_type',{name:'A',color:'#000000'}],['delete_storage_shelf_type',{id:id(5),row_version:1}]])assert.equal((await h.send(operation,payload)).status,403,operation);
+  assert.deepEqual(h.storageCalls(),[]);
+ }
+ assert.equal((await updater.send('save_storage_floor_plan',floorPayload([]))).status,403,'creating the first plan needs CREATE');
+ assert.equal((await updater.send('save_storage_floor_plan',floorPayload([],{row_version:1}))).status,201,'changing a plan needs UPDATE');
+});
+
+test('malformed floor plans and shelf types are rejected before SQL',async()=>{
+ const g=manager(),many=Array.from({length:501},(_,i)=>({kind:'zone',x_cm:100,y_cm:100,width_cm:50,depth_cm:50,rotation:0,label:String(i)}));
+ for(const [operation,payload] of [
+  ['save_storage_floor_plan',{...floorPayload([]),warehouse_id:'1F'}],
+  ['save_storage_floor_plan',floorPayload([],{width_cm:99})],
+  ['save_storage_floor_plan',floorPayload([],{depth_cm:'1200'})],
+  ['save_storage_floor_plan',floorPayload([],{grid_cm:20})],
+  ['save_storage_floor_plan',floorPayload([],{row_version:0})],
+  ['save_storage_floor_plan',floorPayload('[]')],
+  ['save_storage_floor_plan',floorPayload(many)],
+  ['save_storage_floor_plan',floorPayload([shelfBlock(2,{kind:'door'})])],
+  ['save_storage_floor_plan',floorPayload([shelfBlock(2,{rotation:10})])],
+  ['save_storage_floor_plan',floorPayload([shelfBlock(2,{rotation:360})])],
+  ['save_storage_floor_plan',floorPayload([shelfBlock(2,{width_cm:9})])],
+  ['save_storage_floor_plan',floorPayload([shelfBlock(2,{x_cm:10.5})])],
+  ['save_storage_floor_plan',floorPayload([shelfBlock(2,{location_id:'A'})])],
+  ['save_storage_floor_plan',floorPayload([shelfBlock(2,{shelf_type_id:'重型'})])],
+  ['save_storage_floor_plan',floorPayload([shelfBlock(2,{id:'block-1'})])],
+  ['save_storage_floor_plan',floorPayload([{kind:'aisle',location_id:id(2),x_cm:100,y_cm:100,width_cm:100,depth_cm:100,rotation:0}])],
+  ['save_storage_floor_plan',floorPayload([{kind:'zone',x_cm:100,y_cm:100,width_cm:100,depth_cm:100,rotation:0,label:'區'.repeat(41)}])],
+  ['save_storage_shelf_type',{name:'',color:'#000000'}],
+  ['save_storage_shelf_type',{name:'名'.repeat(41),color:'#000000'}],
+  ['save_storage_shelf_type',{name:'重型',color:'red'}],
+  ['save_storage_shelf_type',{name:'重型',color:'#00000'}],
+  ['save_storage_shelf_type',{name:'重型',color:'#000000',note:'備'.repeat(201)}],
+  ['save_storage_shelf_type',{id:id(5),row_version:0,name:'重型'}],
+  ['save_storage_shelf_type',{id:id(5),row_version:1,is_active:'false'}],
+  ['delete_storage_shelf_type',{id:'x',row_version:1}],
+ ]){const r=await g.send(operation,payload);assert.equal(r.status,400,`${operation} ${JSON.stringify(payload).slice(0,120)}`);}
+ assert.deepEqual(g.storageCalls(),[]);
+});
+
+test('audit groups the floor plan and shelf type writes under their own tables',()=>{
+ const g=manager();
+ assert.equal(g.c.auditOperation('save_storage_floor_plan',floorPayload([])).entityType,'inventory_storage_floor_plans');
+ for(const operation of ['save_storage_shelf_type','delete_storage_shelf_type'])assert.equal(g.c.auditOperation(operation,{id:id(5)}).entityType,'inventory_storage_shelf_types',operation);
+ const gatewayEntities=JSON.parse(gatewayTs.match(/const AUDIT_ENTITIES:Record<string,string\[\]>=(\{.*?\});/)[1]),ui=read('../audit-ui.js');
+ for(const table of ['inventory_storage_shelf_types','inventory_storage_floor_plans','inventory_storage_floor_blocks'])assert.ok(gatewayEntities.inventory.includes(table),table);
+ for(const label of ['貨架種類','倉庫平面圖','平面圖圖塊','儲存倉庫平面圖','儲存貨架種類','刪除貨架種類'])assert.ok(ui.includes(label),label);
+});
+
+function floorStorage(){
+ const s=sampleStorage();
+ s.locations.push(loc(7,1,'row','C','1F-C'),loc(8,7,'bay','1','1F-C-1'),loc(9,7,'bay','2','1F-C-2'),loc(10,8,'tier','1','1F-C-1-1'));
+ s.shelf_types=[{id:id(50),name:'重型貨架',color:'#3274b9',sort_order:1,is_active:true,row_version:1},{id:id(51),name:'線材架',color:'#f0c36d',sort_order:2,is_active:false,row_version:1}];
+ s.floor_plans=[{warehouse_id:id(1),width_cm:2000,depth_cm:1200,grid_cm:50,row_version:3,blocks:[{id:id(60),...shelfBlock(2,{shelf_type_id:id(50)})}]}];
+ return s;
+}
+
+test('floor geometry: rotated extents, floor bounds, overlap and grid snapping match the database rules',()=>{
+ const c=frontendContext(floorStorage()),near=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,`${a} ≈ ${b}`);
+ const e90=c.storageBlockExtents({width_cm:300,depth_cm:60,rotation:90});near(e90.hx,30);near(e90.hy,150);
+ const e45=c.storageBlockExtents({width_cm:300,depth_cm:60,rotation:45});near(e45.hx,360/2*Math.SQRT1_2);
+ assert.equal(c.storageBlockInside({x_cm:150,y_cm:30,width_cm:300,depth_cm:60,rotation:0},2000,1200),true,'touching the walls is inside');
+ assert.equal(c.storageBlockInside({x_cm:1990,y_cm:600,width_cm:300,depth_cm:60,rotation:0},2000,1200),false,'same case as the SQL "超出地板範圍" check');
+ assert.equal(c.storageBlockInside({x_cm:30,y_cm:150,width_cm:300,depth_cm:60,rotation:90},2000,1200),true,'a shelf turned 90° uses its rotated outline');
+ const a={kind:'shelf',x_cm:250,y_cm:130,width_cm:300,depth_cm:60,rotation:0};
+ assert.equal(c.storageBlocksOverlap(a,{...a,y_cm:190}),false,'edge to edge is not an overlap');
+ assert.equal(c.storageBlocksOverlap(a,{...a,y_cm:180}),true);
+ assert.equal(c.storageBlocksOverlap(a,{...a,x_cm:450,y_cm:130,rotation:90}),false,'separated along the long axis');
+ assert.equal(c.storageBlocksOverlap(a,{...a,x_cm:360,y_cm:180,rotation:45}),true,'a 45° shelf crossing the corner overlaps');
+ const zone={kind:'zone',x_cm:250,y_cm:130,width_cm:400,depth_cm:400,rotation:0};
+ assert.equal(c.storageFloorOverlaps([a,{...a,y_cm:180},zone]).length,1,'zones may cover shelves; shelves and aisles may not overlap');
+ assert.deepEqual({...c.storageFloorPlace(a,263,141,2000,1200,50)},{x_cm:250,y_cm:130},'the outline corner snaps to the grid');
+ assert.deepEqual({...c.storageFloorPlace(a,-500,5000,2000,1200,50)},{x_cm:150,y_cm:1170},'dragging stops at the walls');
+ assert.equal(c.storageTextColor('#3274b9'),'#ffffff');assert.equal(c.storageTextColor('#f0c36d'),'#26302a');assert.equal(c.storageColor('red'),'#9a9584');
+ assert.match(c.storageSwatchSvg('#3274B9'),/<rect width="12" height="12" rx="3" fill="#3274b9"\/>/,'colours are SVG fill attributes, not style attributes');
+});
+
+test('auto layout, appended shelves and the save payload follow the plan rules',()=>{
+ const c=frontendContext(floorStorage()),index=c.storageCurrentIndex();
+ assert.equal(index.plan(id(1)).row_version,3);assert.equal(index.plan(id(9)),null);assert.equal(index.shelfType(id(50)).name,'重型貨架');
+ const auto=c.storageFloorAuto(index,id(1));
+ assert.deepEqual([...auto.blocks].map(b=>`${b.kind}:${b.location_id||b.label}@${b.x_cm},${b.y_cm} ${b.width_cm}x${b.depth_cm}`),[`shelf:${id(2)}@150,130 100x60`,'aisle:走道@300,235 400x150',`shelf:${id(6)}@150,340 100x60`,'aisle:走道@300,445 400x150',`shelf:${id(7)}@200,550 200x60`],'rows top to bottom with an aisle between; 100 cm per bay');
+ assert.equal(auto.width_cm,600);assert.equal(auto.depth_cm,700);
+ assert.ok(auto.blocks.every(b=>c.storageBlockInside(b,auto.width_cm,auto.depth_cm)));
+ assert.equal(c.storageFloorOverlaps(auto.blocks).length,0);
+ const draft={warehouse_id:id(1),width_cm:600,depth_cm:400,grid_cm:50,row_version:3,blocks:[{key:'a',id:id(60),...shelfBlock(2)}]};
+ const added=c.storageFloorAppend(draft,{key:'n',kind:'shelf',location_id:id(7),shelf_type_id:null,label:'',width_cm:200,depth_cm:60,rotation:0});
+ assert.deepEqual([added.x_cm,added.y_cm,draft.depth_cm],[200,340,500],'a new shelf goes one aisle below and the floor grows to fit');
+ draft.blocks.push(added,{key:'z',kind:'zone',location_id:null,shelf_type_id:id(50),label:' 出入口 ',x_cm:500.4,y_cm:100,width_cm:100,depth_cm:100,rotation:15});
+ assert.deepEqual(JSON.parse(JSON.stringify(c.storageFloorPayload(draft))),{warehouse_id:id(1),width_cm:600,depth_cm:500,grid_cm:50,row_version:3,blocks:[
+  {kind:'shelf',label:'',x_cm:250,y_cm:130,width_cm:300,depth_cm:60,rotation:0,id:id(60),location_id:id(2)},
+  {kind:'shelf',label:'',x_cm:200,y_cm:340,width_cm:200,depth_cm:60,rotation:0,location_id:id(7)},
+  {kind:'zone',label:'出入口',x_cm:500,y_cm:100,width_cm:100,depth_cm:100,rotation:15}]},'no keys, no type on zones, ids only for saved blocks');
+ const firstSave=c.storageFloorPayload({...draft,row_version:null});assert.ok(!('row_version' in firstSave),'the first save creates the plan');
+ assert.equal(c.storageShelfPlaceState(index,id(2),[],['cam']),'suggested','A has a tier planned for the category');
+ assert.equal(c.storageShelfPlaceState(index,id(7),[],['cam']),'suggested','an unplanned tier accepts any category');
+ assert.equal(c.storageShelfPlaceState(index,id(6),[],[]),'blocked','inactive rows are blocked');
+ assert.equal(c.storageRowCount(index,id(2)),2);
+});
+
+test('the inventory page draws an SVG floor plan with shelf colours, a shelf elevation and a desktop-only designer',()=>{
+ const css=read('../inventory-storage.css');
+ assert.match(frontend,/data-st-mode="floor"[^`]*>平面圖<\/button>[^`]*data-st-mode="list"[^`]*>清單<\/button>/,'view switch between the floor plan and the list');
+ assert.match(frontend,/if\(view\.mode==='floor'\)\{renderFloor\(view,wh\);return;\}/,'the list view and its structure editing stay as they were');
+ assert.match(frontend,/fill="\$\{fill\}"/,'shelf colour is an SVG fill attribute');
+ assert.match(frontend,/<g transform="rotate\(\$\{Number\(b\.rotation\)\|\|0\}\)">/,'blocks rotate around their centre');
+ assert.match(frontend,/data-st-shelf="\$\{esc\(b\.location_id\)\}" tabindex="0" role="button"/,'shelves are keyboard reachable');
+ assert.match(frontend,/tierHtml\(view,t,\{items:true\}\)/,'the elevation lists items per tier and reuses the tier buttons');
+ assert.match(frontend,/canDesign=floor&&!view\.readonly&&!!wh&&!mobile\(\)&&!!\(index\.plan\(view\.warehouseId\)\?p\.update:p\.create\)/,'designing needs CREATE for the first plan, UPDATE afterwards, and a desktop screen');
+ assert.match(frontend,/await write\('save_storage_floor_plan',storageFloorPayload\(d\)\)/);
+ assert.match(frontend,/if\(view\.design\.dirty&&!confirm\('平面圖尚未儲存，確定放棄這次的修改？'\)\)return false;/,'unsaved designs are not dropped silently');
+ assert.match(frontend,/await write\('save_storage_shelf_type',cur\?\{\.\.\.payload,id:cur\.id,row_version:cur\.row_version\}:payload\)/);
+ assert.match(frontend,/plan\.querySelectorAll\('\.storage-bays\[data-bays\]'\)\.forEach\(el=>el\.style\.setProperty\('--bays',el\.dataset\.bays\)\);\r?\n \}\r?\n \/\/ 設計中只重畫/,'the elevation sets the bay count through CSSOM as well');
+ for(const rule of ['.storage-fp-body{','.storage-fp-front{','.storage-fp-block.is-selected .storage-fp-body{','.storage-fp-block.is-suggested .storage-fp-body{','.storage-fp-block.is-overlap .storage-fp-body,','.storage-elevation{','.storage-tier-items{','.storage-fp-bar{','.storage-type-list{'])assert.ok(css.includes(rule),rule);
+ assert.match(css,/vector-effect:non-scaling-stroke/,'outlines keep their width at any zoom');
+});
+
+test('floor plan migration adds three private tables and new functions without touching existing ones',()=>{
+ assert.doesNotMatch(floorMigration,/create\s+or\s+replace|security\s+definer|drop\s+(table|function)|alter\s+table\s+public\.inventory_storage_(locations|location_categories|assignments|remnant_placements)\b/i);
+ const tables=['inventory_storage_shelf_types','inventory_storage_floor_plans','inventory_storage_floor_blocks'];
+ for(const table of tables){
+  assert.match(floorMigration,new RegExp(`alter table public\\.${table} enable row level security;`));
+  assert.match(floorMigration,new RegExp(`create trigger ${table}_form_audit after insert or update or delete on public\\.${table}`));
+  assert.match(floorMigration,new RegExp(`create trigger ${table}_increment_row_version before update on public\\.${table}`));
+ }
+ assert.match(floorMigration,/revoke all on public\.inventory_storage_shelf_types, public\.inventory_storage_floor_plans, public\.inventory_storage_floor_blocks from public, anon, authenticated;/);
+ assert.match(floorMigration,/warehouse_id uuid primary key references public\.inventory_storage_locations\(id\) on delete cascade/);
+ assert.match(floorMigration,/location_id uuid references public\.inventory_storage_locations\(id\) on delete cascade/,'deleting a row removes its shelf from the plan');
+ assert.match(floorMigration,/shelf_type_id uuid references public\.inventory_storage_shelf_types\(id\) on delete restrict/,'a shelf type in use cannot be deleted');
+ assert.match(floorMigration,/rotation integer not null default 0 check \(rotation between 0 and 345 and rotation % 15 = 0\)/);
+ assert.match(floorMigration,/constraint inventory_storage_floor_blocks_location_key unique \(location_id\) deferrable initially deferred/);
+ const functions=[...floorMigration.matchAll(/create function (public\.[a-z0-9_]+)\(/g)].map(m=>m[1]);
+ assert.deepEqual(functions,['public.guard_inventory_storage_floor_plan_v1','public.guard_inventory_storage_floor_block_v1','public.inventory_storage_read_v3','public.save_storage_floor_plan_v1','public.save_storage_shelf_type_v1','public.delete_storage_shelf_type_v1']);
+ for(const block of floorMigration.split(/(?=create function )/).slice(1)){const head=block.slice(0,block.indexOf('$$'));assert.match(head,/security invoker set search_path=''/,head.slice(0,80));}
+ assert.match(floorMigration,/grant execute on function public\.inventory_storage_read_v3\(uuid,jsonb\), public\.save_storage_floor_plan_v1\(uuid,jsonb\),\r?\n public\.save_storage_shelf_type_v1\(uuid,jsonb\), public\.delete_storage_shelf_type_v1\(uuid,uuid,integer\)\r?\n to service_role;/);
+ assert.match(floorMigration,/v_base jsonb := public\.inventory_storage_read_v2\(p_actor, p_filters\)/,'read permissions, remnants and history come from read_v2');
+ assert.match(floorMigration,/perform public\.inventory_storage_actor_v1\(p_actor, case when v_version is null then 'CREATE' else 'UPDATE' end\);/);
+ assert.match(floorMigration,/perform public\.inventory_storage_actor_v1\(p_actor,'DELETE'\);/);
+ assert.match(floorMigration,/raise exception '此平面圖已被其他使用者更新，請重新載入。'/,'row_version protects concurrent edits');
 });

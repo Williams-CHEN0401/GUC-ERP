@@ -187,6 +187,74 @@
 .storage-history h3{margin:0;font-size:15px}
 .storage-history p{margin:2px 0}
 .storage-busy{line-height:1.9}
+/* 平面圖（SVG，單位公分；圖塊線寬不隨縮放）、貨架立面與設計工具。顏色由 SVG 的 fill 屬性或下列類別提供，不用 style 屬性。 */
+.storage-mode{margin-left:auto}
+.storage-mode button{min-height:36px;padding:6px 14px}
+.storage-floor{border:2px solid #c7c2b0;border-radius:10px;background:#f4f1e8;overflow:hidden}
+.storage-fp-svg{display:block;width:100%;height:auto;max-height:72vh;user-select:none;-webkit-user-select:none}
+.storage-floor.is-designing .storage-fp-svg{touch-action:none}
+.storage-fp-floor{fill:#fbfaf5}
+.storage-fp-gridline{fill:none;stroke:#e1ddcf}
+.storage-fp-outline{fill:none;stroke:#9d9884;stroke-width:2px;vector-effect:non-scaling-stroke;pointer-events:none}
+.storage-fp-hatchbg{fill:#fffdf7}
+.storage-fp-hatchline{stroke:#e6dfcc}
+.storage-fp-body{stroke:#303b34;stroke-opacity:.45;stroke-width:1px;vector-effect:non-scaling-stroke}
+.storage-fp-bays{fill:none;stroke:#fff;stroke-opacity:.75;stroke-width:1px;vector-effect:non-scaling-stroke}
+.storage-fp-front{stroke:#26302a;stroke-width:3px;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.storage-fp-label{font-family:inherit;font-weight:700;paint-order:stroke;stroke-linejoin:round;pointer-events:none}
+.storage-fp-count{font-weight:600;font-size:.62em}
+.storage-fp-aisle .storage-fp-body{stroke:#c9c4b2;stroke-opacity:1;stroke-dasharray:6 4}
+.storage-fp-aisle .storage-fp-label{fill:#9a9483;font-weight:600}
+.storage-fp-zone .storage-fp-body{fill:#7d8a6b;fill-opacity:.07;stroke:#7d8a6b;stroke-opacity:.8;stroke-dasharray:8 5}
+.storage-fp-zone .storage-fp-label{fill:#55634a;font-weight:600}
+.storage-fp-shelf{cursor:pointer}
+.storage-fp-shelf:hover .storage-fp-body{stroke-opacity:1;stroke-width:2px}
+.storage-fp-block:focus{outline:none}
+.storage-fp-block:focus-visible .storage-fp-body{stroke:#e0a100;stroke-opacity:1;stroke-width:4px}
+.storage-fp-block.is-selected .storage-fp-body{stroke:#303b34;stroke-opacity:1;stroke-width:3.5px}
+.storage-fp-block.is-hit .storage-fp-body{stroke:#e0a100;stroke-opacity:1;stroke-width:4px}
+.storage-fp-block.is-dim{opacity:.28}
+.storage-fp-block.is-inactive .storage-fp-body{fill-opacity:.45;stroke-dasharray:3 3}
+.storage-fp-block.is-suggested .storage-fp-body{stroke:var(--storage-green);stroke-opacity:1;stroke-width:4px}
+.storage-fp-block.is-placeable .storage-fp-body{stroke:#62685b;stroke-opacity:1;stroke-width:2.5px;stroke-dasharray:6 4}
+.storage-fp-block.is-blocked{opacity:.35}
+.storage-floor.is-designing .storage-fp-block{cursor:move}
+.storage-fp-block.is-overlap .storage-fp-body,.storage-fp-block.is-outside .storage-fp-body{stroke:var(--storage-danger);stroke-opacity:1;stroke-width:3px;stroke-dasharray:5 3}
+.storage-fp-handle{fill:#fff;stroke:#303b34;stroke-width:1.5px;vector-effect:non-scaling-stroke;cursor:nwse-resize}
+.storage-swatch{width:14px;height:14px;flex:none;vertical-align:-2px}
+.storage-fp-legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-bottom:8px;font-size:13px}
+.storage-fp-legend b{font-weight:600;color:#536049}
+.storage-fp-legend span{display:inline-flex;align-items:center;gap:5px}
+.storage-fp-tray{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}
+.storage-fp-tray .storage-hint{margin:0}
+.storage-banner-floor{display:block;margin-top:2px}
+.storage-elevation{margin-top:14px;border:1px solid var(--storage-line);border-radius:10px;padding:12px;background:#fffdf7}
+.storage-elevation-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 12px;margin-bottom:10px}
+.storage-elevation-head h4{margin:0;font:600 17px/1.3 var(--interface-display,serif);display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.storage-elevation .storage-tier{align-items:start;padding-top:6px;padding-bottom:6px}
+.storage-tier-items{display:flex;flex-direction:column;gap:1px;margin-top:3px;font-size:12px;line-height:1.35}
+.storage-fp-bar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 12px;margin-bottom:6px}
+.storage-fp-bar>label{width:130px}
+.storage-fp-tools,.storage-fp-save{display:flex;flex-wrap:wrap;gap:8px}
+.storage-fp-save{margin-left:auto}
+.storage-fp-bar button{min-height:46px}
+.storage-fp-warn .storage-warn{margin:10px 0 0}
+.storage-fp-inspector{display:grid;gap:12px}
+.storage-fp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.storage-fp-grid>label{font-weight:600;color:#536049}
+.storage-fp-type{display:flex;gap:8px}
+.storage-fp-type select{flex:1}
+.storage-fp-rotate,.storage-fp-block-actions{display:flex;flex-wrap:wrap;gap:6px}
+.storage-fp-rotate button{flex:1 1 60px;min-height:40px;padding:4px 6px}
+.storage-type-list{list-style:none;margin:8px 0 16px;padding:0}
+.storage-type-list li{display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px dashed var(--line,#dcded2)}
+.storage-type-list li>span:nth-of-type(1){flex:1;min-width:0}
+.storage-type-list li.is-inactive{opacity:.6}
+.storage-type-list small{display:block;color:var(--muted,#62685b);font-size:12px}
+.storage-type-list .storage-swatch{width:20px;height:20px}
+.storage-type-actions{display:flex;flex-wrap:wrap;gap:6px}
+.storage-type-form h3{margin:0 0 10px;font-size:16px}
+.storage-form input[type=color]{padding:4px 6px;cursor:pointer}
 /* 781–1100px：面板改放在配置圖下方 */
 @media(max-width:1100px){.storage-layout{grid-template-columns:minmax(0,1fr)}.storage-panel{position:static;max-height:none}}
 /* 手機（≤780px）：排改為手風琴，層內容由底部滑出 */
@@ -233,6 +301,16 @@
  .storage-dialog-body{margin:0 12px}
  .storage-form .form-submit button{flex:1 1 140px;min-height:44px}
  .storage-item-detail .storage-cell-link,.storage-item-detail .storage-link,.receipt-delivery-dialog .receipt-delivery-storage .storage-link,.return-storage .storage-link{padding:6px 2px}
+ /* 手機：平面圖可左右捲動（維持可讀的字級），設計功能只在電腦版提供 */
+ .storage-floor{overflow:auto}
+ .storage-fp-svg{min-width:640px;max-height:none}
+ /* 手機：立面圖每組至少 150px（品項名稱可讀），左右捲動時對齊組的左緣 */
+ .storage-elevation{padding:10px}
+ .storage-elevation .storage-bays{grid-template-columns:repeat(var(--bays,3),minmax(150px,1fr));padding:0 0 10px;scroll-snap-type:x proximity}
+ .storage-elevation .storage-bay{scroll-snap-align:start}
+ .storage-mode{margin-left:0}
+ .storage-mode button{flex:1;min-height:44px}
+ .storage-type-list li{flex-wrap:wrap}
  .receipt-delivery-storage ul{max-height:none;overflow:visible}
 }
 @media(prefers-reduced-motion:reduce){.storage-panel,.storage-scrim{transition:none}}
