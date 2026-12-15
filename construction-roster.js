@@ -80,6 +80,18 @@ function rosterOtherPlanDevices(plans,current){
   return [...found.values()];
 }
 function rosterTypeLabel(point){return String(point.type||'').trim()||'未填類型';}
+// 設備清冊排序（只改變畫面順序）：點表頭或用表格上方的「排序」選單（手機版不顯示表頭）。
+// 未選擇排序時維持清冊原本的順序；選擇在頁面開啟期間保留（關閉再開啟清冊仍沿用）。
+const ROSTER_SORTS=[['code','設備編號'],['name','名稱'],['type','類型／型號'],['location','設置區域'],['building','建築物'],['wiring','配線目的地'],['item','施工子項目']];
+let rosterSort=null;
+// 依欄位值自然排序（CAM2 在 CAM10 之前），沒有值的排最後；相同時依設備編號，仍相同的維持原順序。
+function rosterSortPoints(points,sort,value){
+  const list=[...(points||[])];
+  if(!ROSTER_SORTS.some(([key])=>key===sort?.key))return list;
+  const dir=sort.direction==='desc'?-1:1,blank=v=>!String(v??'').trim();
+  const compare=(a,b)=>blank(a)||blank(b)?blank(a)-blank(b):dir*String(a).trim().localeCompare(String(b).trim(),'zh-Hant',{numeric:true,sensitivity:'base'});
+  return list.map((p,i)=>({p,i,k:[value(p,sort.key),p.code]})).sort((a,b)=>compare(a.k[0],b.k[0])||compare(a.k[1],b.k[1])||a.i-b.i).map(x=>x.p);
+}
 function rosterMatches(point,keyword,plan,oldCodes=[]){
   if(!keyword)return true;
   if(oldCodes.some(code=>String(code).toLowerCase().includes(keyword)))return true;
@@ -508,14 +520,45 @@ async function openConstructionRoster(projectId){
         <p class="form-sync-hint">轉到其他主項目會從目前清冊移出；轉到同主項目的另一個子項目，會從其他子項目的指派移出。</p></div>
     </section>`;
   }
+  // 設備清冊表格：點表頭切換小→大／大→小；手機版不顯示表頭，改用表格上方的「排序」選單。
+  // 排序只重畫表格（updateListTable），保留上方表單已填的內容與勾選。配線目的地欄沒有顯示時不提供該排序。
+  const listSort=()=>!wiring.error||rosterSort?.key!=='wiring'?rosterSort:null;
+  const listSortValue=()=>{const sort=listSort();return sort?`${sort.key}:${sort.direction}`:'';};
+  function sortValue(current,p,key){
+    if(key==='type')return [p.type,p.model].filter(Boolean).join('／');
+    if(key==='location'||key==='building')return p[key]||rosterSiblingValue(plans,current,p.code,key);
+    if(key==='wiring')return p.id?outgoingLinks(p.id).map(l=>wiringCode(l.to_equipment_id)).join('、'):'';
+    if(key==='item')return rosterRelations(current,p.code).items.join('、');
+    return p[key];
+  }
+  function sortHead(key){
+    const label=ROSTER_SORTS.find(([k])=>k===key)[1],sort=listSort(),dir=sort?.key===key?sort.direction:'',next=dir==='asc'?'大→小':'小→大';
+    return `<th aria-sort="${dir==='asc'?'ascending':dir==='desc'?'descending':'none'}"><button type="button" class="table-sort-button" data-roster-sort-key="${key}" aria-label="${label}，點擊依${next}排序" title="${dir?`目前${dir==='asc'?'小→大':'大→小'}；`:''}點擊依${next}排序"><span>${label}</span><span class="table-sort-arrow" aria-hidden="true">${dir==='asc'?'↑':dir==='desc'?'↓':'↕'}</span></button></th>`;
+  }
+  function sortBar(points,total){
+    const keys=ROSTER_SORTS.filter(([key])=>key!=='wiring'||!wiring.error),value=listSortValue();
+    const choices=[['','清冊原本順序'],...keys.flatMap(([key,label])=>[[`${key}:asc`,`${label}（小→大）`],[`${key}:desc`,`${label}（大→小）`]])];
+    return `<div class="drawing-filter-bar roster-sort-bar"><p class="roster-total">設備共 <b>${total}</b> 筆${points.length!==total?`，符合篩選 ${points.length} 筆`:''}</p>
+      <label>排序<select data-roster-sort>${choices.map(([v,label])=>`<option value="${v}" ${v===value?'selected':''}>${esc(label)}</option>`).join('')}</select></label></div>`;
+  }
+  function listTable(current,points){
+    const editable=current.can_manage,total=current.drawing_points?.length||0,showWiring=!wiring.error,nodes=riserNodeIds(wiring.devices,wiring.links);
+    points=rosterSortPoints(points,listSort(),(p,key)=>sortValue(current,p,key));
+    return `<div class="roster-table-scroll" data-roster-list><table class="roster-table"><thead><tr>${editable?'<th><span class="visually-hidden">選取</span></th>':''}<th>圖示</th>${sortHead('code')}${sortHead('name')}${sortHead('type')}${sortHead('location')}${sortHead('building')}${showWiring?sortHead('wiring'):''}${sortHead('item')}${editable?'<th>操作</th>':''}</tr></thead>
+      <tbody>${points.map(p=>{const rel=rosterRelations(current,p.code);return `<tr${selected.has(p.code)?' class="is-selected"':''}>${editable?`<td data-label="選取"><input type="checkbox" data-roster-pick="${esc(p.code)}" ${selected.has(p.code)?'checked':''} aria-label="選取 ${esc(p.code)}"></td>`:''}<td data-label="圖示"><img class="roster-icon" alt="" src="${esc(equipmentIconFor(p,null,current.content))}"></td><th scope="row" data-label="設備編號">${esc(p.code)}${oldCodesOf(p).length?`<small title="設備編號異動紀錄">原編號：${esc(oldCodesOf(p).join('、'))}</small>`:''}</th><td data-label="名稱">${esc(p.name||'')}${p.note?`<small>${esc(p.note)}</small>`:''}</td><td data-label="類型／型號">${esc([p.type,p.model].filter(Boolean).join('／'))}</td><td data-label="設置區域">${rosterCell(current,p,'location')}</td><td data-label="建築物">${rosterCell(current,p,'building')}</td>${showWiring?`<td data-label="配線目的地">${wiringCell(p,nodes)}</td>`:''}<td data-label="施工子項目">${rel.items.length?rel.items.map(t=>`<span class="roster-chip">${esc(t)}</span>`).join(''):(current.items?.length?`<small>${planUsesAssignment(current)?'未指派子項目':'未指定（適用全部）'}</small>`:'')}</td>${editable?`<td data-label="操作"><div class="construction-plan-actions"><button type="button" class="outline" data-roster-edit="${esc(p.code)}">修改</button><button type="button" class="outline danger" data-roster-delete="${esc(p.code)}">刪除</button></div></td>`:''}</tr>`;}).join('')||`<tr><td colspan="10">${total?'沒有符合篩選的設備。':'尚未建立設備清冊。'}</td></tr>`}</tbody></table></div>`;
+  }
+  function updateListTable(focusKey){
+    const current=plan(),host=body.querySelector('[data-roster-list]');if(!current||!host)return;
+    host.outerHTML=listTable(current,visiblePoints());
+    const select=body.querySelector('[data-roster-sort]');if(select)select.value=listSortValue();
+    if(focusKey)body.querySelector(`[data-roster-sort-key="${focusKey}"]`)?.focus({preventScroll:true});
+  }
   function render(){
     const current=plan();
     if(!current){body.textContent='請先新增施工規劃，再建立設備清冊。';return;}
-    const editable=current.can_manage,points=visiblePoints(),total=current.drawing_points?.length||0,showWiring=!wiring.error,nodes=riserNodeIds(wiring.devices,wiring.links);
+    const editable=current.can_manage,points=visiblePoints(),total=current.drawing_points?.length||0;
     body.innerHTML=itemChips(current)+typeChips(current)+(editable?`<div class="roster-tools">${singleForm(current)+batchForm(current)+fromPlansPanel(current)+wiringPanel()+importPanel()+sitePanel()}</div>`:'')+selectionBar(current)+
-      `<p class="roster-total">設備共 <b>${total}</b> 筆${points.length!==total?`，符合篩選 ${points.length} 筆`:''}</p>
-      <div class="roster-table-scroll"><table class="roster-table"><thead><tr>${editable?'<th><span class="visually-hidden">選取</span></th>':''}<th>圖示</th><th>設備編號</th><th>名稱</th><th>類型／型號</th><th>設置區域</th><th>建築物</th>${showWiring?'<th>配線目的地</th>':''}<th>施工子項目</th>${editable?'<th>操作</th>':''}</tr></thead>
-      <tbody>${points.map(p=>{const rel=rosterRelations(current,p.code);return `<tr${selected.has(p.code)?' class="is-selected"':''}>${editable?`<td data-label="選取"><input type="checkbox" data-roster-pick="${esc(p.code)}" ${selected.has(p.code)?'checked':''} aria-label="選取 ${esc(p.code)}"></td>`:''}<td data-label="圖示"><img class="roster-icon" alt="" src="${esc(equipmentIconFor(p,null,current.content))}"></td><th scope="row" data-label="設備編號">${esc(p.code)}${oldCodesOf(p).length?`<small title="設備編號異動紀錄">原編號：${esc(oldCodesOf(p).join('、'))}</small>`:''}</th><td data-label="名稱">${esc(p.name||'')}${p.note?`<small>${esc(p.note)}</small>`:''}</td><td data-label="類型／型號">${esc([p.type,p.model].filter(Boolean).join('／'))}</td><td data-label="設置區域">${rosterCell(current,p,'location')}</td><td data-label="建築物">${rosterCell(current,p,'building')}</td>${showWiring?`<td data-label="配線目的地">${wiringCell(p,nodes)}</td>`:''}<td data-label="施工子項目">${rel.items.length?rel.items.map(t=>`<span class="roster-chip">${esc(t)}</span>`).join(''):(current.items?.length?`<small>${planUsesAssignment(current)?'未指派子項目':'未指定（適用全部）'}</small>`:'')}</td>${editable?`<td data-label="操作"><div class="construction-plan-actions"><button type="button" class="outline" data-roster-edit="${esc(p.code)}">修改</button><button type="button" class="outline danger" data-roster-delete="${esc(p.code)}">刪除</button></div></td>`:''}</tr>`;}).join('')||`<tr><td colspan="10">${total?'沒有符合篩選的設備。':'尚未建立設備清冊。'}</td></tr>`}</tbody></table></div>`;
+      sortBar(points,total)+listTable(current,points);
     if(editing){
       const point=current.drawing_points.find(p=>p.code===editing),form=body.querySelector('[data-form="single"]');
       if(point&&form){for(const [key] of ROSTER_FIELDS)form.elements.namedItem(key).value=point[key]||'';form.elements.name.focus();}
@@ -575,6 +618,7 @@ async function openConstructionRoster(projectId){
     if(event.target.matches('[data-from-search]')){fromPlans.keyword=event.target.value;filterFromPlans();return;}
     if(event.target.closest('[data-form="batch"]'))updateBatchPreview();});
   dialog.addEventListener('change',async event=>{
+    if(event.target.matches('[data-roster-sort]')){const [key,direction]=event.target.value.split(':');rosterSort=ROSTER_SORTS.some(([k])=>k===key)?{key,direction:direction==='desc'?'desc':'asc'}:null;updateListTable();return;}
     if(event.target.matches('[data-wiring-target],[data-wiring-pick]')){
       const hit=wiringRow(event.target);if(!hit?.draft)return;const box=hit.row.querySelector('[data-wiring-pick]');
       if(event.target.matches('[data-wiring-target]')){hit.draft.target=event.target.value;hit.draft.on=Boolean(event.target.value);box.checked=hit.draft.on;box.disabled=!hit.draft.target;}
@@ -671,6 +715,7 @@ async function openConstructionRoster(projectId){
     const current=plan();if(!current)return;
     if(target.hasAttribute('data-roster-item-filter')){itemFilter=target.dataset.rosterItemFilter;render();return;}
     if(target.hasAttribute('data-roster-type-filter')){typeFilter=target.dataset.rosterTypeFilter;render();return;}
+    if(target.hasAttribute('data-roster-sort-key')){const key=target.dataset.rosterSortKey,sort=listSort();rosterSort={key,direction:sort?.key===key&&sort.direction==='asc'?'desc':'asc'};updateListTable(key);return;}
     if(!current.can_manage)return;
     if(target.matches('[data-from-all],[data-from-none]')){
       const add=target.hasAttribute('data-from-all');
