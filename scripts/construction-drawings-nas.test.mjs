@@ -22,11 +22,16 @@ function form(mode, fields = {}, files = [], scope = context) {
 async function fixture(run) {
   const previousFetch = globalThis.fetch, savedEnv = { ...process.env };
   Object.assign(process.env, { VERCEL_ENV: 'production', NAS_WEBDAV_URL: 'https://nas.invalid', NAS_WEBDAV_USERNAME: 'fixture', NAS_WEBDAV_PASSWORD: config.password, NAS_WEBDAV_ROOT: '/GUC-ERP' });
-  const nas = createNasMemoryFixture(), state = { allowUpload: true, allowRead: true, protectedPaths: [], asset: null, contextCalls: 0 };
+  const nas = createNasMemoryFixture(), state = { allowUpload: true, allowRead: true, protectedPaths: [], asset: null, contextCalls: 0, allowSiteRead: true, siteView: null, systems: [] };
   nas.folders.add(config.root);
   nas.setRole('operator', [{ module: 'projects', can_view: true, can_update: true }], true);
   globalThis.fetch = async (url, init = {}) => {
     const parsed = new URL(String(url)), scope = parsed.searchParams.get('scope');
+    if (scope) state.systems.push(`${scope}:${new Headers(init.headers).get('x-guc-system') || ''}`);
+    if (scope === 'site_construction_view') {
+      if (!state.allowSiteRead) return Response.json({ error: '沒有案場承攬系統的查看權限。' }, { status: 403 });
+      return Response.json({ view: state.siteView });
+    }
     if (scope === 'nas_upload_context') {
       state.contextCalls++;
       if (!state.allowUpload) return Response.json({ error: '無權管理此施工規劃' }, { status: 403 });
@@ -121,6 +126,38 @@ test('project-scoped manager can upload/read original drawings; duplicate choice
   assert.equal(nas.calls.length, beforeDenied);
   state.allowRead = false;
   assert.equal((await get(row.id)).status, 403); assert.equal(nas.calls.length, beforeDenied);
+}));
+
+test('site system reads a synced drawing through its sync record as the site website; non-drawing records, forged paths and denials never reach NAS', async () => fixture(async ({ nas, state, post, get, prepare }) => {
+  const file = new File([pdf], '平面圖.pdf'), prepared = await prepare(file);
+  const row = (await (await post(form('upload', { preflight_ticket: prepared.file_tickets[0] }, [file]))).json()).uploaded[0];
+  const viewId = '66666666-6666-4666-8666-666666666666', otherView = '77777777-7777-4777-8777-777777777777';
+  const site = (id, extra = '') => nasApi.fetch(new Request(`https://erp.invalid/api/nas?mode=site_drawing&view_id=${id}${extra}`, { headers: { Authorization: 'Bearer synthetic-session' } }));
+  state.siteView = { id: viewId, view_type: 'drawing', asset: { ...row, storage_provider: 'nas' } };
+  state.systems = [];
+  const read = await site(viewId);
+  assert.equal(read.status, 200); assert.equal(read.headers.get('content-type'), 'application/pdf');
+  assert.match(read.headers.get('content-disposition'), /^inline/);
+  assert.deepEqual(Buffer.from(await read.arrayBuffer()), pdf);
+  // 登入與同步紀錄都以案場網站身分查詢，閘道依案場承攬權限判斷；不會改用 ERP 工程圖的權限。
+  assert.deepEqual(state.systems, ['session:site', 'site_construction_view:site']);
+  assert.match((await site(viewId, '&download=1')).headers.get('content-disposition'), /^attachment/);
+  const reads = () => nas.calls.filter(x => x.method === 'GET').length, before = reads();
+  state.siteView = { id: viewId, view_type: 'riser', svg: '<svg/>' };
+  assert.equal((await site(viewId)).status, 404);
+  state.siteView = { id: otherView, view_type: 'drawing', asset: { ...row, storage_provider: 'nas' } };
+  assert.equal((await site(viewId)).status, 404);
+  state.siteView = { id: viewId, view_type: 'drawing', asset: { ...row, storage_provider: 'nas', nas_path: '/GUC-ERP/其他客戶/機密.pdf' } };
+  assert.equal((await site(viewId)).status, 409);
+  state.siteView = { id: viewId, view_type: 'drawing', asset: { ...row, storage_provider: 'nas' } };
+  state.allowSiteRead = false;
+  assert.equal((await site(viewId)).status, 403);
+  assert.equal((await site('not-a-uuid')).status, 400);
+  assert.equal(reads(), before);
+  // 施工規劃的工程圖讀取不變：不帶案場網站身分。
+  state.asset = { ...row, storage_provider: 'nas' }; state.systems = [];
+  assert.equal((await get(row.id)).status, 200);
+  assert.deepEqual(state.systems, ['session:', 'construction_drawing_file:']);
 }));
 
 test('download never accepts a forged path, unrelated asset or altered NAS contents', async () => fixture(async ({ nas, state, post, get, prepare }) => {

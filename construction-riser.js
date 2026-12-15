@@ -710,7 +710,7 @@ function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,relat
       parts.push('</g>');}
     else parts.push(`<g data-riser-unlinked="${esc(box.id)}" data-riser-box="${esc(box.id)}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="8" fill="#fff6e6" stroke="#c76b12" stroke-dasharray="5 4"/><text x="${box.x+12}" y="${box.y+21}" font-weight="700" fill="#8a4a0c">${esc(box.label||'尚未指定配線目的地')} × ${box.devices.length}</text><text x="${box.x+12}" y="${box.y+39}" font-size="11" fill="#8a4a0c">${esc(riserGroupLabel(box.devices.map(d=>d.code)).split(' × ')[0])}</text></g>`);
   }
-  const ly=height-92-legendExtra;parts.push(`<g transform="translate(24 ${ly})" data-riser-legend><text font-weight="700" fill="#303b34">圖例${byNode?'（線路顏色＝連接的交換器，交換器方框左側為同色色條）':''}</text>`);
+  const ly=height-92-legendExtra;parts.push(`<g transform="translate(24 ${ly})" data-riser-legend=""><text font-weight="700" fill="#303b34">圖例${byNode?'（線路顏色＝連接的交換器，交換器方框左側為同色色條）':''}</text>`);
   legendRows.forEach((row,r)=>{let lx=0;const y=20+r*22;
     for(const item of row){parts.push(`<line x1="${lx}" x2="${lx+34}" y1="${y}" y2="${y}" stroke="${item.color}" stroke-width="${item.dash?2.5:3}" ${item.dash?'stroke-dasharray="7 5"':''}/><text x="${lx+40}" y="${y+4}" font-size="12" fill="#303b34">${esc(item.text)}</text>`);lx+=itemWidth(item);}});
   const by=36+legendExtra;
@@ -1012,6 +1012,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
         <p class="form-sync-hint span-all">依目前的篩選條件（建築物、樓層、系統）、展開狀態與已儲存的版面保存圖面快照（含圖示，上限 1.5 MB）與資料摘要。草稿可核定，核定後不可修改或刪除；之後的異動請儲存新版本。</p>
         <div class="construction-plan-actions span-all"><button class="primary">儲存新版本</button></div></form></details>`:''}
       <p class="roster-total">圖面版本共 <b>${versions.length}</b> 版${versions.some(v=>v.data_summary?.fingerprint!==current)?'；標示「資料已異動」的版本與目前的設備、線路、規格或版面不同':''}</p>
+      <div class="construction-plan-actions"><button type="button" class="outline" data-site-views-project="${esc(projectId)}">同步到案場承攬系統</button><span class="form-sync-hint">選擇要在案場承攬系統顯示的昇位圖、系統拓樸版本與工程圖。</span></div>
       <div class="roster-table-scroll"><table class="roster-table"><thead><tr><th>版本</th><th>名稱</th><th>圖面</th><th>狀態</th><th>建立</th><th>與目前資料</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan="7">尚未儲存圖面版本。</td></tr>'}</tbody></table></div>`;
   }
   function render(){

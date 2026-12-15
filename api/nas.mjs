@@ -163,12 +163,13 @@ function logEvent(level, event, fields = {}) {
   writer(JSON.stringify(payload));
 }
 
-async function gatewayRequest(path, authorization, label) {
+// system：代為查詢的網站（案場承攬系統讀取已同步的工程圖時為 "site"，閘道依案場網站的權限判斷）。
+async function gatewayRequest(path, authorization, label, system = "") {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
   try {
     return await fetch(`${GATEWAY_ENDPOINT}${path}`, {
-      headers: { Authorization: authorization },
+      headers: system ? { Authorization: authorization, "x-guc-system": system } : { Authorization: authorization },
       cache: "no-store",
       signal: controller.signal
     });
@@ -180,10 +181,10 @@ async function gatewayRequest(path, authorization, label) {
   }
 }
 
-async function currentUser(request) {
+async function currentUser(request, system = "") {
   const authorization = request.headers.get("authorization") || "";
   if (!authorization.startsWith("Bearer ")) throw new HttpError(401, "請先登入 ERP。", "AUTH_REQUIRED");
-  const response = await gatewayRequest("?scope=session", authorization, "ERP 登入服務");
+  const response = await gatewayRequest("?scope=session", authorization, "ERP 登入服務", system);
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.current_user) throw new HttpError(401, "ERP 登入狀態已失效，請重新登入。", "AUTH_EXPIRED");
   return { user: data.current_user, authorization };
@@ -576,26 +577,35 @@ async function handleChunkUpload({ config, form, mode, user, authorization, cust
   return json({ ok: true, upload_folder: ticket.target_folder, uploaded: [uploaded], failed: [] }, 201);
 }
 
-async function readDrawing(request, config, authorization) {
-  const url = new URL(request.url), assetId = firstText(url.searchParams.get("asset_id"));
-  if (!UUID_PATTERN.test(assetId)) throw new HttpError(400, "請選擇已保存的工程圖。", "DRAWING_ASSET_REQUIRED");
-  const response = await gatewayRequest(`?${new URLSearchParams({ scope: "construction_drawing_file", asset_id: assetId })}`, authorization, "ERP 工程圖服務");
+// site：案場承攬系統讀取已同步的工程圖（mode=site_drawing&view_id=…），權限為案場承攬系統查看權限與同步紀錄，
+// 其餘與施工規劃的工程圖讀取相同（同一份 NAS 原檔、相同的路徑與完整性檢查）。
+async function readDrawing(request, config, authorization, site = false) {
+  const url = new URL(request.url), requestedId = firstText(url.searchParams.get(site ? "view_id" : "asset_id"));
+  if (!UUID_PATTERN.test(requestedId)) throw new HttpError(400, "請選擇已保存的工程圖。", "DRAWING_ASSET_REQUIRED");
+  const query = site ? { scope: "site_construction_view", view_id: requestedId } : { scope: "construction_drawing_file", asset_id: requestedId };
+  const response = await gatewayRequest(`?${new URLSearchParams(query)}`, authorization, "ERP 工程圖服務", site ? "site" : "");
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new HttpError([400,401,403,404,409].includes(response.status) ? response.status : 502, data.error || "無法讀取工程圖。", "DRAWING_ACCESS_DENIED");
-  const asset = data.asset;
-  if (!asset || asset.id !== assetId || !asset.construction_plan_id || asset.storage_provider !== "nas") throw new HttpError(404, "找不到工程圖。", "DRAWING_NOT_FOUND");
+  if (site && (data.view?.id !== requestedId || data.view?.view_type !== "drawing")) throw new HttpError(404, "找不到已同步的工程圖。", "DRAWING_NOT_FOUND");
+  const asset = site ? data.view.asset : data.asset;
+  if (!asset || (!site && asset.id !== requestedId) || !UUID_PATTERN.test(String(asset.id || "")) || !asset.construction_plan_id || asset.storage_provider !== "nas") throw new HttpError(404, "找不到工程圖。", "DRAWING_NOT_FOUND");
   const pathname = String(asset.nas_path || ""), legacyPrefix = `/GUC-ERP/施工規劃/${asset.project_id}/${asset.construction_plan_id}/`;
   const segments = pathname.startsWith(`${DRAWING_ROOT}/`) ? pathname.slice(DRAWING_ROOT.length + 1).split("/") : [];
   const validNewPath = segments.length === 6 && validDrawingFolderParts(segments.slice(0, 5), asset.construction_plan_id);
   const legacyName = pathname.startsWith(legacyPrefix) ? pathname.slice(legacyPrefix.length) : "";
   const name = validNewPath ? segments[5] : legacyName;
   if (!UUID_PATTERN.test(asset.project_id) || !UUID_PATTERN.test(asset.construction_plan_id) || !name || name !== safePart(name) || name === "." || name === ".." || !supportedFile({ name }, true)) throw new HttpError(409, "工程圖儲存路徑不正確，請聯絡管理員。", "DRAWING_PATH_INVALID");
+  return sendDrawingFile(url, config, asset, pathname, name, MAX_FILE_BYTES, validNewPath ? DRAWING_ROOT : "/GUC-ERP");
+}
+
+// 由 NAS 讀出圖檔，核對大小、雜湊值與檔案內容後回傳（施工規劃工程圖與案場圖面共用）。
+async function sendDrawingFile(url, config, asset, pathname, name, maxBytes, root) {
   const remote = await davRequest(config, "GET", pathname);
   if (remote.status === 404) throw new HttpError(404, "NAS 上找不到這份工程圖。", "DRAWING_FILE_MISSING");
-  if (!remote.ok) throw statusError(remote.status, "工程圖讀取", validNewPath ? DRAWING_ROOT : "/GUC-ERP");
+  if (!remote.ok) throw statusError(remote.status, "工程圖讀取", root);
   const reader = remote.body?.getReader(), parts = [];
   let size = 0;
-  if (Number(remote.headers.get("content-length")) > MAX_FILE_BYTES) { await remote.body?.cancel(); throw new HttpError(413, "工程圖超過可下載的大小。", "FILE_SIZE_EXCEEDED"); }
+  if (Number(remote.headers.get("content-length")) > maxBytes) { await remote.body?.cancel(); throw new HttpError(413, "工程圖超過可下載的大小。", "FILE_SIZE_EXCEEDED"); }
   if (reader) {
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; reader.cancel().catch(() => {}); }, REQUEST_TIMEOUT_MS);
@@ -605,7 +615,7 @@ async function readDrawing(request, config, authorization) {
         if (timedOut) throw new HttpError(504, "NAS 工程圖讀取逾時，請稍後再試。", "NAS_TIMEOUT");
         if (done) break;
         size += value.length;
-        if (size > MAX_FILE_BYTES) { await reader.cancel(); throw new HttpError(413, "工程圖超過可下載的大小。", "FILE_SIZE_EXCEEDED"); }
+        if (size > maxBytes) { await reader.cancel(); throw new HttpError(413, "工程圖超過可下載的大小。", "FILE_SIZE_EXCEEDED"); }
         parts.push(Buffer.from(value));
       }
     } finally { clearTimeout(timer); reader.releaseLock(); }
@@ -621,6 +631,136 @@ async function readDrawing(request, config, authorization) {
   } });
 }
 
+// ── 案場圖面：案場承攬系統上傳的歷史工程圖、昇位圖與系統拓樸 ─────────────────────────────
+// 由案場承攬系統的伺服器轉送（/api/nas?target=site_drawing）。權限與 NAS 資料夾由閘道依案場承攬系統的權限決定；
+// 檔案存於 /施工規劃圖/客戶/承攬內容/案場圖面/上傳日期/檔名。一律分段上傳（每段 3 MB），單檔最大 50 MB；
+// 同名檔案一律另存新檔，不覆寫 NAS 上任何既有檔案。上傳完成後由案場承攬系統呼叫閘道登記索引。
+const SITE_DRAWING_FOLDER = "案場圖面";
+const SITE_DRAWING_MAX_BYTES = 50 * 1024 * 1024;
+
+export function validSiteDrawingFolderParts(parts) {
+  return Array.isArray(parts) && parts.length === 4
+    && parts.every(part => typeof part === "string" && part === safePart(part) && part !== "." && part !== "..")
+    && parts[2] === SITE_DRAWING_FOLDER && /^\d{4}-\d{2}-\d{2}$/.test(parts[3]);
+}
+
+export function validateSiteDrawingFile(name, size) {
+  const original = firstText(name);
+  if (!original || original.length > 160) throw new HttpError(400, "圖面檔名不可空白或超過 160 個字元。", "FILE_NAME_INVALID");
+  if (!supportedFile({ name: original }, true)) throw new HttpError(415, `${safePart(original, "圖面")} 的檔案格式不支援。`, "FILE_TYPE_UNSUPPORTED");
+  if (!Number.isInteger(size) || size < 1) throw new HttpError(400, `${safePart(original, "圖面")} 是空白檔案，請重新選擇。`, "EMPTY_FILE");
+  if (size > SITE_DRAWING_MAX_BYTES) throw new HttpError(413, `${safePart(original, "圖面")} 超過 50 MB。`, "FILE_SIZE_EXCEEDED");
+  return original;
+}
+
+async function resolveSiteDrawingContext(customerId, serviceId, action, authorization) {
+  const params = new URLSearchParams({ scope: "site_drawing_upload_context", customer_id: customerId, contract_service_type_id: serviceId, action });
+  const response = await gatewayRequest(`?${params}`, authorization, "ERP 案場資料服務", "site");
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new HttpError([400, 401, 403, 404, 409].includes(response.status) ? response.status : 502, data.error || "無法讀取案場資料。", "SITE_DRAWING_CONTEXT_FAILED");
+  const parts = data.folder_parts;
+  if (data.customer_id !== customerId || data.contract_service_type_id !== serviceId || data.action !== action || data.upload_root !== DRAWING_ROOT
+    || !validSiteDrawingFolderParts(parts) || parts[3] !== formatTaipeiDate()) throw new HttpError(409, "案場圖面資料夾關聯不正確，請重新整理後再上傳。", "SITE_DRAWING_CONTEXT_INVALID");
+  return { folderParts: parts };
+}
+
+function createSiteDrawingTicket(config, payload, authorization, now = Date.now()) {
+  const body = { ...payload, version: 3, purpose: "site-drawing-chunks", issued_at: now, expires_at: now + CHUNK_TICKET_TTL_MS, nonce: randomUUID(), authorization_hash: authorizationHash(authorization) };
+  const encoded = Buffer.from(JSON.stringify(body), "utf8").toString("base64url");
+  return { ticket: body, value: `${encoded}.${signTicketPayload(config, encoded)}` };
+}
+
+export function verifySiteDrawingTicket(config, value, expected, authorization, now = Date.now()) {
+  if (typeof value !== "string" || !value || value.length > 16000) throw ticketError();
+  const [encoded, signature, ...extra] = value.split(".");
+  if (!encoded || !signature || extra.length) throw ticketError();
+  const validSignature = signTicketPayload(config, encoded);
+  if (signature.length !== validSignature.length || !timingSafeEqual(Buffer.from(signature), Buffer.from(validSignature))) throw ticketError();
+  let ticket;
+  try { ticket = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")); } catch { throw ticketError(); }
+  if (ticket?.version !== 3 || ticket.purpose !== "site-drawing-chunks" || !Number.isFinite(ticket.expires_at) || ticket.expires_at <= now
+    || ticket.expires_at - ticket.issued_at !== CHUNK_TICKET_TTL_MS || ticket.issued_at > now + 30000) throw ticketError();
+  if (ticket.authorization_hash !== authorizationHash(authorization) || ticket.actor !== expected.actor) throw ticketError();
+  for (const key of ["customer_id", "contract_service_type_id", "action"]) if (ticket[key] !== expected[key]) throw ticketError();
+  if (!UUID_PATTERN.test(String(ticket.nonce || "")) || !/^[a-f0-9]{64}$/.test(String(ticket.sha256 || "")) || !validSiteDrawingFolderParts(ticket.folder_parts)) throw ticketError();
+  try { validateSiteDrawingFile(ticket.name, ticket.size); } catch { throw ticketError(); }
+  return ticket;
+}
+
+async function readSiteDrawing(request, config, authorization) {
+  const url = new URL(request.url), requestedId = firstText(url.searchParams.get("asset_id"));
+  if (!UUID_PATTERN.test(requestedId)) throw new HttpError(400, "請選擇已保存的圖面。", "DRAWING_ASSET_REQUIRED");
+  const response = await gatewayRequest(`?${new URLSearchParams({ scope: "site_drawing_file", asset_id: requestedId })}`, authorization, "ERP 案場資料服務", "site");
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new HttpError([400, 401, 403, 404, 409].includes(response.status) ? response.status : 502, data.error || "無法讀取圖面。", "DRAWING_ACCESS_DENIED");
+  const asset = data.asset;
+  if (!asset || asset.id !== requestedId || asset.storage_provider !== "nas") throw new HttpError(404, "找不到圖面。", "DRAWING_NOT_FOUND");
+  const pathname = String(asset.nas_path || "");
+  const segments = pathname.startsWith(`${DRAWING_ROOT}/`) ? pathname.slice(DRAWING_ROOT.length + 1).split("/") : [];
+  const name = segments.length === 5 && validSiteDrawingFolderParts(segments.slice(0, 4)) ? segments[4] : "";
+  if (!name || name !== safePart(name) || name === "." || name === ".." || !supportedFile({ name }, true)) throw new HttpError(409, "圖面儲存路徑不正確，請聯絡管理員。", "DRAWING_PATH_INVALID");
+  return sendDrawingFile(url, config, asset, pathname, name, SITE_DRAWING_MAX_BYTES, DRAWING_ROOT);
+}
+
+async function handleSiteDrawing(request, requestId) {
+  const { user, authorization } = await currentUser(request, "site");
+  if (user.project_scoped) throw new HttpError(403, "目前帳號沒有案場圖面的操作權限。", "ROLE_FORBIDDEN");
+  const config = nasConfig(true);
+  if (request.method === "GET") return readSiteDrawing(request, config, authorization);
+  const form = await request.formData();
+  const mode = firstText(form.get("mode")), customerId = firstText(form.get("customer_id")), serviceId = firstText(form.get("contract_service_type_id"));
+  const action = firstText(form.get("action"));
+  if (!UUID_PATTERN.test(customerId) || !UUID_PATTERN.test(serviceId) || !["create", "update"].includes(action)) throw new HttpError(400, "缺少客戶、承攬內容或操作資料；圖面未上傳。", "UPLOAD_CONTEXT_REQUIRED");
+  const expected = { actor: user.username, customer_id: customerId, contract_service_type_id: serviceId, action };
+  if (mode === "begin_file") {
+    const name = validateSiteDrawingFile(form.get("file_name"), Number(form.get("file_size"))), size = Number(form.get("file_size")), sha256 = firstText(form.get("sha256"));
+    if (!/^[a-f0-9]{64}$/.test(sha256)) throw new HttpError(400, "圖面的校驗資料不正確。", "FILE_METADATA_INVALID");
+    const context = await resolveSiteDrawingContext(customerId, serviceId, action, authorization);
+    const { ticket, value } = createSiteDrawingTicket(config, { ...expected, name, size, sha256, folder_parts: context.folderParts }, authorization);
+    const created = await davRequest(config, "MKCOL", `${config.root}/.erp-upload-${ticket.nonce}`);
+    if (created.status !== 201) throw statusError(created.status, "上傳暫存建立", config.root);
+    return json({ ok: true, upload_ticket: value, chunk_bytes: CHUNK_BYTES, chunk_count: Math.ceil(size / CHUNK_BYTES) });
+  }
+  if (!["upload_chunk", "complete_file", "cancel_file"].includes(mode)) throw new HttpError(400, "圖面上傳操作不正確。", "UPLOAD_MODE_INVALID");
+  const ticket = verifySiteDrawingTicket(config, firstText(form.get("upload_ticket")), expected, authorization);
+  const stage = `${config.root}/.erp-upload-${ticket.nonce}`, count = Math.ceil(ticket.size / CHUNK_BYTES);
+  if (mode === "cancel_file") {
+    const removed = await davRequest(config, "DELETE", stage);
+    if (![200, 204, 404].includes(removed.status)) throw statusError(removed.status, "上傳暫存清除", config.root);
+    return json({ ok: true });
+  }
+  if (mode === "upload_chunk") {
+    const index = Number(form.get("chunk_index")), chunk = form.get("chunk");
+    if (!form.has("chunk_index") || !Number.isInteger(index) || index < 0 || index >= count || !chunk || typeof chunk.arrayBuffer !== "function" || chunk.size !== Math.min(CHUNK_BYTES, ticket.size - index * CHUNK_BYTES)) throw new HttpError(400, "圖面分段大小或順序不正確。", "CHUNK_INVALID");
+    const response = await davRequest(config, "PUT", `${stage}/${index}.part`, Buffer.from(await chunk.arrayBuffer()), { "Content-Type": "application/octet-stream", "Content-Length": String(chunk.size) });
+    if (![200, 201, 204].includes(response.status)) throw statusError(response.status, "圖面分段傳送", config.root);
+    return json({ ok: true, chunk_index: index });
+  }
+  // 寫入正式檔案前再次確認目前仍有權限（權限可能在上傳期間被移除）。
+  await resolveSiteDrawingContext(customerId, serviceId, action, authorization).catch(error => {
+    if (error?.code === "SITE_DRAWING_CONTEXT_INVALID") return null; // 跨過午夜：沿用上傳開始時的資料夾，日期由資料庫登記時檢查。
+    throw error;
+  });
+  const parts = await mapWithConcurrency(Array.from({ length: count }, (_, i) => i), NAS_CONCURRENCY, async index => {
+    const response = await davRequest(config, "GET", `${stage}/${index}.part`);
+    if (response.status === 404) throw new HttpError(409, "圖面尚未傳送完整，請重新上傳。", "CHUNK_MISSING");
+    if (!response.ok) throw statusError(response.status, "圖面分段讀取", config.root);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length !== Math.min(CHUNK_BYTES, ticket.size - index * CHUNK_BYTES)) throw new HttpError(409, "圖面分段不完整，請重新上傳。", "CHUNK_SIZE_MISMATCH");
+    return bytes;
+  });
+  const bytes = Buffer.concat(parts);
+  if (bytes.length !== ticket.size || createHash("sha256").update(bytes).digest("hex") !== ticket.sha256) throw new HttpError(409, "圖面內容校驗失敗，請重新上傳。", "FILE_HASH_MISMATCH");
+  const targetFolder = await ensureNestedFolder(config, ticket.folder_parts, davRequest, 0);
+  const result = await uploadFile(config, targetFolder, new File([bytes], ticket.name, { type: drawingMimeType(ticket.name) }), "rename", davRequest, true);
+  try { const removed = await davRequest(config, "DELETE", stage); if (![200, 204, 404].includes(removed.status)) logEvent("warn", "chunk_cleanup_failed"); }
+  catch { logEvent("warn", "chunk_cleanup_failed"); }
+  logEvent("info", "site_drawing_uploaded", { request_id: requestId, bytes: result.size, chunks: count });
+  return json({ ok: true, uploaded: { id: result.id, nas_path: result.nasPath, stored_name: result.storedName, original_name: result.originalName,
+    mime_type: drawingMimeType(result.originalName), file_size: result.size, sha256: result.sha256, log_date: ticket.folder_parts[3],
+    uploaded_at: new Date().toISOString(), conflict_resolution: result.conflictResolution } }, 201);
+}
+
 export default {
   async fetch(request) {
     const requestId = request.headers.get("x-vercel-id") || randomUUID(), requestStartedAt = Date.now();
@@ -628,21 +768,26 @@ export default {
       if (!["preview", "production"].includes(process.env.VERCEL_ENV || "")) throw new HttpError(403, "NAS 上傳僅限已部署的 ERP 環境。", "DEPLOYMENT_ONLY");
       if (!["GET", "POST"].includes(request.method)) throw new HttpError(405, "僅支援 GET 與 POST。", "METHOD_NOT_ALLOWED");
       if (process.env.VERCEL_ENV === "preview" && request.method === "POST") throw new HttpError(403, "Preview 環境禁止寫入 NAS；請使用介面安全模擬。", "PREVIEW_NAS_WRITE_BLOCKED");
+      // 案場承攬系統的案場圖面（上傳與讀取）：權限由閘道依案場承攬系統判斷，不經過一般附件流程。
+      if (new URL(request.url).searchParams.get("target") === "site_drawing") return await handleSiteDrawing(request, requestId);
       // Validate the session before allocating/parsing multipart file contents.
+      const readMode = request.method === "GET" ? new URL(request.url).searchParams.get("mode") : "";
+      const siteDrawingRead = readMode === "site_drawing";
       const authStartedAt = Date.now();
-      const { user, authorization } = await currentUser(request);
+      const { user, authorization } = siteDrawingRead ? await currentUser(request, "site") : await currentUser(request);
       const authMs = elapsedMs(authStartedAt);
       const formStartedAt = Date.now();
       const form = request.method === "POST" ? await request.formData() : null;
       const formMs = elapsedMs(formStartedAt);
       const constructionPlanId = firstText(form?.get("construction_plan_id"));
-      const drawingRead = request.method === "GET" && new URL(request.url).searchParams.get("mode") === "drawing";
+      const drawingRead = readMode === "drawing" || siteDrawingRead;
       // Drawings use the persisted plan ACL below; ordinary attachments retain their existing gate.
+      // 案場承攬系統讀取已同步的工程圖：權限由閘道依同步紀錄與案場承攬權限判斷。
       if (!constructionPlanId && !drawingRead) requireLegacyAttachmentPermission(user);
       const config = nasConfig(Boolean(constructionPlanId) || drawingRead);
 
       if (request.method === "GET") {
-        if (drawingRead) return await readDrawing(request, config, authorization);
+        if (drawingRead) return await readDrawing(request, config, authorization, siteDrawingRead);
         const rootStartedAt = Date.now();
         await requireRoot(config);
         const timing = { auth_ms: authMs, root_ms: elapsedMs(rootStartedAt), total_ms: elapsedMs(requestStartedAt) };
