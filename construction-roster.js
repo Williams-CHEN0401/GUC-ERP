@@ -418,7 +418,9 @@ async function openConstructionRoster(projectId){
   function sitePanel(){
     return `<details class="roster-panel" data-panel="site-sync" ${openPanels.has('site-sync')?'open':''}><summary>同步到案場承攬系統</summary>
       <p class="form-sync-hint">將本案全部施工主項目的設備（同編號視為同一台）同步到案場承攬系統的設備清單，免去重複建檔。案場承攬系統沒有的設備會新增為「已規劃」；已有的設備只補空白的名稱、型號、備註、網路線號與機櫃，不會覆寫案場承攬系統內已填寫的內容。網路線號為昇位圖的線路編號（以這台設備為起點的線路）；機櫃為設備規格的「安裝機櫃」，攝影機等終端設備沒有指定時帶所接交換器的安裝機櫃。IP、帳密、序號等細部資料請在案場承攬系統填寫。清冊刪除的設備不會刪除案場資料。</p>
-      <div data-site-sync>${siteSyncBody()}</div></details>`;
+      <div data-site-sync>${siteSyncBody()}</div>
+      <p class="form-sync-hint">工程圖、昇位圖與系統拓樸另外選擇要顯示在案場承攬系統的圖面（不複製檔案，案場只能檢視與下載）。</p>
+      <div class="construction-plan-actions"><button type="button" class="outline" data-site-views-project="${esc(projectId)}">同步圖面（工程圖、昇位圖、系統拓樸）</button></div></details>`;
   }
   function siteSyncBody(){
     if(siteSync.loading)return '<p role="status">正在比對案場承攬系統的設備…</p>';
