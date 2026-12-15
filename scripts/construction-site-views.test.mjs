@@ -62,7 +62,7 @@ test('site reads need site access and private customer scope; lists hide archive
 test('gateway routes the ERP dialog, the sync operation and the site reads with the matching permissions',()=>{
   assert.match(gateway,/"construction_riser_version","construction_site_views"\]\.includes\(scope\)/);
   assert.match(gateway,/\["site_construction_views","site_construction_view"\]\.includes\(scope\)\)\{if\(entity\)throw Error\("不支援其他資料查詢。"\);requirePermission\(user,"site"\);return;\}/);
-  assert.match(gateway,/const siteScopes=\[[^\]]*'site_construction_views','site_construction_view'\]/);
+  assert.match(gateway,/const siteScopes=\[[^\]]*'site_construction_views','site_construction_view'[,\]]/);
   assert.match(gateway,/operation==="sync_construction_site_views"[\s\S]{0,200}hasConstructionPermission\(user,'construction_plans','UPDATE'\)/);
   assert.match(gateway,/drawings\.length>500\|\|!drawings\.every\(\(id:unknown\)=>!!uuid\(id\)\)/);
   assert.match(gateway,/rpc\("sync_construction_site_views_v1"/);

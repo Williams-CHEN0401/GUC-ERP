@@ -583,15 +583,15 @@ function requestWebsite(request:Request,params:URLSearchParams,operation='',payl
  const siteModules=['phone','monitoring','monitoring_import','equipment','history','credentials'];
  // These commands check the service/kind-specific RBAC inside their handlers.
  // Website routing must include them without assigning a generic module grant.
- const siteOperation=siteModules.includes(operationPermission(operation,payload)?.module||'')||['import_site_spreadsheet','save_site_spreadsheet_template'].includes(operation);
+ const siteOperation=siteModules.includes(operationPermission(operation,payload)?.module||'')||['import_site_spreadsheet','save_site_spreadsheet_template','create_site_drawing_batch','manage_site_drawing'].includes(operation);
  if(system==='site'){
-  const siteScopes=['session','sites','site_customer','site_navigation','crm','construction_plans','nas_upload_context','site_spreadsheet','access_device_import','site_construction_views','site_construction_view'];
+  const siteScopes=['session','sites','site_customer','site_navigation','crm','construction_plans','nas_upload_context','site_spreadsheet','access_device_import','site_construction_views','site_construction_view','site_drawings','site_drawing_file','site_drawing_upload_context'];
   const siteEntity=/^(phone_|monitoring_|equipment_history)/.test(entity)||['audit_logs','maintenance_workers','customer_service_management','customers','projects','shared_work_log'].includes(entity);
   if(!operation&&!siteScopes.includes(scope)&&!siteEntity)throw new Error('案場網站沒有執行此操作的權限。');
   if(operation&&!['login','logout','export_data','manage_customer_service'].includes(operation)&&!siteOperation)throw new Error('案場網站沒有執行此操作的權限。');
   return 'site';
  }
- if(!operation&&(/^(phone_|monitoring_|equipment_history)/.test(entity)||['sites','site_customer','site_navigation','site_spreadsheet','access_device_import','site_construction_views','site_construction_view'].includes(scope)))return 'site';
+ if(!operation&&(/^(phone_|monitoring_|equipment_history)/.test(entity)||['sites','site_customer','site_navigation','site_spreadsheet','access_device_import','site_construction_views','site_construction_view','site_drawings','site_drawing_file','site_drawing_upload_context'].includes(scope)))return 'site';
  if(siteOperation)return 'site';
  return 'erp';
 }
@@ -616,6 +616,12 @@ function authorizeRead(user:AppUser,params:URLSearchParams,siteRequest:boolean) 
  if(siteRequest)requirePermission(user,"site");
  // 已同步到案場承攬系統的工程圖、昇位圖與系統拓樸：案場承攬系統查看權限；客戶私有範圍由資料庫判斷。
  if(["site_construction_views","site_construction_view"].includes(scope)){if(entity)throw Error("不支援其他資料查詢。");requirePermission(user,"site");return;}
+ // 案場圖面（案場承攬系統上傳的歷史圖面）：案場承攬系統查看權限；設備權限與客戶私有範圍由資料庫判斷。上傳資料夾僅限非專案限定帳號。
+ if(["site_drawings","site_drawing_file","site_drawing_upload_context"].includes(scope)){
+  if(entity)throw Error("不支援其他資料查詢。");requirePermission(user,"site");
+  if(scope==="site_drawing_upload_context"&&user.project_scoped)throw new Error("您的帳號沒有執行此操作的權限。");
+  return;
+ }
  if(scope==='pending_work_log_items'&&!entity&&params.get('work_type')!=='維修紀錄'&&hasConstructionPermission(user,'construction_plans')&&hasConstructionPermission(user,'construction_logs'))return;
  if((["construction_plans","construction_drawings","construction_drawing_file","construction_equipment_history","construction_equipment_progress","construction_cables","construction_riser","construction_riser_version","construction_site_views"].includes(scope)||scope==="nas_upload_context"&&params.has("construction_plan_id"))&&!entity){if(!hasConstructionPermission(user,'construction_plans'))throw new Error("沒有施工規劃查看權限。");return;}
  if(entity){
@@ -809,7 +815,8 @@ function referenceSnapshot(snapshot: Row): Row {
 async function withMaintenanceRepairState(snapshot: Row) {
   // Plan drawings are available only through their plan-authorized endpoints;
   // keep legacy attachment screens and project-scoped snapshot RPCs isolated.
-  if(Array.isArray(snapshot.site_assets))snapshot.site_assets=(snapshot.site_assets as Row[]).filter(asset=>!asset.construction_plan_id);
+  // 施工規劃工程圖與案場圖面各有專屬的讀取與權限流程，不放入一般附件快照。
+  if(Array.isArray(snapshot.site_assets))snapshot.site_assets=(snapshot.site_assets as Row[]).filter(asset=>!asset.construction_plan_id&&!asset.drawing_kind);
   const events=Array.isArray(snapshot.maintenance_events)?snapshot.maintenance_events as Row[]:[];
   const ids=events.map(event=>uuid(event.id)).filter((id):id is string=>!!id);
   if(!ids.length)return snapshot;
@@ -1398,6 +1405,19 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
   if(operation==="import_site_spreadsheet"){
     if(!user)throw Error("請先登入。");
     return importSiteSpreadsheet(payload,user);
+  }
+  // 案場圖面：登記已寫入 NAS 的圖面、修改／刪除（封存）／還原。設備權限、客戶私有範圍、NAS 路徑與版本由資料庫函式在同一交易內檢查。
+  if(operation==="create_site_drawing_batch"||operation==="manage_site_drawing"){
+    if(!user)throw Error("請先登入。");
+    if(user.project_scoped)throw new Error("您的帳號沒有執行此操作的權限。");
+    requirePermission(user,"site");
+    if(operation==="create_site_drawing_batch"){
+      const customerId=uuid(payload.customer_id),serviceId=uuid(payload.service_id);
+      if(!customerId||!serviceId||!Array.isArray(payload.rows)||payload.rows.length<1||payload.rows.length>30)throw new Error("圖面缺少客戶、承攬內容或檔案資料。");
+      return rpc("register_site_drawings_v1",{p_actor_user_id:user.id,p_customer_id:customerId,p_service_id:serviceId,p_rows:payload.rows});
+    }
+    if(!uuid(payload.id)||!Number.isInteger(payload.row_version)||!["update","archive","restore"].includes(text(payload.action)))throw new Error("請重新讀取圖面後再操作。");
+    return rpc("manage_site_drawing_v1",{p_actor_user_id:user.id,p_asset_id:payload.id,p_payload:payload});
   }
   if(operation==="set_construction_item_completed"){
     if(!uuid(payload.id)||!Number.isInteger(payload.row_version)||typeof payload.is_completed!=="boolean")throw new Error("施工子項目或版本不正確。");
@@ -2698,6 +2718,20 @@ async function handleRequest(request: Request) {
       if(scopeName==="construction_drawings"){
         const planId=uuid(params.get("plan_id"));if(!planId)throw new Error("施工規劃編號不正確。");
         return json({...await rpc("construction_drawings_v1",{p_actor_user_id:user.id,p_plan_id:planId,p_upload:false}) as Row,scope:scopeName,current_user:publicUser(user),errors:[]});
+      }
+      if(scopeName==="site_drawings"){
+        const customerId=uuid(params.get("customer_id")),serviceId=uuid(params.get("service_id"));
+        if(!customerId||!serviceId)throw new Error("請選擇客戶與承攬內容。");
+        return json({...await rpc("site_drawings_v1",{p_actor_user_id:user.id,p_customer_id:customerId,p_service_id:serviceId,p_include_archived:params.get("include_archived")==="1"}) as Row,scope:scopeName,current_user:publicUser(user),errors:[]});
+      }
+      if(scopeName==="site_drawing_file"){
+        const assetId=uuid(params.get("asset_id"));if(!assetId)throw new Error("圖面編號不正確。");
+        return json({asset:await rpc("site_drawing_file_v1",{p_actor_user_id:user.id,p_asset_id:assetId}),scope:scopeName,current_user:publicUser(user),errors:[]});
+      }
+      if(scopeName==="site_drawing_upload_context"){
+        const customerId=uuid(params.get("customer_id")),serviceId=uuid(params.get("contract_service_type_id")),action=text(params.get("action"));
+        if(!customerId||!serviceId||!["create","update"].includes(action))throw new Error("圖面缺少有效的客戶或承攬內容。");
+        return json({...await rpc("site_drawing_upload_context_v1",{p_actor_user_id:user.id,p_customer_id:customerId,p_service_id:serviceId,p_action:action}) as Row,scope:scopeName,current_user:publicUser(user),errors:[]});
       }
       if(scopeName==="construction_drawing_file"){
         const assetId=uuid(params.get("asset_id"));if(!assetId)throw new Error("工程圖編號不正確。");
