@@ -237,6 +237,26 @@ test('roster site sync suggests the contracted service by equipment type, and le
   assert.equal(Object.hasOwn(c.siteSyncSuggestions(types,services,{'廣播喇叭':null,'網路攝影機':'bc'}),'廣播喇叭'),false);
   assert.equal(c.siteSyncSuggestions(types,services,{'網路攝影機':'bc'})['網路攝影機'],undefined);
 });
+test('roster delete removes a recorded device together with its records in this main item only, after an explicit warning',()=>{
+  const ui=readFileSync(new URL('../construction-roster.js',import.meta.url),'utf8');
+  const sql=readFileSync(new URL('../supabase/migrations/20261216120000_roster_delete_with_progress.sql',import.meta.url),'utf8');
+  const handler=ui.slice(ui.indexOf("if(target.hasAttribute('data-roster-delete')){"),ui.indexOf("if(target.hasAttribute('data-roster-delete')){")+2200);
+  assert.doesNotMatch(ui,/為保留施工歷程不能刪除/,'recorded devices are no longer blocked');
+  assert.match(handler,/rel\.records\.length\?`[^`]*會一併刪除此設備在本主項目的施工紀錄[^`]*刪除後無法復原/,'the confirm names the record count and says it cannot be undone');
+  assert.match(handler,/saveRoster\(current,current\.drawing_points\.filter\(p=>p\.code!==code\),\{delete_records:\[code\]\}\)/);
+  assert.match(ui,/const saveRoster=\(current,points,extra=\{\}\)=>apiRequest\(\{operation:'save_construction_roster',payload:\{plan_id:current\.id,versions:versions\(\),points,\.\.\.extra\}\}\)/);
+  // 伺服器：只刪除這次從本清冊移除的設備、只限本主項目；日誌保留，只移除該設備的進度格；稽核寫入刪除筆數。
+  assert.match(sql,/只能連同施工紀錄刪除這次從清冊移除的設備/);
+  assert.match(sql,/delete from public\.construction_equipment_progress r where r\.construction_plan_id=p_plan_id and r\.code=any\(removing\)/);
+  assert.match(sql,/update public\.site_work_logs set equipment_progress=coalesce\(\(select jsonb_agg\(e order by ord\)[\s\S]*?where not \(e->>'code'=any\(removing\)\)\),'\[\]'::jsonb\)/);
+  assert.match(sql,/where l\.construction_plan_id=p_plan_id/);
+  assert.match(sql,/'deleted_progress',jsonb_build_object\('codes',to_jsonb\(removing\),'record_count',v_records/);
+  // 紀錄仍不可修改或任意刪除；只有清冊刪除在同一交易內設定的主項目與設備可以刪除，用完即還原。
+  assert.match(sql,/allowed->>'plan' and allowed->'codes' \? old\.code then return old/);
+  assert.match(sql,/raise exception '設備進度紀錄不可刪除。'/);
+  assert.match(sql,/set_config\('app\.equipment_progress_delete',coalesce\(previous_delete,''\),true\)/);
+  assert.match(sql,/'沒有管理設備清冊的權限。'/,'still needs roster management permission');
+});
 test('roster code rename is blocked for duplicates (case-insensitive); recorded devices and case-only changes allowed',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
   const plans=[{id:'a',drawing_points:[{code:'CAM10'},{code:'SPK-C-01'}],equipment_state:[{code:'CAM10',item:'i'}]},{id:'b',drawing_points:[{code:'SPK-C-01'},{code:'SPK02'}]}];
