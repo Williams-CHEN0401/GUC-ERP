@@ -604,7 +604,7 @@ async function openConstructionRoster(projectId){
     catch(error){status.textContent=saved?'已儲存，請重新開啟以讀取最新資料。':error.message;if(!saved)await load(keep).catch(()=>{});}
     finally{busy=false;body.inert=false;picker.disabled=false;}
   }
-  const saveRoster=(current,points)=>apiRequest({operation:'save_construction_roster',payload:{plan_id:current.id,versions:versions(),points}});
+  const saveRoster=(current,points,extra={})=>apiRequest({operation:'save_construction_roster',payload:{plan_id:current.id,versions:versions(),points,...extra}});
   const assign=(item,codes)=>apiRequest({operation:'assign_construction_item_equipment',payload:{item_id:item.id,row_version:item.row_version,codes}});
   picker.onchange=()=>{status.textContent='';selected.clear();itemFilter='';editing=null;importRows=null;transferPlan='';transferItem='';fromPlans.picked.clear();render();};
   // 匯入的「對應工程圖」需要本案工程圖清單；沒有工程圖權限時仍可匯入清冊，只是不能指定工程圖。
@@ -753,13 +753,17 @@ async function openConstructionRoster(projectId){
     if(target.hasAttribute('data-roster-reset')){editing=null;render();return;}
     if(target.hasAttribute('data-roster-delete')){
       const code=target.dataset.rosterDelete,rel=rosterRelations(current,code);
-      if(rel.records.length){status.textContent=`${code} 已有 ${rel.records.length} 筆設備施工紀錄，為保留施工歷程不能刪除。`;return;}
       // 設備不在其他主項目時，昇位圖上以它為起點或終點的線路會由伺服器一併刪除。
       const point=current.drawing_points.find(p=>p.code===code),elsewhere=Boolean(point?.id)&&plans.some(p=>p.id!==current.id&&(p.drawing_points||[]).some(x=>x.id===point.id));
       const lines=point?.id&&!elsewhere?wiring.links.filter(l=>l.from_equipment_id===point.id||l.to_equipment_id===point.id).length:0;
-      if(!confirm(`從「${current.content}」清冊刪除 ${code}？${rel.items.length?`\n已指派子項目：${rel.items.join('、')}（會一併移除指派）`:''}${lines?`\n此設備不在其他主項目，昇位圖上的 ${lines} 條線路會一併刪除。`:''}\n若工程圖上已有此設備的定位，系統會要求先移除定位。`))return;
+      // 已有施工紀錄時，伺服器一併刪除本主項目中此設備的設備進度紀錄與施工日誌中此設備的進度（日誌本身保留）；其他主項目的紀錄不受影響。
+      if(!confirm(`從「${current.content}」清冊刪除 ${code}？${rel.records.length?`\n${code} 已有 ${rel.records.length} 筆設備施工紀錄，會一併刪除此設備在本主項目的施工紀錄（設備進度紀錄與施工日誌中此設備的進度，日誌本身保留），刪除後無法復原。`:''}${rel.items.length?`\n已指派子項目：${rel.items.join('、')}（會一併移除指派）`:''}${lines?`\n此設備不在其他主項目，昇位圖上的 ${lines} 條線路會一併刪除。`:''}\n若工程圖上已有此設備的定位，系統會要求先移除定位。`))return;
       selected.delete(code);
-      void run(async()=>{await saveRoster(current,current.drawing_points.filter(p=>p.code!==code));return `已刪除 ${code}。`;});
+      void run(async()=>{
+        const result=(await saveRoster(current,current.drawing_points.filter(p=>p.code!==code),{delete_records:[code]})).result||{};
+        const removed=[result.deleted_record_count?`${result.deleted_record_count} 筆設備進度紀錄`:'',result.updated_log_count?`${result.updated_log_count} 篇施工日誌中的進度`:''].filter(Boolean);
+        return `已刪除 ${code}${removed.length?`，並刪除 ${removed.join('、')}`:''}。`;
+      });
       return;
     }
     if(target.hasAttribute('data-roster-select-visible')){for(const p of visiblePoints())selected.add(p.code);render();return;}
