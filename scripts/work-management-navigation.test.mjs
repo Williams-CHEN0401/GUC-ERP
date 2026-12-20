@@ -33,14 +33,14 @@ function harness(modules=null){
   return {context,pages,links,children,tabs,title,loads,location};
 }
 
-test('one sidebar work group has three link-based children and no duplicated project content',()=>{
+test('one sidebar work group has four link-based children (including 員工回報) and no duplicated project content',()=>{
   const nav=html.match(/<nav class="nav"[\s\S]*?<\/nav>/)[0];
   assert.equal((nav.match(/data-work-group/g)||[]).length,1);
   assert.match(nav,/<span>工作管理<\/span>/);
   assert.doesNotMatch(nav,/>工作日誌<|>工作內容統計報表</);
   const tabs=html.match(/<nav id="workManagementTabs"[\s\S]*?<\/nav>/)[0];
-  assert.equal((tabs.match(/data-work-tab/g)||[]).length,3);
-  for(const page of ['worklogs','projects','materials'])assert.match(tabs,new RegExp(`data-page="${page}" href="/\\?page=${page}" aria-controls="${page}"`));
+  assert.equal((tabs.match(/data-work-tab/g)||[]).length,4);
+  for(const page of ['worklogs','projects','materials','staffreports'])assert.match(tabs,new RegExp(`data-page="${page}" href="/\\?page=${page}" aria-controls="${page}"`));
   const crm=html.match(/<section class="page" id="crm"[\s\S]*?<\/section>/)[0];
   assert.doesNotMatch(crm,/projectTable|data-tab="projects"/);
   assert.match(crm,/data-tab="customers"/);assert.match(crm,/data-tab="suppliers"/);
