@@ -27,8 +27,8 @@ function maintenanceEventTypeOptions(event={}){const legacy=event.id&&LEGACY_MAI
 const REPAIR_STATUSES = [["received", "已收件"], ["sent_to_supplier", "已送供應商"], ["supplier_returned", "供應商已返件"], ["returned_to_customer", "已返還客戶"], ["cancelled", "已取消"]];
 const DEFAULT_CONTRACT_SERVICES = ["電話系統","監控系統","辦公室佈線","音響","柵欄機","緊急求救系統","門禁系統"];
 const MAX_BATCH_ROWS = 20;
-const PAGE_SCOPES = { performance:"session", appointments:"appointments", dashboard:"dashboard", transactions:"transactions", repairs:"repairs", inventory:"inventory", crm:"crm", projects:"crm", worklogs:"worklogs", materials:"materials", backup:"session", settings:"settings" };
-const WORK_MANAGEMENT_PAGES = ["worklogs", "projects", "materials"];
+const PAGE_SCOPES = { performance:"session", appointments:"appointments", dashboard:"dashboard", transactions:"transactions", repairs:"repairs", inventory:"inventory", crm:"crm", projects:"crm", worklogs:"worklogs", materials:"materials", staffreports:"session", backup:"session", settings:"settings" };
+const WORK_MANAGEMENT_PAGES = ["worklogs", "projects", "materials", "staffreports"];
 const API_TIMEOUT_MS = 30_000;
 const NAS_TARGET_ROOT = "/GUC-ERP";
 const MAX_ATTACHMENT_FILES = 10;
@@ -69,6 +69,7 @@ const pageMeta = {
   inventory: ["商品與庫存", "即時庫存、品項維護與盤點校正"], crm: ["客戶與供應商", "客戶與供應商主檔"],
   projects: ["工作內容", "工作內容管理與工程施工分類"],
   worklogs: ["工作日誌", "跨客戶與工作內容管理工程、維修及保養紀錄"], materials: ["工作內容統計報表", "整合工作內容用料、施工人員與工作日誌"],
+  staffreports: ["員工回報", "材料不足、工作回覆與現場問題的回報與處理"],
   backup: ["系統備份", "網站、共用資料庫、附件與部署版本的加密備份及隔離復原"],
   settings: ["系統設定", "使用者、角色權限、系統日誌與系統備份"]
 };
@@ -1236,6 +1237,7 @@ function renderDashboard(){
  if(typeof renderConstructionDashboard==="function")renderConstructionDashboard();
   const data=state.dashboard||{previous_business_date:"",projects:[],repairs:[],worklogs:[],assignments:{pending:[],completed:[]}},assignments=data.assignments||{pending:[],completed:[]};
   const worklogDate=document.querySelector("#dashboardWorklogDate");if(worklogDate)worklogDate.textContent=data.previous_business_date?`${data.previous_business_date} 的全部工作日誌`:"顯示前一日全部工作日誌";
+  if(typeof renderStaffReportDashboard==="function")renderStaffReportDashboard(data.staff_reports);
   const constructionAssignmentExpanded=new Set([...document.querySelectorAll('#pendingAssignmentList [data-construction-assignment][open]')].map(row=>row.dataset.constructionAssignment));
   const pendingRows=groupPendingAssignments(assignmentPendingRows());
   refreshAssignmentCalendar();

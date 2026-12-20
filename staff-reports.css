@@ -1,0 +1,68 @@
+/* 員工回報：沿用工具領用單的對話框（.tool-modal）與清單樣式，只補上回報專用的標示。 */
+#staffreports [hidden],.staff-report-modal [hidden],.staff-report-dashboard[hidden],.staff-report-tab-badge[hidden]{display:none!important}
+#staffreports .staff-report-view-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+#staffreports .staff-report-view-tabs button{border:1px solid var(--line);border-radius:999px;background:var(--surface,#fffefa);padding:8px 16px;color:var(--ink);font:inherit;min-height:40px;cursor:pointer}
+#staffreports .staff-report-view-tabs button.active{background:var(--green-800,#3f5b45);border-color:var(--green-800,#3f5b45);color:#fff}
+#staffreports [data-staff-report-message]:empty{display:none}#staffreports .staff-report-error{color:var(--danger,#8b382d)}
+#staffreports .staff-report-filterbar{flex-wrap:wrap}
+#staffreports .table-card{overflow:auto;max-width:100%}#staffreports .staff-report-table{min-width:900px}
+#staffreports .staff-report-table th,#staffreports .staff-report-table :is(th,td):is(:nth-child(1),:nth-child(2),:nth-child(6)){white-space:nowrap}
+/* 類型、回報人、最後留言保留最小寬度，避免被擠成一字一行（手機上改為表格內左右捲動）。 */
+#staffreports .staff-report-table td:nth-child(3){min-width:130px}#staffreports .staff-report-table td:nth-child(4){min-width:120px}#staffreports .staff-report-table td:nth-child(7){min-width:130px}
+#staffreports .staff-report-table td small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+#staffreports .staff-report-summary{min-width:220px;max-width:420px;overflow-wrap:anywhere}
+#staffreports tr.staff-report-unread td{font-weight:700}
+#staffreports .staff-report-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#b4532a;margin-right:6px;vertical-align:middle}
+#staffreports td.actions{white-space:nowrap}
+#staffreports .pagination{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}
+#staffreports .pagination button{border:1px solid var(--line);border-radius:7px;background:var(--surface,#fffefa);padding:9px 14px;color:var(--ink)}#staffreports .pagination button:disabled{opacity:.5;cursor:default}
+.staff-report-status,.staff-report-urgent{display:inline-block;white-space:nowrap;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700;vertical-align:middle}
+.staff-report-status-submitted{background:#fdf1dc;color:#8a5a12}.staff-report-status-read{background:#e6eef7;color:#2f557d}
+.staff-report-status-in_progress{background:#ece6f5;color:#5b3f86}.staff-report-status-resolved{background:#e7ecdd;color:var(--green-800,#3f5b45)}
+.staff-report-status-rejected{background:var(--canvas,#f4f3ea);color:var(--muted)}
+.staff-report-urgent{background:#f7e0d8;color:#8b382d}
+/* 工作管理分頁標籤的未讀數。 */
+.staff-report-tab-badge{display:inline-block;min-width:20px;margin-left:6px;border-radius:999px;background:#b4532a;color:#fff;font-size:12px;line-height:20px;text-align:center;padding:0 6px;font-weight:700}
+/* 首頁工作指派區塊右上角的入口。 */
+.assignment-panel>.panel-head{flex-wrap:wrap}
+.staff-report-dashboard{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;min-width:0}
+.staff-report-chip{border:1px solid var(--line);border-radius:999px;background:var(--surface,#fffefa);color:var(--ink);padding:7px 14px;min-height:40px;font:inherit;cursor:pointer}
+.staff-report-chip.has-unread{border-color:#e0b49e;background:#fbefe8}.staff-report-chip b{color:#8b382d}
+.staff-report-dashboard .outline{min-height:40px}
+.assignment-card-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;flex:0 0 auto}
+/* 送出回報：材料列（序號、搜尋、品項、數量、備註、刪除）。 */
+#staffReportForm .staff-report-line{grid-template-columns:28px minmax(0,1fr) minmax(0,2fr) 110px minmax(0,1fr) 70px;gap:9px;align-items:start}
+#staffReportForm .staff-report-line>.batch-sequence{align-self:start;margin-top:43px}#staffReportForm .staff-report-line>[data-staff-report-item-remove]{margin-top:35px}
+#staffReportForm .staff-report-line label{display:grid;gap:6px}
+.staff-report-modal [data-staff-report-form-message],.staff-report-modal [data-staff-report-reply-message]{color:var(--danger,#8b382d)}
+.staff-report-modal [data-staff-report-reply-message]:empty{display:none}
+/* 查看與處理 */
+.staff-report-modal .modal-head p{display:flex;gap:6px;flex-wrap:wrap}
+.staff-report-detail{display:grid;gap:16px;margin-bottom:16px}
+.staff-report-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 16px;margin:0}
+.staff-report-meta div{min-width:0}.staff-report-meta .staff-report-wide{grid-column:1/-1}
+.staff-report-meta dt{color:var(--muted);font-size:13px}.staff-report-meta dd{margin:3px 0 0;overflow-wrap:anywhere}
+.staff-report-meta dd small{display:block;color:var(--muted);font-size:13px;margin-top:3px;white-space:pre-wrap}
+.staff-report-block h3{margin:0 0 8px;font-size:16px}
+.staff-report-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--canvas,#f4f3ea)}
+.staff-report-block .table-card{overflow:auto}.staff-report-items{width:100%;min-width:520px}
+.staff-report-note{margin:6px 0 0;color:var(--muted);font-size:13px}
+.staff-report-thread{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.staff-report-thread li{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--surface,#fffefa);max-width:min(560px,92%)}
+.staff-report-thread li.from-reporter{justify-self:start}.staff-report-thread li.from-manager{justify-self:end;background:#f3f6ee}
+.staff-report-thread-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.staff-report-thread-head time{color:var(--muted);font-size:12px}
+.staff-report-thread p{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.staff-report-modal .staff-report-reply{display:grid;gap:6px}
+.staff-report-modal .staff-report-actions{align-items:center}
+@media(max-width:780px){
+ #staffReportForm .staff-report-line{grid-template-columns:1fr}
+ #staffReportForm .staff-report-line>:is(.batch-sequence,[data-staff-report-item-remove]){margin-top:0}#staffReportForm .staff-report-line>.batch-sequence{align-self:center}
+ .staff-report-meta{grid-template-columns:1fr 1fr}
+ /* 處理按鈕兩兩並排，避免四顆全寬按鈕蓋住內容；留言按鈕獨占一列。 */
+ .staff-report-modal .staff-report-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .staff-report-modal .staff-report-actions>:is([data-staff-report-act=comment],.staff-report-note){grid-column:1/-1}
+ .staff-report-thread li{max-width:100%}
+ .staff-report-dashboard{justify-content:flex-start;width:100%}
+ .assignment-card-actions{width:100%}.assignment-card-actions button{flex:1}
+}
+@media(max-width:480px){.staff-report-meta{grid-template-columns:1fr}}

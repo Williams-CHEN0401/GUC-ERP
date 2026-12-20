@@ -38,7 +38,11 @@ function assignmentPendingCard(row){
     :Boolean(ownAssignment);
   const people=`<span class="assignment-people">負責人：${esc(row.assignee||'—')}${row.creator?` · 指派人：${esc(row.creator)}`:''}</span>`;
   if(row.assignment_type==='construction')return constructionAssignmentAction(row,{readOnly:!mine,people});
-  return `<article class="assignment-card"><div><small>${esc(row.project_code)}｜${esc(row.customer)}</small><strong>${esc(row.project)}</strong>${people}<p>${esc(row.instructions)}</p>${assignmentScheduleText(row)?`<span class="assignment-schedule">${esc(assignmentScheduleText(row))}</span>`:''}${assignmentPlanningSummary(row)}${row.assignment_type==='pickup'?`<span>取貨${row.assignment_members?.length>1?'（每位）':''}：${esc(row.item)} × ${esc(row.pickup_quantity)}</span>`:row.assignment_type==='appointment'?`<span>${esc(appointmentTypeLabel(row.appointment_type))} · ${esc(row.appointment_date||'')}</span>`:'<span>一般工作</span>'}</div>${mine?`<button class="primary" type="button" data-complete-assignment="${esc(ownAssignment.id)}">${row.assignment_members?.length>1?'完成我的指派':'完成'}</button>`:''}</article>`;
+  // 被指派人可用「回覆」把工作狀況回報給管理者（員工回報；不改變指派狀態）。
+  const complete=mine?`<button class="primary" type="button" data-complete-assignment="${esc(ownAssignment.id)}">${row.assignment_members?.length>1?'完成我的指派':'完成'}</button>`:'';
+  const reply=mine&&typeof canModule==='function'&&canModule('staff_reports','CREATE')?`<button class="outline" type="button" data-staff-report-reply="${esc(ownAssignment.id)}">回覆</button>`:'';
+  const actions=reply?`<div class="assignment-card-actions">${reply}${complete}</div>`:complete;
+  return `<article class="assignment-card"><div><small>${esc(row.project_code)}｜${esc(row.customer)}</small><strong>${esc(row.project)}</strong>${people}<p>${esc(row.instructions)}</p>${assignmentScheduleText(row)?`<span class="assignment-schedule">${esc(assignmentScheduleText(row))}</span>`:''}${assignmentPlanningSummary(row)}${row.assignment_type==='pickup'?`<span>取貨${row.assignment_members?.length>1?'（每位）':''}：${esc(row.item)} × ${esc(row.pickup_quantity)}</span>`:row.assignment_type==='appointment'?`<span>${esc(appointmentTypeLabel(row.appointment_type))} · ${esc(row.appointment_date||'')}</span>`:'<span>一般工作</span>'}</div>${actions}</article>`;
 }
 
 function renderAssignmentCompletion(){
