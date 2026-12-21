@@ -245,6 +245,13 @@ html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .m
 .riser-layout-tools { align-items:center; flex-wrap:wrap; margin:6px 0; }
 .riser-canvas.editing { outline:2px dashed #c76b12; outline-offset:-2px; }
 .riser-canvas.editing [data-riser-box] { cursor:move; }
+/* 調整版面：方框右下角拖曳調整大小，線路中段的圓點拖曳移動轉折位置（垂直段左右移、水平段上下移）；選取線路後可指定接點邊。 */
+.riser-canvas.editing .riser-resize-handle { cursor:nwse-resize; }
+.riser-canvas.editing .riser-route-x { cursor:ew-resize; }
+.riser-canvas.editing .riser-route-y { cursor:ns-resize; }
+.riser-route-tools { align-items:center; flex-wrap:wrap; gap:8px 12px; margin:6px 0; padding:6px 10px; border:1px solid #e3c9a6; border-radius:8px; background:#fff8ee; }
+.riser-route-tools label { display:inline-flex; align-items:center; gap:6px; }
+.riser-route-tools select { width:auto; min-width:7em; }
 .riser-spec-table input, .riser-spec-table select { width:7.5em; min-width:0; }
 .riser-spec-table td[data-label="備註"] input { width:12em; }
 @media(min-width:651px){

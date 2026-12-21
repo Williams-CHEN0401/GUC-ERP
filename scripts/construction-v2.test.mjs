@@ -392,6 +392,69 @@ test('riser boxes wrap long text instead of cutting it, fit their width to the t
   // 手動版面：加高的節點會推開原本緊貼在下方的方框。
   const manual=c.riserLayout(devices,links,{overrides:{sw5:{dx:0,dy:sw.y+64-sw5.y}}});assert(manual.boxes.get('sw5').y>=manual.boxes.get('sw').y+manual.boxes.get('sw').h+14);
 });
+test('riser layout: users resize boxes (text rewraps, never overflows) and change how lines connect (box side and bend segments)',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js');
+  const name='8路POE集線器(原警衛室集線器)';
+  const pts=[{id:'sw',code:'SW04',name,type:'PoE 交換器',floor:'1F',building:'A'},{id:'sw5',code:'SW05',type:'PoE 交換器',floor:'2F',building:'A'},
+    {id:'core',code:'SW03',name:'24路POE集線器',type:'PoE 交換器',floor:'1F',building:'B'},
+    ...[9,10].map(n=>({id:'c'+n,code:'CAM'+n,type:'監視攝影機',floor:(n-8)+'F',building:'A'}))];
+  const devices=c.riserDevices([{content:'設備安裝',drawing_points:pts}]);
+  const links=[...[9,10].map(n=>({id:'l'+n,from_equipment_id:'c'+n,to_equipment_id:'sw',cable_type:'網路線',status:'pending',quantity:1})),
+    {id:'up',from_equipment_id:'sw',to_equipment_id:'core',cable_type:'網路線',status:'done',quantity:1},{id:'up5',from_equipment_id:'sw5',to_equipment_id:'sw',cable_type:'網路線',status:'done',quantity:1}];
+  const auto=c.riserLayout(devices,links),sw=auto.boxes.get('sw');
+  const orthogonal=e=>{for(let i=1;i<e.points.length;i++)assert(e.points[i][0]===e.points[i-1][0]||e.points[i][1]===e.points[i-1][1],`${e.id} orthogonal`);};
+  // 1. 拉大小：寬度固定為使用者設定並依此換行，高度取設定與文字所需的較大者；位置不變，下方方框被推開。
+  const wide=c.riserLayout(devices,links,{overrides:{sw:{dx:0,dy:0,w:320,h:120}}}).boxes.get('sw');
+  assert.equal(wide.w,320);assert.equal(wide.h,120);assert.equal(wide.x,sw.x);assert.equal(wide.y,sw.y);
+  assert.deepEqual(plain(wide.lines.filter(l=>l.role==='sub').map(l=>l.text)),[name],'wider box shows the name on one line');
+  const narrow=c.riserLayout(devices,links,{overrides:{sw:{dx:0,dy:0,w:120,h:40}}}).boxes.get('sw'),sub=narrow.lines.filter(l=>l.role==='sub');
+  assert.equal(narrow.w,120);assert(sub.length>2&&narrow.h>=Math.max(...sub.map(l=>l.y))+11,'narrow box grows to fit the wrapped text, ignoring a too-small height');
+  for(const l of narrow.lines)assert(l.x+c.riserTextWidth(l.text,l.role==='title'?13:11,l.role==='title')<=narrow.w,`"${l.text}" fits the narrow box`);
+  assert.equal(c.riserLayout(devices,links,{overrides:{sw:{dx:0,dy:0,w:5000}}}).boxes.get('sw').w,1200,'width capped');
+  const moved=c.riserLayout(devices,links,{overrides:{sw:{dx:16,dy:0,w:320,h:200}}}).boxes;assert.equal(moved.get('sw').x,sw.x+16);
+  for(const b of moved.values())if(b.id!=='sw'&&b.x<moved.get('sw').x+320&&b.x+b.w>moved.get('sw').x&&b.y>moved.get('sw').y)assert(b.y>=moved.get('sw').y+200+14,`${b.id} pushed below the enlarged box`);
+  // 2. 自動走線不變；每條線路有轉折段數與可拖曳的轉折段（跨建築物的線路經上方通道，有 3 段）。
+  const cross=auto.edges.find(e=>e.id==='l:up'),branch=auto.edges.find(e=>e.kind==='branch');
+  assert.equal(cross.points.length,6);assert.equal(cross.segs,3);assert.deepEqual(plain(cross.handles.map(h=>h.axis)),['x','y','x']);
+  for(const h of cross.handles)assert(cross.points.some((p,i)=>i&&p[0]===h.b[0]&&p[1]===h.b[1]),'handle sits on the drawn line');
+  assert.equal(branch.segs,1);assert(!auto.edges.some(e=>e.manual));
+  // 3. 拖曳轉折段：只移動該段（上方通道往上 40），兩端接點不變；段數不符的舊位移不套用。
+  const shifted=c.riserLayout(devices,links,{overrides:{'edge:l:up':{dx:0,dy:0,s:[0,-40,0]}}}).edges.find(e=>e.id==='l:up');
+  assert(shifted.manual);assert.deepEqual(plain(shifted.points[0]),plain(cross.points[0]));assert.deepEqual(plain(shifted.points.at(-1)),plain(cross.points.at(-1)));
+  assert.equal(shifted.points[2][1],cross.points[2][1]-40);assert.equal(shifted.points[3][1],cross.points[3][1]-40);assert.equal(shifted.points[1][0],cross.points[1][0]);orthogonal(shifted);
+  assert.deepEqual(plain(c.riserLayout(devices,links,{overrides:{'edge:l:up':{dx:0,dy:0,s:[8,8]}}}).edges.find(e=>e.id==='l:up').points),plain(cross.points),'stale shifts ignored');
+  // 4. 指定接點邊：起點接在 SW04 上邊、終點接在 SW03 上邊，接點在該邊上，走線為正交折線。
+  const sided=c.riserLayout(devices,links,{overrides:{'edge:l:up':{dx:0,dy:0,from:'top',to:'top'}}}),e=sided.edges.find(x=>x.id==='l:up'),a=sided.boxes.get('sw'),b=sided.boxes.get('core');
+  assert.equal(e.points[0][1],a.y);assert(e.points[0][0]>a.x&&e.points[0][0]<a.x+a.w);assert.equal(e.points.at(-1)[1],b.y);assert(e.points.at(-1)[0]>b.x&&e.points.at(-1)[0]<b.x+b.w);
+  assert(e.points[1][1]<a.y&&e.points.at(-2)[1]<b.y,'leaves and enters from above');orthogonal(e);assert.deepEqual(plain(e.sides),['top','top']);
+  // 終端群組接到節點下邊：其他線路的接點不受影響。
+  const down=c.riserLayout(devices,links,{overrides:{['edge:'+branch.id]:{dx:0,dy:0,to:'bottom'}}}),db=down.edges.find(x=>x.id===branch.id),target=down.boxes.get('sw');
+  assert.equal(db.points.at(-1)[1],target.y+target.h);orthogonal(db);
+  assert.deepEqual(plain(down.edges.find(x=>x.id==='l:up').points),plain(cross.points));
+  // 5. riserRoute：各種接點邊組合都由指定的邊出發與進入、全為正交線段。
+  const SIDES=vm.runInContext('RISER_SIDES',c),DIR=vm.runInContext('RISER_DIR',c);
+  for(const s of SIDES)for(const t of SIDES){
+    const S=[100,100],E=[400,300],p=c.riserRoute(S,s,E,t),[ax,ay]=DIR[s],[bx,by]=DIR[t];
+    assert.deepEqual(plain(p[0]),S);assert.deepEqual(plain(p.at(-1)),E);orthogonal({id:s+'-'+t,points:p});
+    assert((p[1][0]-S[0])*ax+(p[1][1]-S[1])*ay>0,`${s}→${t} leaves outward`);assert((p.at(-2)[0]-E[0])*bx+(p.at(-2)[1]-E[1])*by>0,`${s}→${t} enters from outside`);
+  }
+  // 6. 系統拓樸同樣可調整（topo: 前綴），連接埠標示跟著接點。
+  const topo=c.riserTopology(devices,links),tup=topo.edges.find(x=>x.id==='l:up');
+  const tside=c.riserTopology(devices,links,{overrides:{'topo:edge:l:up':{dx:0,dy:0,from:'right'}}}).edges.find(x=>x.id==='l:up'),tsw=topo.boxes.get('sw');
+  assert.equal(tside.points[0][0],tsw.x+tsw.w);assert.notDeepEqual(plain(tside.points),plain(tup.points));orthogonal(tside);
+  assert.equal(c.riserTopology(devices,links,{overrides:{'topo:sw':{dx:0,dy:0,w:300}}}).boxes.get('sw').w,300);
+  // 7. 儲存前整理：保留大小、接點邊與轉折段位移；沒有調整的鍵移除；數值限制在資料庫允許的範圍。
+  assert.deepEqual(plain(c.riserCleanOverrides({sw:{dx:8,dy:0,w:320.4,h:96},'edge:l:up':{dx:0,dy:0,from:'top',to:'bad',s:[0,-40,0]},none:{dx:0,dy:0,s:[0,0]},tiny:{dx:0,dy:0,w:10},far:{dx:99999,dy:0}})),
+    {sw:{dx:8,dy:0,w:320,h:96},'edge:l:up':{dx:0,dy:0,from:'top',s:[0,-40,0]},far:{dx:50000,dy:0}});
+  assert.deepEqual(plain(c.riserCleanOverrides({x:{dx:0,dy:0,s:Array(21).fill(8)}})),{},'too many segments dropped');
+  // 8. 圖面：調整版面時才有大小控點與轉折段控點（含段序、段數）；匯出與一般檢視沒有；選取的線路加上醒目底色。
+  const editing=c.riserSvg(auto,{title:'驗證',editing:true,selectedEdge:'l:up'}),plainSvg=c.riserSvg(auto,{title:'驗證'});
+  assert.equal((editing.match(/data-riser-resize=/g)||[]).length,auto.boxes.size);
+  assert.match(editing,/data-riser-route="l:up" data-axis="y" data-seg="1" data-segs="3"/);assert.match(editing,/stroke="#c76b12" stroke-opacity="0.35"/);
+  assert.doesNotMatch(plainSvg,/data-riser-resize|data-riser-route|stroke-opacity="0.35"/);assert.doesNotMatch(editing,/ style="/);
+  // 手動走線拉到方框外時圖面加大。
+  const far=c.riserLayout(devices,links,{overrides:{'edge:l:up':{dx:0,dy:0,s:[0,0,3000]}}});assert(far.width>=Math.max(...far.edges.find(x=>x.id==='l:up').points.map(p=>p[0]))+60);
+});
 test('system topology: core on top, switch below, cameras grouped under the switch with port ranges, unlinked devices listed',()=>{
   const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
   const t=c.riserTopology(devices,links),core=t.boxes.get('core'),sw=t.boxes.get('sw'),group=[...t.groups.values()][0],g=t.boxes.get(group.key);
