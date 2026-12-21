@@ -4,13 +4,19 @@
 do $verify$
 declare
   actor uuid; proj uuid; rv integer; result jsonb; bad jsonb; good jsonb; layout record; resaved integer:=0; skipped integer:=0; outsider uuid; fails integer:=0;
+  cand record; usr record; ok boolean;
   fmt constant text:='版面調整資料格式不正確。';
 begin
-  select x.project_id,x.actor into proj,actor from (
-    select p.id project_id,(select u.id from public.app_users u where u.is_active and u.role='admin' and public.construction_project_can_manage_v1(u.id,p.id) order by u.created_at,u.id limit 1) actor,
-           p.id='a49d49f8-120f-40f0-b92d-fe4cc8bdad42' preferred,p.created_at
-    from public.projects p where p.deleted_at is null and exists(select from public.construction_plans c where c.project_id=p.id and c.deleted_at is null)
-  ) x where x.actor is not null order by x.preferred desc,x.created_at,x.project_id limit 1;
+  -- 權限函式對沒有施工規劃或無權查看的組合會直接報錯（不是回傳 false），所以逐一嘗試並把報錯視為不可管理；
+  -- 不放在單一查詢裡，避免查詢規劃先對其他工作內容或使用者呼叫它。
+  for cand in select p.id from public.projects p where p.deleted_at is null and exists(select from public.construction_plans c where c.project_id=p.id and c.deleted_at is null)
+              order by p.id='a49d49f8-120f-40f0-b92d-fe4cc8bdad42' desc,p.created_at,p.id loop
+    for usr in select u.id from public.app_users u where u.is_active and u.role='admin' order by u.created_at,u.id loop
+      begin ok:=public.construction_project_can_manage_v1(usr.id,cand.id); exception when others then ok:=false; end;
+      if ok then proj:=cand.id; actor:=usr.id; exit; end if;
+    end loop;
+    exit when proj is not null;
+  end loop;
   if proj is null then raise exception 'Verification needs a project with a construction plan and an admin who can manage it.'; end if;
   select row_version into rv from public.construction_riser_layouts where project_id=proj;
 
@@ -56,7 +62,11 @@ begin
   exception when others then if sqlerrm<>'請先登入。' then raise; end if; end;
   begin perform public.save_construction_riser_layout_v1(actor,gen_random_uuid(),jsonb_build_object('overrides','{}'::jsonb,'row_version',null)); raise exception 'unknown project accepted';
   exception when others then if sqlerrm<>'找不到施工工作內容。' then raise; end if; end;
-  select u.id into outsider from public.app_users u where u.is_active and not public.construction_project_can_manage_v1(u.id,proj) order by u.created_at,u.id limit 1;
+  -- 沒有管理權限的使用者：權限函式回傳 false 的第一位啟用中使用者（報錯的略過）。
+  for usr in select u.id from public.app_users u where u.is_active order by u.created_at,u.id loop
+    begin ok:=public.construction_project_can_manage_v1(usr.id,proj); exception when others then ok:=null; end;
+    if ok is false then outsider:=usr.id; exit; end if;
+  end loop;
   if outsider is not null then
     begin perform public.save_construction_riser_layout_v1(outsider,proj,jsonb_build_object('overrides','{"sw":{"dx":0,"dy":0,"w":240}}'::jsonb,'row_version',rv)); raise exception 'outsider accepted';
     exception when others then if sqlerrm<>'沒有管理此案設備清冊的權限。' then raise; end if; end;
@@ -66,7 +76,8 @@ begin
   -- 4. 既有的所有版面（舊格式）以新函式重新儲存一次都通過，內容不變。
   for layout in select l.project_id,l.overrides,l.row_version from public.construction_riser_layouts l join public.projects p on p.id=l.project_id
                  where p.deleted_at is null and l.project_id<>proj loop
-    if not public.construction_project_can_manage_v1(actor,layout.project_id) then skipped:=skipped+1; continue; end if;
+    begin ok:=public.construction_project_can_manage_v1(actor,layout.project_id); exception when others then ok:=false; end;
+    if not ok then skipped:=skipped+1; continue; end if;
     result:=public.save_construction_riser_layout_v1(actor,layout.project_id,jsonb_build_object('overrides',layout.overrides,'row_version',layout.row_version));
     if result->'overrides' is distinct from layout.overrides then raise exception 'Existing layout of % changed on re-save.',layout.project_id; end if;
     resaved:=resaved+1;
