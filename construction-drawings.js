@@ -278,8 +278,10 @@ function drawingPointGrid(codes,progress,row){
     return `<button type="button" class="drawing-grid-point" data-grid-code="${esc(code)}" data-point-state="${key}"><img alt="" src="${esc(drawingIcon(code,row))}"><span>${esc(code)}</span><small>${drawingProgressLabels[key]}</small></button>`;
   }).join('')+'</div>';
 }
+// 可放置設備的工程圖：JPG、PNG、WebP，以及 PDF（顯示第 1 頁，見 pdfDrawingImage）。
+const DRAWING_PLACEABLE=/\.(jpe?g|png|webp|pdf)$/i;
 function drawingImageRows(){
-  return (constructionDrawingContext?.drawings||[]).filter(row=>/\.(jpe?g|png|webp)$/i.test(constructionDrawingStoredName(row)));
+  return (constructionDrawingContext?.drawings||[]).filter(row=>DRAWING_PLACEABLE.test(constructionDrawingStoredName(row)));
 }
 // 翻頁只在目前承攬類型的工程圖之間切換。
 function drawingPages(){
@@ -315,7 +317,7 @@ function renderConstructionDrawings() {
     const date = row.uploaded_at ? new Date(row.uploaded_at).toLocaleString('zh-TW') : '';
     const markers=Object.keys(row.drawing_markers||{}).length,category=drawingCategoryText(row),service=drawingService(row);
     const assigned=Array.isArray(row.drawing_codes)?`指定 ${drawingCodes(row).length} 台設備`:'';
-    return `<li><div><strong>${esc(title)}</strong><small>${title!==name?esc(name)+' · ':''}${esc(formatBytes(Number(row.file_size || 0)))}${date ? ' · ' + esc(date) : ''}${row.uploaded_by ? ' · ' + esc(row.uploaded_by) : ''}</small><small>${esc([drawingPlan(row)?.content,service?.name,category,assigned,markers?`已定位 ${markers} 台設備`:''].filter(Boolean).join(' · '))}</small>${row.description ? `<p>${esc(row.description)}</p>` : ''}${canManageDrawing(row)?drawingEditForm(row):''}</div><div class="construction-plan-actions">${/\.(jpe?g|png|webp)$/i.test(name) ? `<button type="button" class="outline" data-drawing-default="${esc(row.id)}">設備點位</button>` : ''}${preview ? `<button type="button" class="outline" data-drawing-view="${esc(row.id)}">查看</button>` : ''}<button type="button" class="outline" data-drawing-download="${esc(row.id)}">下載原檔</button>${canManageDrawing(row)?`<button type="button" class="outline danger" data-drawing-archive="${esc(row.id)}">刪除</button>`:''}</div></li>`;
+    return `<li><div><strong>${esc(title)}</strong><small>${title!==name?esc(name)+' · ':''}${esc(formatBytes(Number(row.file_size || 0)))}${date ? ' · ' + esc(date) : ''}${row.uploaded_by ? ' · ' + esc(row.uploaded_by) : ''}</small><small>${esc([drawingPlan(row)?.content,service?.name,category,assigned,markers?`已定位 ${markers} 台設備`:''].filter(Boolean).join(' · '))}</small>${row.description ? `<p>${esc(row.description)}</p>` : ''}${canManageDrawing(row)?drawingEditForm(row):''}</div><div class="construction-plan-actions">${DRAWING_PLACEABLE.test(name) ? `<button type="button" class="outline" data-drawing-default="${esc(row.id)}">設備點位</button>` : ''}${preview ? `<button type="button" class="outline" data-drawing-view="${esc(row.id)}">查看</button>` : ''}<button type="button" class="outline" data-drawing-download="${esc(row.id)}">下載原檔</button>${canManageDrawing(row)?`<button type="button" class="outline danger" data-drawing-archive="${esc(row.id)}">刪除</button>`:''}</div></li>`;
   }).join('')||'<li class="dashboard-empty">沒有符合篩選的工程圖。</li>'}</ul>` : '<p class="dashboard-empty">這筆施工規劃尚未上傳工程圖。</p>');
 }
 document.addEventListener('input',event=>{
@@ -760,6 +762,31 @@ async function toggleDrawingFullscreen(view){
   host.classList.add('is-pseudo-fullscreen');document.dispatchEvent(new Event('fullscreenchange'));
 }
 
+// PDF 工程圖：以 assets/pdfjs 內的 pdf.js 在瀏覽器把第 1 頁轉成 PNG，之後與圖片工程圖相同（點位是 0～1 的相對座標，與轉換解析度無關）。
+// 只在開啟 PDF 工程圖時載入；不使用 eval 與 WebAssembly，符合網站的 Content-Security-Policy。
+const PDF_DRAWING_MAX_EDGE=4096,PDF_DRAWING_MAX_PIXELS=16e6;
+let pdfjsLoading=null;
+function loadPdfjs(){
+  pdfjsLoading||=import('/assets/pdfjs/pdf.min.mjs').then(lib=>{lib.GlobalWorkerOptions.workerSrc=new URL('/assets/pdfjs/pdf.worker.min.mjs',location.href).href;return lib;}).catch(error=>{pdfjsLoading=null;throw error;});
+  return pdfjsLoading;
+}
+async function pdfDrawingImage(blob,signal){
+  let lib;
+  try{lib=await loadPdfjs();}catch{throw Error('PDF 顯示元件載入失敗，請重新整理頁面後再試。');}
+  const task=lib.getDocument({data:new Uint8Array(await blob.arrayBuffer()),isEvalSupported:false,useWasm:false,enableXfa:false,
+    cMapUrl:new URL('/assets/pdfjs/cmaps/',location.href).href,cMapPacked:true});
+  const stop=()=>task.destroy();signal?.addEventListener('abort',stop,{once:true});
+  try{
+    const pdf=await task.promise.catch(error=>{throw Error(error?.name==='PasswordException'?'PDF 工程圖有密碼保護，請改上傳未加密的檔案。':'PDF 工程圖無法讀取，請確認檔案是否損毀。');});
+    const page=await pdf.getPage(1),base=page.getViewport({scale:1});
+    const scale=Math.min(PDF_DRAWING_MAX_EDGE/Math.max(base.width,base.height),Math.sqrt(PDF_DRAWING_MAX_PIXELS/(base.width*base.height)));
+    const viewport=page.getViewport({scale}),canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.floor(viewport.width));canvas.height=Math.max(1,Math.floor(viewport.height));
+    await page.render({canvas,viewport}).promise;
+    return {src:canvas.toDataURL('image/png'),pages:pdf.numPages};
+  }finally{signal?.removeEventListener('abort',stop);task.destroy();}
+}
+
 async function showDrawingAnnotation(id) {
   const ctx=constructionDrawingContext, row=ctx.drawings.find(r=>r.id===id);
   if(!row)throw Error('請重新讀取工程圖。');
@@ -776,8 +803,11 @@ async function showDrawingAnnotation(id) {
     const response=await fetch(NAS_API_ENDPOINT+'?mode=drawing&asset_id='+encodeURIComponent(id),{headers:{Authorization:'Bearer '+accessToken},cache:'no-store',signal:view.abort.signal});
     if(!response.ok)throw Error('無法讀取工程圖，請重新確認登入及權限。');
     const blob=await response.blob();
-    if(!['image/jpeg','image/png','image/webp'].includes(blob.type.split(';')[0]))throw Error('點位檢視支援 JPG、PNG、WebP。');
-    const src=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob);});
+    const type=blob.type.split(';')[0];
+    if(!['image/jpeg','image/png','image/webp','application/pdf'].includes(type))throw Error('點位檢視支援 JPG、PNG、WebP、PDF。');
+    if(type==='application/pdf')host.textContent='正在轉換 PDF 工程圖…';
+    const pdf=type==='application/pdf'?await pdfDrawingImage(blob,view.abort.signal):null;
+    const src=pdf?pdf.src:await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob);});
     if(view!==activeDrawingAnnotation || !host.isConnected)return;
     const progressEditable=codes.length&&equipmentProgressRows(ctx.plans,new Set(codes)).length>0;
     host.innerHTML=`<div class="construction-drawing-toolbar drawing-viewer-toolbar"><h3>${esc(drawingTitle(row))}${drawingCategoryText(row)?`<small>${esc(drawingCategoryText(row))}</small>`:''}</h3>
@@ -788,6 +818,7 @@ async function showDrawingAnnotation(id) {
         <small>選擇設備後，先點圖上的編號，再點同一台設備的圖示。若圖上只有其中一種標記，可切換定位對象。拖曳可移動工程圖，不會誤設點位。</small><button type="button" class="outline danger" data-marker-remove>移除所選定位</button></fieldset></details>`:''}
       <div class="drawing-workspace"><div class="drawing-canvas"><div class="drawing-viewport" tabindex="0" aria-label="工程圖：滾輪或雙指縮放，拖曳移動"><div class="drawing-stage"><img alt="工程圖" draggable="false"><div class="drawing-markers"></div></div></div><aside class="drawing-note" hidden role="status"></aside></div>
       <aside class="gallery-point-list drawing-side-panel"><div class="drawing-panel-head"><b>設備清單</b><small data-panel-count></small></div><label>搜尋<input type="search" data-panel-search placeholder="編號、名稱、類型"></label><details open><summary>本圖已定位</summary><div data-panel-located></div></details><details open><summary>本圖未定位</summary><div data-panel-waiting></div></details></aside></div>
+      ${pdf?.pages>1?`<p class="form-sync-hint" data-pdf-pages>此 PDF 共 ${pdf.pages} 頁，設備點位只放在第 1 頁；其他樓層或區域請分開上傳成單頁工程圖。</p>`:''}
       <output aria-live="polite" data-marker-status></output>`;
     view.viewport=host.querySelector('.drawing-viewport');view.stage=host.querySelector('.drawing-stage');
     initDrawingViewport(view);
