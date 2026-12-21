@@ -350,6 +350,48 @@ test('expanded device list pushes boxes below it down instead of covering them (
   const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');
   assert.match(ui,/riserApplyOverrides\(boxes,overrides\);riserMakeRoom\(boxes\);/);assert.match(ui,/riserApplyOverrides\(boxes,overrides,'topo:'\);riserMakeRoom\(boxes\);/);
 });
+test('riser boxes wrap long text instead of cutting it, fit their width to the text, keep their positions, and grow taller without overlapping',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js');
+  const name='8路POE集線器(原警衛室集線器移至一樓機房)';
+  const pts=[{id:'sw',code:'SW04',name,type:'PoE 交換器',floor:'1F',building:'A'},{id:'sw5',code:'SW05',type:'PoE 交換器',floor:'1F',building:'A'},
+    ...[9,10,11,12].map(n=>({id:'c'+n,code:'CAM'+n,name:n===9?'CAM09 2F 走廊東側樓梯口往川堂方向（含紅外線補光）':'',type:'監視攝影機',floor:n%2?'1F':'2F',building:'A'}))];
+  const devices=c.riserDevices([{content:'設備安裝',drawing_points:pts}]);
+  const links=[...[9,10,11,12].map(n=>({id:'l'+n,from_equipment_id:'c'+n,to_equipment_id:'sw',cable_type:'網路線',cable_spec:'CAT6',status:'pending',quantity:1})),
+    {id:'up',from_equipment_id:'sw5',to_equipment_id:'sw',cable_type:'光纖',status:'pending',quantity:1}];
+  const layout=c.riserLayout(devices,links),sw=layout.boxes.get('sw'),sw5=layout.boxes.get('sw5');
+  // 名稱不再截斷：分成多行，每行都在方框內，合起來就是完整名稱；方框加高，寬度不超過原本的 180。
+  const sub=sw.lines.filter(l=>l.role==='sub');
+  assert(sub.length>=2,'long name wraps');assert.equal(sub.map(l=>l.text).join(''),name);
+  for(const l of sub)assert(46+c.riserTextWidth(l.text,11)<=sw.w,`"${l.text}" fits the box`);
+  assert(sw.w<=180&&sw.h>50&&sw.h>=Math.max(...sub.map(l=>l.y))+11,'box grows taller, not wider');
+  const svg=c.riserSvg(layout,{title:'楠梓國小'});
+  assert.match(svg,new RegExp(`<text x="${sw.x+46}" y="${sw.y+39}" font-size="11" fill="#66715b">${sub[0].text.replace(/[()]/g,'\\$&')}<tspan x="${sw.x+46}" y="${sw.y+53}">`));
+  assert.match(svg,new RegExp(`<rect x="${sw.x+2}" y="${sw.y+3}" width="5" height="${sw.h-6}" rx="2"`),'color strip spans the taller box');
+  // 加高的節點下方的節點不被蓋住；節點與群組的左緣位置與原本相同（已儲存的手動版面不受影響）。
+  assert(sw5.y>=sw.y+sw.h+14,'node below clears the taller node');
+  assert.equal(sw.x,90);for(const g of layout.groups.values())assert.equal(layout.boxes.get(g.key).x,390);
+  // 只有一台攝影機的群組：寬度縮到剛好容納「監視攝影機｜點選展開」，不再固定 230。
+  const one=[...layout.groups.values()].find(g=>g.devices[0].code==='CAM10'),box=layout.boxes.get(one.key);
+  assert(box.w<230&&box.w>=46+c.riserTextWidth('監視攝影機｜點選展開',11)+12,`group width ${box.w} fits its text`);assert.equal(box.h,50);
+  // 一般長度的文字維持一行、高 50（與原本相同）。
+  assert.equal(sw5.h,50);assert.deepEqual(plain(sw5.lines.map(l=>[l.role,l.y])),[['title',21],['sub',39]]);
+  // 展開的群組：設備名稱換行，各行在方框內，下一台設備接在換行後；方框隨之加高。
+  const g9=[...layout.groups.values()].find(g=>g.devices.some(d=>d.code==='CAM9')),open=c.riserLayout(devices,links,{expanded:new Set([g9.key])}).boxes.get(g9.key);
+  const rows=open.lines.filter(l=>l.role==='row');assert(rows.length>=3&&rows.filter(l=>l.first).length===2,'CAM9 name wraps, CAM11 on its own row');
+  for(const l of rows)assert(l.x+c.riserTextWidth(l.text,12)<=open.w,`row "${l.text}" fits`);
+  assert.equal(rows[0].y,64);const second=rows.find((l,i)=>i&&l.first);assert.equal(second.y,rows[rows.indexOf(second)-1].y+22);
+  assert.equal(open.h,Math.max(...rows.map(l=>l.y))+12);
+  // 換行：中文逐字斷行；英數型號在空白或標點後斷行，不切開單字；超過 6 行以「…」結尾。
+  assert.deepEqual(plain(c.riserWrapText('Cisco Catalyst 9200L-24P-4G',11,70)),['Cisco','Catalyst','9200L-24P-','4G']);
+  assert.deepEqual(plain(c.riserWrapText('',11,100)),['']);
+  const long=c.riserWrapText('監'.repeat(200),11,110);assert.equal(long.length,6);assert(long[5].endsWith('…'));for(const l of long)assert(c.riserTextWidth(l,11)<=110);
+  // 系統拓樸：方框在格位內置中，寬度依文字；加高的節點所在層也加高。
+  const t=c.riserTopology(devices,links),tsw=t.boxes.get('sw');assert(tsw.h>50&&tsw.w<=180);
+  // 格位中心為 120＋格位×250＋125（上游節點可在兩個下游之間，格位以 0.5 為單位）；x 取整數，誤差不超過 0.5。
+  for(const b of t.boxes.values())if(b.kind!=='unlinked'){const at=b.x+b.w/2-245;assert(Math.abs(at-Math.round(at/125)*125)<=0.5,`${b.id} centered in its slot`);}
+  // 手動版面：加高的節點會推開原本緊貼在下方的方框。
+  const manual=c.riserLayout(devices,links,{overrides:{sw5:{dx:0,dy:sw.y+64-sw5.y}}});assert(manual.boxes.get('sw5').y>=manual.boxes.get('sw').y+manual.boxes.get('sw').h+14);
+});
 test('system topology: core on top, switch below, cameras grouped under the switch with port ranges, unlinked devices listed',()=>{
   const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
   const t=c.riserTopology(devices,links),core=t.boxes.get('core'),sw=t.boxes.get('sw'),group=[...t.groups.values()][0],g=t.boxes.get(group.key);
