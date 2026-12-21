@@ -8,7 +8,11 @@ import { proxySystemBackup } from '../api/system-backup.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.jpg': 'image/jpeg', '.webp': 'image/webp' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.bcmap': 'application/octet-stream' };
+// PDF 工程圖顯示用的 pdf.js（assets/pdfjs：程式模組與 CJK 字元對照表），只開放該資料夾內的這兩種副檔名。
+// 以實際解析後的路徑判斷（避免 ..%2F 之類的編碼路徑跳出 assets/pdfjs 讀到其他 .mjs 原始碼）。
+const pdfjsRoot = resolve(root, 'assets', 'pdfjs') + sep;
+const pdfjsAsset = relative => ['.mjs', '.bcmap'].includes(extname(relative)) && resolve(root, relative).startsWith(pdfjsRoot);
 const bodyLimit = 2_000_000;
 
 export async function createERPServer() {
@@ -89,7 +93,7 @@ export async function createERPServer() {
       }
       if (!['GET', 'HEAD'].includes(req.method)) return res.status(405).json({ error: 'Method not allowed.' });
       const relative = pathname === '/' ? 'index.html' : pathname.slice(1);
-      const asset = relative.startsWith('assets/') && ['.png', '.svg', '.ico', '.jpg', '.webp'].includes(extname(relative));
+      const asset = relative.startsWith('assets/') && ['.png', '.svg', '.ico', '.jpg', '.webp'].includes(extname(relative)) || pdfjsAsset(relative);
       const path = resolve(root, relative);
       if ((!publicFiles.has(relative) && !asset) || !path.startsWith(root + sep)) return res.status(404).json({ error: 'Not found.' });
       const info = await stat(path).catch(() => null);
