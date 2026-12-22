@@ -44,7 +44,7 @@ function renderPlanningProjects(){
   return left.localeCompare(right)*(direction==='desc'?-1:1)||a.code.localeCompare(b.code);
  });
  const page=tablePage('planning',rows);
- document.querySelector('#constructionPlanningList').innerHTML=page.rows.map(project=>`<article class="panel"><h3>${esc(project.code)}｜${esc(project.name)}</h3><p>${esc(project.customer)} · ${esc(project.type)} · ${esc(project.owner||'未指派')}</p>${constructionPlanButton(project)}${projectDrawingsButton(project.id,orderedPlans)}${projectRosterButton(project.id,orderedPlans)}${orderedPlans.filter(p=>p.project_id===project.id).map(constructionPlanningCard).join('')||'<p>尚無施工規劃</p>'}</article>`).join('')||'<p class="dashboard-empty">沒有符合篩選的施工規劃。</p>';
+ document.querySelector('#constructionPlanningList').innerHTML=page.rows.map(project=>`<article class="panel"><h3>${esc(project.code)}｜${esc(project.name)}</h3><p>${esc(project.customer)} · ${esc(project.type)} · ${esc(project.owner||'未指派')}</p>${constructionPlanButton(project)}${projectDrawingsButton(project.id,orderedPlans)}${projectRosterButton(project.id,orderedPlans)}${orderedPlans.filter(p=>p.project_id===project.id).map(constructionPlanningCard).join('')||constructionPlanEntry(project)}</article>`).join('')||'<p class="dashboard-empty">沒有符合篩選的施工規劃。</p>';
  renderPagination('planning','planningPagination',page.total);
 }
 function constructionPlanningCard(plan){
@@ -88,6 +88,37 @@ function projectDrawingsButton(projectId,plans){
 // 施工規劃清冊入口放在「工作管理 > 施工規劃」各專案的「工程圖」按鈕旁。
 function projectRosterButton(projectId,plans){
  return plans.some(plan=>plan.project_id===projectId) ? `<button type="button" class="outline" data-open-roster="${esc(projectId)}">施工規劃清冊</button><button type="button" class="outline" data-open-riser="${esc(projectId)}" title="在新分頁開啟">昇位圖／線路</button>` : '';
+}
+// 工作內容還沒有施工規劃時，在「工程圖」「施工規劃清冊」「昇位圖／線路」按鈕的位置說明要先建立施工規劃並帶出建立入口；
+// 不能建立時說明原因（工作內容類型、工程施工分類或權限）。按鈕只是入口，實際寫入仍由 Gateway 與資料庫檢查。
+const CONSTRUCTION_PLAN_UNLOCKS='工程圖、施工規劃清冊、昇位圖／線路都要先建立施工規劃，子項目可以之後再加。';
+function constructionSelfAssignable(){
+ const me=(state.siteWorkers||[]).find(worker=>worker.id===state.currentUser?.id);
+ return !!me&&me.active!==false&&constructionWorkerSelectable(me);
+}
+function constructionPlanEntry(project){
+ if(project.rawType!=='construction')return '<p>尚無施工規劃（施工規劃只適用工作內容類型「工程施工」的小額採購或標案）</p>';
+ if(!constructionEligible(project))return `<div class="construction-plan-entry"><p>尚無施工規劃。${CONSTRUCTION_PLAN_UNLOCKS}</p><p class="form-sync-hint">此工作內容還沒設定工程施工分類，請先把分類改為「小額採購」或「標案」再建立施工規劃。${canModule('projects','UPDATE')?'':'請洽工作內容負責人或管理員修改。'}</p>${canModule('projects','UPDATE')?`<div class="construction-plan-actions"><button type="button" class="outline" data-construction-edit-project="${esc(project.id)}">修改工作內容</button></div>`:''}</div>`;
+ if(!canConstructionPermission('construction_plans')||!canManageConstruction(project,'CREATE'))return `<div class="construction-plan-entry"><p>尚無施工規劃。${CONSTRUCTION_PLAN_UNLOCKS}</p><p class="form-sync-hint">你沒有此工作內容的施工規劃建立權限，請洽負責人（${esc(project.owner||'未指派')}）或管理員建立。</p></div>`;
+ const self=constructionSelfAssignable();
+ return `<div class="construction-plan-entry"><p><strong>先建立施工規劃</strong>：${CONSTRUCTION_PLAN_UNLOCKS}</p><div class="construction-plan-actions">${self?`<button type="button" class="primary" data-quick-construction-plan="${esc(project.id)}">快速建立施工規劃</button>`:''}<button type="button" class="${self?'outline':'primary'}" data-new-construction-plan-for="${esc(project.id)}">${self?'填寫後建立':'新增施工規劃'}</button></div><p class="form-sync-hint">${self?'快速建立以今天為施工日期、工作內容名稱為施工標題、你為施工人員，建立後可按「修改規劃」調整。':'你的帳號不在施工人員名單，請在表單選擇施工人員或填寫代工人數。'}上傳工程圖時，客戶需已啟用承攬內容。</p></div>`;
+}
+// 快速建立：今天（台北時間）、工作內容名稱為施工標題、目前使用者為施工人員、不含子項目；與「新增施工規劃」表單送出相同的欄位。
+function quickConstructionPlanPayload(project){
+ return {id:uid(),row_version:null,project_id:project.id,construction_date:workLogToday(),planned_days:null,content:String(project.name||'').trim()||'施工規劃',status:'pending',notes:'',assignee_user_ids:[state.currentUser.id],subcontractor_count:0,items:[],warning_work_days:null,warning_min_progress:null};
+}
+async function quickCreateConstructionPlan(projectId){
+ if(PREVIEW_MODE)throw new Error("此預覽未連接隔離儲存服務，不能儲存施工規劃。");
+ const project=byId(state.projects,projectId);
+ if(!project||!constructionEligible(project)||!canManageConstruction(project,'CREATE'))throw new Error("沒有建立此工作內容施工規劃的權限，請重新整理後再試。");
+ if(!constructionSelfAssignable())throw new Error("你的帳號不在施工人員名單，請改用「新增施工規劃」選擇施工人員。");
+ // 建立前向伺服器確認此工作內容仍沒有施工規劃（不覆寫列表目前的資料），避免其他人剛建立時重複建立。
+ const fresh=await apiRequest({method:"GET",scope:"construction_plans",projectId});
+ if((fresh.construction_plans||[]).some(plan=>plan.project_id===projectId)){await refreshConstructionPane();throw new Error("此工作內容已有施工規劃，已重新讀取。");}
+ const payload=quickConstructionPlanPayload(project);
+ await apiRequest({operation:"save_construction_plan",payload});
+ await refreshConstructionProgressViews();
+ showToast(`已建立「${payload.content}」，現在可以使用工程圖、施工規劃清冊與昇位圖／線路。`,"施工規劃已建立");
 }
 // 工程圖、昇位圖／線路有圖面，在新的瀏覽器分頁開啟，方便與其他分頁對照。新分頁沿用目前的登入，依網址參數自動開啟視窗：
 // 重新整理該分頁會再次開啟，關閉視窗後移除參數；分頁標題標示圖面與專案。瀏覽器不允許新分頁或預覽模式時，在目前頁面開啟。
@@ -162,7 +193,7 @@ async function openConstructionPlans(projectId){
 function constructionPlanListFields(){
  const project=byId(state.projects,constructionViewProjectId),plans=(state.constructionPlans||[]).filter(p=>p.project_id===constructionViewProjectId).sort((a,b)=>a.construction_date.localeCompare(b.construction_date)||a.id.localeCompare(b.id));
  const customer=byId(state.customers,project?.customerId);
- return `<section class="span-2 construction-plan-section"><div class="panel-head"><div><h3>${esc(project?.code)}｜${esc(project?.name)}</h3><p>${esc(customer?.name)} · 負責人：${esc(project?.owner||"未設定")}</p></div><div class="construction-plan-actions">${canManageConstruction(project,'CREATE')&&constructionEligible(project)?'<button type="button" class="primary" data-new-construction-plan>新增施工規劃</button>':""}</div></div>${constructionScheduleGantt(plans,{key:project.id,title:'工程排程甘特圖（主項目／子項目）'})}<p class="form-sync-hint">點選 ＋ 展開施工規劃，再按 − 收合。</p><div class="construction-plan-list">${plans.map(constructionPlanningCard).join("")||'<p class="dashboard-empty">尚未建立施工規劃。</p>'}</div></section>`;
+ return `<section class="span-2 construction-plan-section"><div class="panel-head"><div><h3>${esc(project?.code)}｜${esc(project?.name)}</h3><p>${esc(customer?.name)} · 負責人：${esc(project?.owner||"未設定")}</p></div><div class="construction-plan-actions">${canManageConstruction(project,'CREATE')&&constructionEligible(project)?'<button type="button" class="primary" data-new-construction-plan>新增施工規劃</button>':""}</div></div>${constructionScheduleGantt(plans,{key:project.id,title:'工程排程甘特圖（主項目／子項目）'})}<p class="form-sync-hint">點選 ＋ 展開施工規劃，再按 − 收合。</p><div class="construction-plan-list">${plans.map(constructionPlanningCard).join("")||`<p class="dashboard-empty">尚未建立施工規劃。${CONSTRUCTION_PLAN_UNLOCKS}</p>`}</div></section>`;
 }
 function constructionPlanEditFields(id){
  const plan=constructionPlanById(id)||{},project=byId(state.projects,constructionViewProjectId);
@@ -172,11 +203,12 @@ function constructionPlanEditFields(id){
 async function saveConstructionPlan(form,id){
  if(PREVIEW_MODE)throw new Error("此預覽未連接隔離儲存服務，不能儲存施工規劃。");
  const values=new FormData(form),plan=constructionPlanById(id),assignees=values.getAll("constructionAssignees");
+ const first=!plan&&!(state.constructionPlans||[]).some(p=>p.project_id===constructionViewProjectId);
  if(!assignees.length&&!collectSubcontractorCount(form))throw new Error("請至少選擇一位施工人員。");
  const payload={id:plan?.id||form.dataset.planRequestId||uid(),row_version:plan?.row_version??null,project_id:constructionViewProjectId,construction_date:values.get("constructionDate"),planned_days:values.get("plannedDays")===""?null:Number(values.get("plannedDays")),content:String(values.get("planContent")||"").trim(),status:values.get("planStatus"),notes:String(values.get("planNotes")||"").trim(),assignee_user_ids:assignees,subcontractor_count:collectSubcontractorCount(form),items:collectConstructionItems(form),...collectConstructionWarning(form),...collectProjectContractChange(form,byId(state.projects,constructionViewProjectId),true)};
  form.dataset.planRequestId=payload.id;
  await apiRequest({operation:"save_construction_plan",payload});
- await refreshConstructionProgressViews();closeModal(true);await openConstructionPlans(payload.project_id);showToast("施工規劃已儲存並重新讀取");
+ await refreshConstructionProgressViews();closeModal(true);await openConstructionPlans(payload.project_id);showToast(first?"施工規劃已建立，關閉視窗後即可使用工程圖、施工規劃清冊與昇位圖／線路。":"施工規劃已儲存並重新讀取");
 }
 function initializeConstructionLog(initial=false){
  const form=document.querySelector("#modalForm"),modal=document.querySelector("#simpleModal");
@@ -232,13 +264,17 @@ function constructionAssignmentAction(row,{readOnly=false,people=''}={}){
  return `<details class="construction-plan-card construction-plan-fold construction-assignment-fold" data-construction-assignment="${esc(row.construction_plan_id)}"><summary><span>${esc(row.project)}<small>${esc(row.instructions)} · ${esc(row.construction_date)}</small>${people}</span><small>完成 ${Number(row.completion_percent||0)}%</small></summary><div class="construction-plan-body"><p>${esc(row.project_code)}｜${esc(row.customer)}</p>${constructionProgress(row)}<div class="construction-plan-actions">${readOnly?'':`<button class="primary" type="button" data-construction-log="${esc(row.construction_plan_id)}">填寫工作日誌</button>`}<button class="outline" type="button" data-construction-project="${esc(row.project_id)}">查看施工規劃</button></div></div></details>`;
 }
 document.addEventListener("click",async event=>{
- const target=event.target.closest("[data-construction-project],[data-new-construction-plan],[data-edit-construction-plan],[data-delete-construction-plan],[data-construction-log],[data-construction-open-log],[data-construction-delete-log]");
+ const target=event.target.closest("[data-construction-project],[data-new-construction-plan],[data-new-construction-plan-for],[data-quick-construction-plan],[data-construction-edit-project],[data-edit-construction-plan],[data-delete-construction-plan],[data-construction-log],[data-construction-open-log],[data-construction-delete-log]");
  if(!target)return;
  if(document.querySelector("#simpleModal").dataset.type==="constructionDrawingModal"&&document.querySelector("#modalForm").classList.contains("busy")){event.preventDefault();showToast("工程圖仍在處理中，請等待完成。");return;}
  event.preventDefault();if(target.disabled)return;target.disabled=true;
  try{
   if(target.hasAttribute("data-construction-project"))await openConstructionPlans(target.dataset.constructionProject);
   if(target.hasAttribute("data-new-construction-plan"))openModal("constructionPlanEditModal");
+  // 施工規劃列表的建立入口：直接開新增表單（「返回規劃」回到該工作內容的施工規劃）、快速建立，或先修改工作內容分類。
+  if(target.hasAttribute("data-new-construction-plan-for")){await openConstructionPlans(target.dataset.newConstructionPlanFor);openModal("constructionPlanEditModal");}
+  if(target.hasAttribute("data-quick-construction-plan"))await quickCreateConstructionPlan(target.dataset.quickConstructionPlan);
+  if(target.hasAttribute("data-construction-edit-project"))await openProjectModal(target.dataset.constructionEditProject);
   if(target.hasAttribute("data-edit-construction-plan")){const plan=constructionPlanById(target.dataset.editConstructionPlan);if(!plan?.can_manage)throw new Error("沒有管理施工規劃的權限。");constructionViewProjectId=plan.project_id;openModal("constructionPlanEditModal",plan.id);}
   if(target.hasAttribute("data-delete-construction-plan")&&confirm("刪除此施工規劃？已有工作日誌時會保留並拒絕刪除，可改為取消。")){
    const plan=constructionPlanById(target.dataset.deleteConstructionPlan);await apiRequest({operation:"delete_construction_plan",payload:{id:plan.id,row_version:plan.row_version}});await refreshConstructionProgressViews();await openConstructionPlans(plan.project_id);showToast("施工規劃已刪除");
