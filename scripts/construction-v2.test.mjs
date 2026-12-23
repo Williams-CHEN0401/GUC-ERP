@@ -319,6 +319,36 @@ test('riser manual layout: moved boxes keep snapped offsets, lines are redrawn f
   // 拓樸的手動位移以 topo: 為前綴，不影響昇位圖。
   assert.equal(c.riserLayout(devices,links,{overrides:{'topo:sw':{dx:400,dy:0}}}).boxes.get('sw').x,auto.boxes.get('sw').x);
 });
+test('dragging a box on the diagram: it lands where it is shown (also when pushed by an expanded group), snaps, stays on the sheet and keeps its size',()=>{
+  const c=load('../construction-v2.js','../construction-riser.js'),{devices,links}=riserFixture(c);
+  const auto=c.riserLayout(devices,links),sw=auto.boxes.get('sw');
+  // 放開後的位置＝畫面位置＋對齊格線的移動量；沒有移動（不足半格）不產生修改。
+  const move=c.riserMoveOverride(sw,undefined,37,-3);assert.deepEqual(plain(move),{dx:40,dy:0});assert.equal(c.riserMoveOverride(sw,undefined,3,-3),null);
+  assert.equal(c.riserLayout(devices,links,{overrides:{sw:move}}).boxes.get('sw').x,sw.x+40);
+  // 已調整過位置與大小的方框：在原本的位移上累加，大小不變；拖回原位時位移為 0（儲存時移除）。
+  const sized=c.riserLayout(devices,links,{overrides:{sw:{dx:40,dy:16,w:300}}}).boxes.get('sw');
+  assert.deepEqual(plain(c.riserMoveOverride(sized,{dx:40,dy:16,w:300},8,8)),{dx:48,dy:24,w:300});
+  assert.deepEqual(plain(c.riserCleanOverrides({sw:c.riserMoveOverride(c.riserLayout(devices,links,{overrides:{sw:move}}).boxes.get('sw'),move,-40,0)})),{});
+  // 不超出圖面左緣與標題列：拖過頭後往回拖立即跟著移動。
+  const edge=c.riserMoveOverride(sw,undefined,-9000,-9000),at=c.riserLayout(devices,links,{overrides:{sw:edge}}).boxes.get('sw');assert.deepEqual([at.x,at.y],[0,60]);
+  assert.equal(c.riserLayout(devices,links,{overrides:{sw:c.riserMoveOverride(at,edge,16,0)}}).boxes.get('sw').x,16);
+  // 被展開的群組往下推的方框：從看到的位置開始移動，不是從儲存的位置（否則拖曳後看起來沒有移動）。
+  const key=[...auto.groups.values()][0].key,g=auto.boxes.get(key),expanded=new Set([key]),under={dx:g.x-sw.x,dy:g.y+64-sw.y};
+  const open=c.riserLayout(devices,links,{overrides:{sw:under},expanded}).boxes,pushed=open.get('sw');
+  assert.equal(pushed.y,open.get(key).y+open.get(key).h+14,'pushed below the expanded group');
+  const dropped=c.riserLayout(devices,links,{overrides:{sw:c.riserMoveOverride(pushed,under,0,40)},expanded}).boxes.get('sw');assert.equal(dropped.y,pushed.y+40);
+  // 系統拓樸相同（鍵值以 topo: 為前綴）。
+  const topo=c.riserTopology(devices,links).boxes.get('sw');assert.equal(c.riserTopology(devices,links,{overrides:{'topo:sw':c.riserMoveOverride(topo,undefined,24,0)}}).boxes.get('sw').x,topo.x+24);
+});
+test('diagram drag works without entering layout editing: managers only, touch needs a long press, saved automatically with version check and undo',()=>{
+  const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8'),css=readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8');
+  assert.match(ui,/const box=canManage&&!busy&&!pointers\.size&&event\.target\.closest\('\[data-riser-box\]'\);/);
+  assert.match(ui,/if\(box&&event\.pointerType!=='touch'\)\{grab\(box,event\);return;\}/);assert.match(ui,/if\(box\)holdTimer=setTimeout\(/);
+  assert.match(ui,/else if\(d\.direct\)moveBox\(d\.id,d\.key,d\.value\);/);
+  assert.match(ui,/overrides:riserCleanOverrides\(layoutState\.overrides\),row_version:layoutState\.row_version\}\}\)\)\.result;layoutState\.row_version=saved\.row_version;/);
+  assert.match(ui,/data-riser-undo>復原移動</);assert.match(ui,/if\(layoutSaving\)await layoutSaving;await task\(\);/);
+  assert.match(css,/\.riser-canvas:is\(\.editing, \.can-move\) \[data-riser-box\] \{ cursor:move; \}/);
+});
 test('expanded device list pushes boxes below it down instead of covering them (manual layout too); collapsed layout unchanged',()=>{
   const c=load('../construction-v2.js','../construction-riser.js');
   const cam=(n,id)=>({id,code:'CAM'+n,type:'網路攝影機',location:'2F',building:'行政大樓'});

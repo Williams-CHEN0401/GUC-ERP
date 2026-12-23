@@ -1,10 +1,14 @@
 // Management uses work_assignments; the Dashboard remains the assignee's inbox.
 let assignmentManagementRows=[],assignmentManagementLoading=false,assignmentManagementGeneration=0,assignmentManagementUser='';
 function canAssignmentManage(action='VIEW'){return canModule('appointments')&&canModule('projects')&&canModule('projects',action);}
-function assignmentManagementGroups(rows,status,search){
+function assignmentManagementGroups(rows,status,search,customerMatches=()=>true){
  return groupPendingAssignments(rows).filter(group=>(group.assignment_members||[group]).some(row=>
   (!status||(status==='active'?['pending','in_progress'].includes(row.status):row.status===status))
-  &&matches([row.project,row.project_code,row.customer,row.assignee,row.creator,row.instructions],search)));
+  &&customerMatches(row)&&matches([row.project,row.project_code,row.customer,row.assignee,row.creator,row.instructions],search)));
+}
+function assignmentCustomerMatches(row){
+ const project=byId(state.projects,row.project_id);
+ return customerFilterMatches('assignmentFilter',row.customer_id||project?.customerId||'',row.department_id||project?.departmentId||'');
 }
 function assignmentManagementRow(group){
  const members=group.assignment_members||[group],label=row=>APPOINTMENT_STATUSES.find(([key])=>key===row.status)?.[1]||row.status;
@@ -22,7 +26,8 @@ function renderAssignmentManagement(){
  if(!canAssignmentManage())assignmentManagementRows=[];
  document.querySelector('#assignmentManagementPane [data-open="workAssignmentModal"]').hidden=!canAssignmentManage('CREATE');
  const status=document.querySelector('#assignmentManagementStatus').value,search=document.querySelector('#assignmentManagementSearch').value;
- const rows=assignmentManagementGroups(assignmentManagementRows,status,search);
+ syncCustomerFilterGroup('assignmentFilter');
+ const rows=assignmentManagementGroups(assignmentManagementRows,status,search,assignmentCustomerMatches);
  host.innerHTML=rows.map(assignmentManagementRow).join('')||emptyRow(5,assignmentManagementLoading?'載入中…':canAssignmentManage()?'沒有符合條件的工作指派':'沒有工作指派查看權限');
 }
 async function loadAssignmentManagement(){

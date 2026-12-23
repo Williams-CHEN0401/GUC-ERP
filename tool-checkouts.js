@@ -80,13 +80,17 @@
   const chosen=people.filter(p=>editor.borrowers.has(p.id)).map(p=>p.name);
   checkoutForm.querySelector('[data-tool-borrower-chosen]').textContent=chosen.length?`已選 ${chosen.length} 位：${chosen.join('、')}`:'尚未選擇領用人。';
  }
- function toolOptions(selected){const rows=data.tools.filter(t=>t.is_active||t.id===selected);
+ const UNCATEGORIZED='未分類',toolCategory=t=>t?.category||UNCATEGORIZED;
+ function toolCategoryOptions(selected){const names=[...new Set(data.tools.filter(t=>t.is_active||t.id===selected).map(toolCategory))].sort((a,b)=>(a===UNCATEGORIZED)-(b===UNCATEGORIZED)||a.localeCompare(b,'zh-Hant'));
+  return options(names.map(id=>({id})),selected?toolCategory(tool(selected)):'',r=>r.id,'全部分類');}
+ function toolOptions(selected,category=''){const rows=data.tools.filter(t=>(t.is_active||t.id===selected)&&(!category||toolCategory(t)===category));
   return '<option value="">請選擇工具</option>'+rows.map(t=>`<option value="${esc(t.id)}" ${t.id===selected?'selected':''}>${esc(toolLabel(t)+([t.brand,t.model].some(Boolean)?' '+[t.brand,t.model].filter(Boolean).join(' '):''))}</option>`).join('');}
  function lineHint(row){const t=tool(row.querySelector('[data-tool-line-tool]').value),hint=row.querySelector('[data-tool-line-hint]');if(!t){hint.textContent='';return;}
   const own=(editor.original?.lines||[]).filter(l=>l.tool_id===t.id&&!l.returned_on).reduce((sum,l)=>sum+l.quantity,0);
   hint.textContent=`可領 ${t.quantity-t.out_quantity+own}／持有 ${t.quantity}${t.is_active?'':'（已停用）'}`;}
  function addLine(line={}){const row=document.createElement('div');row.className='batch-row transaction-batch-row tool-line';
   row.innerHTML='<span class="batch-sequence" aria-label="序號"></span>'
+   +`<label>工具分類<select data-tool-line-category>${toolCategoryOptions(line.tool_id||'')}</select></label>`
    +`<label class="tool-line-tool">工具<select data-tool-line-tool required>${toolOptions(line.tool_id||'')}</select><small data-tool-line-hint></small></label>`
    +`<label>數量<input type="number" data-tool-line-quantity min="1" max="9999" step="1" value="${esc(line.quantity??1)}" required></label>`
    +`<label>歸還日期<input type="date" data-tool-line-returned value="${esc(line.returned_on||'')}" max="${esc(data.today)}"></label>`
@@ -104,7 +108,7 @@
   checkoutForm.querySelector('fieldset').disabled=readonly;checkoutForm.querySelector('[data-tool-save]').hidden=readonly;
   checkoutForm.querySelector('[data-tool-return-all]').hidden=readonly||!d||!openLines(d).length;checkoutDialog.showModal();}
  checkoutForm.addEventListener('change',e=>{if(e.target.matches('[data-tool-borrowers] input[type=checkbox]')){if(e.target.checked)editor.borrowers.add(e.target.value);else editor.borrowers.delete(e.target.value);renderBorrowers();}
-  const row=e.target.closest('.tool-line');if(row&&e.target.matches('[data-tool-line-tool]'))lineHint(row);});
+  const row=e.target.closest('.tool-line');if(row&&e.target.matches('[data-tool-line-category]')){const select=row.querySelector('[data-tool-line-tool]');select.innerHTML=toolOptions(select.value,e.target.value);}if(row&&e.target.matches('[data-tool-line-tool],[data-tool-line-category]'))lineHint(row);});
  checkoutForm.addEventListener('input',e=>{if(e.target.matches('[data-tool-borrower-search]'))renderBorrowers();});
  checkoutForm.addEventListener('keydown',e=>{if(e.target.matches('[data-tool-borrower-search]')&&e.key==='Enter'&&!e.isComposing)e.preventDefault();});
  checkoutForm.addEventListener('click',e=>{if(saving||editor?.readonly)return;

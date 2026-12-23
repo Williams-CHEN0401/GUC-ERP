@@ -77,6 +77,10 @@ document.addEventListener('change',event=>{
   const id=event.target.id;
   if(id.startsWith('projectFilter')){syncProjectFilters();tableState.project.page=1;renderProjects();}
   if(id.startsWith('appointmentFilter')){syncCustomerFilterGroup('appointmentFilter');tableState.appointment.page=1;renderAppointments();}
+  if(id.startsWith('repairFilter')){tableState.repair.page=1;renderRepairs();}
+  if(id.startsWith('pickupFilter')){tableState.pickup.page=1;renderTransactions();}
+  if(id.startsWith('constructionFilter'))renderConstructionProjects();
+  if(id.startsWith('assignmentFilter'))renderAssignmentManagement();
 });
 document.addEventListener('input',event=>{if(event.target.id==='appointmentSearch')setSearch('appointment',event.target.value,renderAppointments);});
 document.addEventListener('click',async event=>{

@@ -106,8 +106,13 @@
 
  // 送出回報
  function assignmentLabel(a){return [a.assigned_date||'',assignmentText(a),String(a.instructions||'').replace(/\s+/g,' ').slice(0,40)].filter(Boolean).join('｜');}
- function itemOptions(search,selected){
-  const items=data.inventory_items||[],chosen=items.find(i=>i.id===selected),list=items.filter(i=>i.id===selected||matches([i.code,i.name,i.brand,i.model,i.category],search));
+ const UNCATEGORIZED='未分類',itemCategory=i=>i.category||UNCATEGORIZED;
+ function itemCategoryChoices(){
+  const names=[...new Set((data.inventory_items||[]).map(itemCategory))].sort((a,b)=>(a===UNCATEGORIZED)-(b===UNCATEGORIZED)||a.localeCompare(b,'zh-Hant'));
+  return '<option value="">所有種類</option>'+names.map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('');
+ }
+ function itemOptions(search,selected,category=''){
+  const items=(data.inventory_items||[]).filter(i=>!category||itemCategory(i)===category),chosen=items.find(i=>i.id===selected),list=items.filter(i=>i.id===selected||matches([i.code,i.name,i.brand,i.model,i.category],search));
   const shown=list.slice(0,300);if(chosen&&!shown.includes(chosen))shown.unshift(chosen);
   const label=i=>`${i.name}｜${[i.brand,i.model].filter(Boolean).join(' ')}${i.unit?`（${i.unit}）`:''}`;
   return `<option value="">${list.length?`請選擇品項（${list.length>300?'前 300 項，請輸入關鍵字縮小範圍':'共 '+list.length+' 項'}）`:'沒有符合的品項'}</option>`+shown.map(i=>`<option value="${esc(i.id)}" ${i.id===selected?'selected':''}>${esc(label(i))}</option>`).join('');
@@ -115,6 +120,7 @@
  function addItemLine(){
   const row=document.createElement('div');row.className='batch-row transaction-batch-row staff-report-line';
   row.innerHTML='<span class="batch-sequence" aria-label="序號"></span>'
+   +`<label>貨品種類<select data-staff-report-item-category>${itemCategoryChoices()}</select></label>`
    +'<label>搜尋品項<input type="search" data-staff-report-item-search placeholder="品名、廠牌或型號" autocomplete="off"></label>'
    +`<label class="staff-report-line-item">品項<select data-staff-report-item required>${itemOptions('','')}</select></label>`
    +'<label>需要數量<input type="number" data-staff-report-item-quantity min="0.01" max="99999" step="0.01" inputmode="decimal" required></label>'
@@ -146,8 +152,9 @@
   syncCategory();newDialog.showModal();
   (assignmentId?field(newForm,'content'):field(newForm,'category')).focus();
  }
- newForm.addEventListener('change',e=>{if(e.target.name==='category')syncCategory();});
- newForm.addEventListener('input',e=>{if(e.target.matches('[data-staff-report-item-search]')){const row=e.target.closest('.staff-report-line'),select=row.querySelector('[data-staff-report-item]');select.innerHTML=itemOptions(e.target.value,select.value);}});
+ function refreshItemLine(row){const select=row.querySelector('[data-staff-report-item]');select.innerHTML=itemOptions(row.querySelector('[data-staff-report-item-search]').value,select.value,row.querySelector('[data-staff-report-item-category]').value);}
+ newForm.addEventListener('change',e=>{if(e.target.name==='category')syncCategory();if(e.target.matches('[data-staff-report-item-category]'))refreshItemLine(e.target.closest('.staff-report-line'));});
+ newForm.addEventListener('input',e=>{if(e.target.matches('[data-staff-report-item-search]'))refreshItemLine(e.target.closest('.staff-report-line'));});
  // 使用者修改內容後，清除上一次的檢查訊息。
  for(const type of ['input','change'])newForm.addEventListener(type,()=>{const output=newForm.querySelector('[data-staff-report-form-message]');if(!saving&&output.textContent)output.textContent='';});
  detailForm.addEventListener('input',()=>{const output=detailForm.querySelector('[data-staff-report-reply-message]');if(!saving&&output.textContent)output.textContent='';});
