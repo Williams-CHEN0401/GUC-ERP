@@ -247,7 +247,10 @@ html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .m
 /* 調整版面：拖曳設備或群組移動該元件，拖曳空白處移動圖面。 */
 .riser-layout-tools { align-items:center; flex-wrap:wrap; margin:6px 0; }
 .riser-canvas.editing { outline:2px dashed #c76b12; outline-offset:-2px; }
-.riser-canvas.editing [data-riser-box] { cursor:move; }
+.riser-canvas:is(.editing, .can-move) [data-riser-box] { cursor:move; }
+.riser-canvas.is-dragging [data-riser-box] { cursor:grabbing; }
+.riser-canvas [data-riser-box].is-grabbed > rect:first-of-type { stroke:#c76b12; stroke-width:3; }
+.riser-canvas { -webkit-touch-callout:none; }
 /* 調整版面：方框右下角拖曳調整大小，線路中段的圓點拖曳移動轉折位置（垂直段左右移、水平段上下移）；選取線路後可指定接點邊。 */
 .riser-canvas.editing .riser-resize-handle { cursor:nwse-resize; }
 .riser-canvas.editing .riser-route-x { cursor:ew-resize; }
