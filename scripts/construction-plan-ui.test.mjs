@@ -47,6 +47,55 @@ test('new plan logs use today and inherit project without prefilled notes or rep
  vm.runInContext('activeConstructionLogPlanId="plan"',c);
  assert.deepEqual(JSON.parse(JSON.stringify(c.constructionLogDefaults())),{projectId:'P',log_date:'2026-11-13',work_type:'工程施工',status:'in_progress',pending_content:'',completed_content:'',summary:'',workerIds:[],subcontractor_count:0});
 });
+test('projects without a plan show why the drawing tools are missing and how to create a plan',()=>{
+ const c=fixture(),eligible={id:'P',name:'楠梓國小監視器工程',owner:'王主任',rawType:'construction',constructionCategory:'tender'};
+ c.canConstructionPermission=()=>true;c.constructionWorkerSelectable=w=>w.canWorkOnSite!==false;
+ c.state.siteWorkers=[{id:'A',displayName:'施工甲',active:true,canWorkOnSite:true}];
+ // 可建立且自己是施工人員：快速建立＋填寫後建立，說明工程圖等功能要先有施工規劃、子項目可之後再加。
+ let html=c.constructionPlanEntry({...eligible,canCreateConstructionPlan:true});
+ assert.match(html,/data-quick-construction-plan="P">快速建立施工規劃/);assert.match(html,/data-new-construction-plan-for="P">填寫後建立/);
+ assert.match(html,/工程圖、施工規劃清冊、昇位圖／線路都要先建立施工規劃，子項目可以之後再加/);assert.match(html,/承攬內容/);
+ // 自己不在施工人員名單（不能到工地或已停用）：只提供表單。
+ for(const me of [{id:'A',displayName:'施工甲',active:true,canWorkOnSite:false},{id:'A',displayName:'施工甲',active:false,canWorkOnSite:true}]){
+  c.state.siteWorkers=[me];html=c.constructionPlanEntry({...eligible,canCreateConstructionPlan:true});
+  assert.doesNotMatch(html,/data-quick-construction-plan/);assert.match(html,/class="primary" data-new-construction-plan-for="P">新增施工規劃/);assert.match(html,/不在施工人員名單/);
+ }
+ // 沒有建立權限：不顯示按鈕，說明找負責人或管理員。
+ html=c.constructionPlanEntry({...eligible,canCreateConstructionPlan:false});
+ assert.doesNotMatch(html,/<button/);assert.match(html,/沒有此工作內容的施工規劃建立權限，請洽負責人（王主任）或管理員/);
+ // 工程施工但沒有分類：說明要改分類，有工作內容修改權限時提供「修改工作內容」。
+ html=c.constructionPlanEntry({...eligible,constructionCategory:''});
+ assert.match(html,/還沒設定工程施工分類，請先把分類改為「小額採購」或「標案」/);assert.match(html,/data-construction-edit-project="P">修改工作內容/);
+ c.canModule=(_m,action)=>action!=='UPDATE';html=c.constructionPlanEntry({...eligible,constructionCategory:''});
+ assert.doesNotMatch(html,/<button/);assert.match(html,/請洽工作內容負責人或管理員修改/);
+ // 維修類：維持一行說明，不提供建立入口。
+ html=c.constructionPlanEntry({...eligible,rawType:'repair'});
+ assert.match(html,/^<p>尚無施工規劃（施工規劃只適用工作內容類型「工程施工」的小額採購或標案）<\/p>$/);
+});
+test('quick create sends the same plan fields as the form, re-checks the server and refreshes the planning list',async()=>{
+ const c=fixture(),calls=[],toasts=[];let refreshed=0,existing=[];
+ Object.assign(c,{PREVIEW_MODE:false,uid:()=>'new-plan',canConstructionPermission:()=>true,constructionWorkerSelectable:()=>true,showToast:(m,t)=>toasts.push([m,t])});
+ c.state.siteWorkers=[{id:'A',displayName:'施工甲',active:true,canWorkOnSite:true}];
+ c.state.projects=[{id:'P',name:' 楠梓國小監視器工程 ',rawType:'construction',constructionCategory:'small_purchase',canCreateConstructionPlan:true}];
+ c.apiRequest=async request=>{calls.push(request);return request.method==='GET'?{construction_plans:existing}:{};};
+ vm.runInContext('refreshConstructionProgressViews=async()=>{globalThis.__refreshed=(globalThis.__refreshed||0)+1;};refreshConstructionPane=async()=>{globalThis.__pane=(globalThis.__pane||0)+1;};',c);
+ await c.quickCreateConstructionPlan('P');
+ assert.deepEqual(JSON.parse(JSON.stringify(calls)),[{method:'GET',scope:'construction_plans',projectId:'P'},{operation:'save_construction_plan',payload:{id:'new-plan',row_version:null,project_id:'P',construction_date:'2026-11-13',planned_days:null,content:'楠梓國小監視器工程',status:'pending',notes:'',assignee_user_ids:['A'],subcontractor_count:0,items:[],warning_work_days:null,warning_min_progress:null}}]);
+ assert.equal(c.__refreshed,1);assert.equal(toasts[0][1],'施工規劃已建立');assert.match(toasts[0][0],/現在可以使用工程圖、施工規劃清冊與昇位圖／線路/);
+ // 伺服器上已有施工規劃（例如其他人剛建立）：不送出，重新讀取列表。
+ calls.length=0;existing=[{id:'x',project_id:'P'}];
+ await assert.rejects(c.quickCreateConstructionPlan('P'),/已有施工規劃/);assert.equal(calls.length,1);assert.equal(c.__pane,1);
+ // 預覽模式、沒有權限、不在施工人員名單：不送出。
+ calls.length=0;existing=[];
+ c.PREVIEW_MODE=true;await assert.rejects(c.quickCreateConstructionPlan('P'),/預覽/);c.PREVIEW_MODE=false;
+ c.state.projects[0].canCreateConstructionPlan=false;await assert.rejects(c.quickCreateConstructionPlan('P'),/權限/);c.state.projects[0].canCreateConstructionPlan=true;
+ c.constructionWorkerSelectable=()=>false;await assert.rejects(c.quickCreateConstructionPlan('P'),/施工人員名單/);
+ assert.equal(calls.length,0);
+ // 列表與入口的接線：沒有規劃時顯示入口；點擊事件涵蓋三個新按鈕。
+ assert.match(source,/map\(constructionPlanningCard\)\.join\(''\)\|\|constructionPlanEntry\(project\)/);
+ for(const attr of ['data-new-construction-plan-for','data-quick-construction-plan','data-construction-edit-project'])assert.match(source,new RegExp(`closest\\([^)]*\\[${attr}\\]`));
+ assert.match(source,/openConstructionPlans\(target\.dataset\.newConstructionPlanFor\);openModal\("constructionPlanEditModal"\)/);
+});
 const PROJECT='16e2fa0f-55bc-405f-9b24-7b4e33379a3a';
 function viewFixture(href=`https://erp.test/?page=crm&tab=projects`){
  const c=fixture(),opened=[],toasts=[],calls=[];

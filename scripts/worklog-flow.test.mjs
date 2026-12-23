@@ -41,7 +41,7 @@ test('sections keep legacy text and preserve split values independently of statu
 test('construction worker exclusions preserve owner selectors; historical selected IDs survive without appearing as choices',()=>{
  const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
  const ctx=vm.createContext({esc,sortRows:a=>a,state:{siteWorkers:[{id:'a',displayName:'老闆娘',active:true},{id:'b',displayName:'Joyce',active:true},{id:'c',displayName:'正常人員',active:true}]}});
- vm.runInContext(app.split(/\r?\n/).find(x=>x.startsWith('function workerPickerField(')),ctx);
+ for(const name of ['constructionWorkerSelectable','workerPickerField'])vm.runInContext(app.split(/\r?\n/).find(x=>x.startsWith(`function ${name}(`)),ctx);
  assert.doesNotMatch(ctx.workerPickerField([]),/老闆娘|Joyce/);assert.match(ctx.workerPickerField([],{constructionOnly:false}),/老闆娘/);assert.match(ctx.workerPickerField([],{constructionOnly:false}),/Joyce/);
  const html=ctx.workerPickerField(['a','c'],{workLogOnly:true});assert.doesNotMatch(html,/老闆娘|Joyce/);assert.match(html,/type="hidden" name="workerIds" value="a"/);assert.match(html,/已選 1 位/);assert.match(html,/正常人員/);
 });

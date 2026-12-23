@@ -19,6 +19,9 @@
 .construction-monitor-contract { display:flex; flex-wrap:wrap; gap:8px 20px; padding:12px 0; margin:12px 0; border-top:1px solid #d9ddcf; }
 .construction-monitor-card>.construction-plan-fold { border:0; border-top:1px solid #d9ddcf; margin-top:16px; background:transparent; padding:12px 0 0; }
 .construction-monitor-settings { padding:16px; border:1px solid var(--border,#d9ddcf); border-radius:10px; min-width:0; }
+/* 工作內容還沒有施工規劃時的建立入口（construction-plan-ui.js 的 constructionPlanEntry）。 */
+.construction-plan-entry { display:grid; gap:10px; margin-top:12px; padding:14px 16px; border:1px dashed var(--border,#d9ddcf); border-radius:10px; background:var(--surface,#fffefa); min-width:0; }
+.construction-plan-entry p { margin:0; overflow-wrap:anywhere; }
 .construction-monitor-settings h3 { margin-top:0; }
 .construction-monitor-settings input { min-width:0; width:100%; }
 .construction-drawing-heading h3 { margin:0 0 8px; }
