@@ -303,6 +303,8 @@ html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .m
 .roster-item-chips button small { font-size:.78em; color:#58685f; }
 .roster-item-chips [aria-pressed="true"] { background:var(--green-800,#4b6047); color:#fff; border-color:var(--green-800,#4b6047); }
 .roster-item-chips [aria-pressed="true"] small { color:var(--green-100,#e4e9dd); }
+/* 選中的切換按鈕滑過時維持深色底：通用的 .outline 滑過底色優先度較高，會變成白字配淺綠底（觸控裝置點選後會停在滑過狀態）。 */
+:is(.roster-item-chips, .v2-gantt-toolbar, .drawing-overview-filter) .outline[aria-pressed="true"]:not(:disabled):hover { background:var(--green-800,#4b6047); border-color:var(--green-800,#4b6047); }
 .roster-panel { border:1px solid var(--line,#cbd2c5); border-radius:8px; padding:0 12px; margin:8px 0; background:#fbfcf8; }
 .roster-panel > summary { cursor:pointer; padding:.7rem 0; font-weight:700; }
 .roster-editor .span-all, .roster-editor fieldset { grid-column:1/-1; }
