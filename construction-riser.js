@@ -29,11 +29,20 @@ let riserColorMode='node',riserExportKeys=null,riserLinkSort={key:'cable_no',dir
 // SVG／PNG 下載（以正確的檔案類型）；Excel 沿用共用匯出。
 function riserDownload(blob,name){const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
 function cableColor(type){return CABLE_COLORS[type]||'#5b6b74';}
+// 影像接收器是分配器延伸到現場的一端（一台接一台顯示設備），沿用所接分配器的顏色：同一套影音設備同色，也不佔用 8 色。
+// 回傳 Map（接收器識別碼 → 分配器設備）。
+function riserColorOwners(devices,links){
+  const role=id=>equipmentAvRole(devices.get(id)?.type),owners=new Map();
+  for(const l of links||[])if(role(l.from_equipment_id)==='receiver'&&role(l.to_equipment_id)==='splitter'&&!owners.has(l.from_equipment_id))owners.set(l.from_equipment_id,devices.get(l.to_equipment_id));
+  return owners;
+}
 // 交換器（線路上游節點）→ 顏色。
-function riserNodeColors(devices,links){
-  const targets=[...new Set((links||[]).map(l=>l.to_equipment_id))].map(id=>devices.get(id)).filter(Boolean)
+function riserNodeColors(devices,links,owners=riserColorOwners(devices,links)){
+  const targets=[...new Set((links||[]).map(l=>l.to_equipment_id))].filter(id=>!owners.has(id)).map(id=>devices.get(id)).filter(Boolean)
     .sort((a,b)=>(a.buildingLabel===UNKNOWN_BUILDING)-(b.buildingLabel===UNKNOWN_BUILDING)||naturalCompare(a.buildingLabel,b.buildingLabel)||floorRank(b.floorLabel)-floorRank(a.floorLabel)||naturalCompare(a.code,b.code));
-  return new Map(targets.map((d,i)=>[d.id,RISER_NODE_COLORS[i%RISER_NODE_COLORS.length]]));
+  const colors=new Map(targets.map((d,i)=>[d.id,RISER_NODE_COLORS[i%RISER_NODE_COLORS.length]]));
+  for(const [id,owner] of owners)colors.set(id,colors.get(owner.id));
+  return colors;
 }
 // 自然排序：CAM2 在 CAM10 之前。
 function naturalCompare(a,b){return String(a).localeCompare(String(b),'zh-Hant',{numeric:true,sensitivity:'base'});}
@@ -69,9 +78,12 @@ function riserNodeIds(devices,links){
 // 依建築物自動配線：配線目的地與所屬系統只存在線路（construction_cable_links），清冊與昇位圖讀寫同一筆線路，不另存一份。
 // 終端設備只自動接到「同建築物、角色相符」的節點（攝影機等網路設備→交換器、喇叭→擴大機／廣播主機、讀卡機→門禁控制器或交換器），
 // 同樓層優先；只有一台候選時自動帶入，多台時由使用者選擇，不由系統猜。機櫃、機房、錄影主機不作為終端設備的自動目的地。
-const RISER_SYSTEM_NAMES={monitoring:'監視系統',audio:'廣播系統',network:'網路系統',ap:'網路系統',access:'門禁系統',phone:'電話系統',emergency:'緊急求救系統',barrier:'柵欄機系統'};
+// 影音設備不接網路交換器（RJ-45 是影像延長用，不是網路）：接收器→分配器、螢幕與投影機→尚未接顯示設備的接收器（同建築物沒有接收器才接分配器）；
+// 一台接收器接一台顯示設備，對應關係由使用者選擇。筆電等影像來源在分配器的上游（線路起點為分配器），不自動配線。
+const RISER_SYSTEM_NAMES={monitoring:'監視系統',audio:'廣播系統',network:'網路系統',ap:'網路系統',access:'門禁系統',phone:'電話系統',emergency:'緊急求救系統',barrier:'柵欄機系統',av:'影音系統'};
 function riserNodeRole(type){
-  const t=String(type||'');
+  const t=String(type||''),av=equipmentAvRole(t);
+  if(av)return 'av-'+av;
   if(/(擴大機|擴音)/.test(t))return 'amplifier';
   if(/廣播/.test(t))return 'audio';
   if(/門禁控制/.test(t))return 'access';
@@ -79,34 +91,50 @@ function riserNodeRole(type){
   return '';
 }
 // 喇叭先接擴大機，同建築物沒有擴大機才接廣播主機；讀卡機先接門禁控制器，沒有才接交換器。
-function riserTerminalRoles(type){const key=equipmentIconKey(type);return key==='audio'?['amplifier','audio']:key==='access'?['access','switch']:['switch'];}
+function riserTerminalRoles(type){
+  const av=equipmentAvRole(type);if(av)return av==='receiver'?['av-splitter']:av==='display'?['av-receiver','av-splitter']:[];
+  const key=equipmentIconKey(type);return key==='audio'?['amplifier','audio']:key==='access'?['access','switch']:['switch'];
+}
 const riserBuildingKey=value=>String(value||'').normalize('NFKC').replace(/\s+/g,'').toLowerCase();
-function riserWiringCandidates(device,devices,nodeIds){
+function riserWiringCandidates(device,devices,nodeIds,links=[]){
   const key=riserBuildingKey(device.building);if(!key)return {reason:'building',candidates:[]};
   const nodes=[...nodeIds].map(id=>devices.get(id)).filter(n=>n&&n.id!==device.id&&riserBuildingKey(n.building)===key);
+  // 已接其他顯示設備的接收器不再列為候選。
+  const taken=new Set((links||[]).filter(l=>l.from_equipment_id!==device.id&&equipmentAvRole(devices.get(l.from_equipment_id)?.type)==='display').map(l=>l.to_equipment_id));
   for(const role of riserTerminalRoles(device.type)){
-    const fit=nodes.filter(n=>riserNodeRole(n.type)===role);if(!fit.length)continue;
+    let fit=nodes.filter(n=>riserNodeRole(n.type)===role);if(!fit.length)continue;
+    if(role==='av-receiver'){fit=fit.filter(n=>!taken.has(n.id));if(!fit.length)break;}
     const floor=device.floorLabel&&device.floorLabel!==UNKNOWN_FLOOR?fit.filter(n=>n.floorLabel===device.floorLabel):[];
-    return {reason:'',candidates:(floor.length?floor:fit).sort((a,b)=>naturalCompare(a.code,b.code))};
+    return {reason:'',ask:role==='av-receiver',candidates:(floor.length?floor:fit).sort((a,b)=>naturalCompare(a.code,b.code))};
   }
   return {reason:'node',candidates:[]};
 }
 // 所屬系統：先沿用本案同類設備線路最常用的名稱（例如現有的「監視系統」），沒有才依設備類型帶入。
+const riserSystemKey=type=>{const key=equipmentIconKey(type);return equipmentAvRole(type)&&key!=='monitoring'?'av':key;};
 function riserSuggestSystem(device,links,devices){
-  const key=equipmentIconKey(device.type);if(!key)return '';
+  const key=riserSystemKey(device.type);if(!key)return '';
   const counts=new Map();
-  for(const l of links||[]){const from=devices.get(l.from_equipment_id);if(l.system&&from&&from.id!==device.id&&equipmentIconKey(from.type)===key)counts.set(l.system,(counts.get(l.system)||0)+1);}
+  for(const l of links||[]){const from=devices.get(l.from_equipment_id);if(l.system&&from&&from.id!==device.id&&riserSystemKey(from.type)===key)counts.set(l.system,(counts.get(l.system)||0)+1);}
   return [...counts].sort((a,b)=>b[1]-a[1])[0]?.[0]||RISER_SYSTEM_NAMES[key]||'';
 }
-// 尚未配線的設備（非節點、沒有任何線路）分成：可自動建立（一台候選）、需選擇（多台候選）、缺建築物、同建築物沒有適合的節點。
+// 尚未配線的設備（非節點、沒有任何線路）分成：可自動建立（一台候選）、需選擇（多台候選，或顯示設備選接收器）、缺建築物、同建築物沒有適合的節點、影像來源（source，需手動）。
+// 影像接收器是配線節點，但本身仍要接到分配器：還沒有上聯時列出。
 function riserAutoWiringPlan(devices,links){
-  const nodeIds=riserNodeIds(devices,links),touched=new Set((links||[]).flatMap(l=>[l.from_equipment_id,l.to_equipment_id])),out={auto:[],choose:[],building:[],node:[]};
+  const nodeIds=riserNodeIds(devices,links),touched=new Set((links||[]).flatMap(l=>[l.from_equipment_id,l.to_equipment_id])),out={auto:[],choose:[],building:[],node:[],source:[]},av=id=>equipmentAvRole(devices.get(id)?.type);
   for(const d of [...devices.values()].sort((a,b)=>naturalCompare(a.code,b.code))){
-    if(nodeIds.has(d.id)||touched.has(d.id))continue;
-    const {reason,candidates}=riserWiringCandidates(d,devices,nodeIds),row={device:d,candidates,system:riserSuggestSystem(d,links,devices)};
-    if(reason)out[reason].push(row);else (candidates.length===1?out.auto:out.choose).push(row);
+    if(av(d.id)==='receiver'?(links||[]).some(l=>l.from_equipment_id===d.id||l.to_equipment_id===d.id&&av(l.from_equipment_id)==='splitter'):nodeIds.has(d.id)||touched.has(d.id))continue;
+    const system=riserSuggestSystem(d,links,devices);
+    if(av(d.id)==='source'){out.source.push({device:d,candidates:[],system,auto:false});continue;}
+    const {reason,candidates,ask}=riserWiringCandidates(d,devices,nodeIds,links),row={device:d,candidates,system,auto:candidates.length===1&&!ask};
+    if(reason)out[reason].push(row);else (row.auto?out.auto:out.choose).push(row);
   }
   return out;
+}
+// 一次建立多條線路時，同一台影像接收器被選了兩次以上：回傳接收器編號（沒有時為空白）。
+function riserReceiverTwice(targets,devices){
+  const seen=new Set();
+  for(const id of targets){const d=devices.get(id);if(equipmentAvRole(d?.type)!=='receiver')continue;if(seen.has(id))return d.code;seen.add(id);}
+  return '';
 }
 // 新線路：線材、規格、連接埠與長度留待昇位圖設定（標示待設定）；子項目與狀態依清冊與設備進度。
 function riserNewLink(deviceId,targetId,system,plans,devices){
@@ -531,8 +559,8 @@ function riserCleanOverrides(overrides){
 // 昇位圖版面：回傳節點、群組、線路的座標與正交折線。filters：building、floor、system；expanded：展開的群組鍵；overrides：手動位移。
 // 線路顏色與標籤：colorMode 為 node 時依連接的交換器（上游節點）上色並在標籤前標示交換器編號，cable 時依線材類型。
 function riserEdgeStyle(devices,links,colorMode){
-  const colors=riserNodeColors(devices,links),byNode=colorMode!=='cable';
-  return {colors,byNode,color:(cable,target)=>byNode?colors.get(target)||'#5b6b74':cableColor(cable),
+  const owners=riserColorOwners(devices,links),colors=riserNodeColors(devices,links,owners),byNode=colorMode!=='cable';
+  return {colors,owners,byNode,color:(cable,target)=>byNode?colors.get(target)||'#5b6b74':cableColor(cable),
     label:(list,target)=>byNode?`→${devices.get(target)?.code||''} ${riserCableLabel(list)}`:riserCableLabel(list)};
 }
 function riserLayout(devices,links,{building='',floor='',system='',expanded=new Set(),overrides={},colorMode='node'}={}){
@@ -636,7 +664,7 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
   }
   riserApplyEdgeOverrides(edges,boxes,overrides);
   const [width,height]=riserBounds(boxes,Math.max(1,buildings.length)*COL+60,y+120,edges);
-  return {kind:'riser',width,height,buildings,bands,boxes,edges,groups,nodes,unlinked,links:visibleLinks,TOP,COL,colorMode:style.byNode?'node':'cable',nodeColors:style.colors};
+  return {kind:'riser',width,height,buildings,bands,boxes,edges,groups,nodes,unlinked,links:visibleLinks,TOP,COL,colorMode:style.byNode?'node':'cable',nodeColors:style.colors,colorOwners:style.owners};
 }
 // 系統拓樸：依線路上下游分層（無上游的節點為核心層），終端設備群組排在所連節點下方；線路兩端標示連接埠。
 function riserTopology(devices,links,{system='',expanded=new Set(),overrides={},colorMode='node'}={}){
@@ -723,7 +751,7 @@ function riserTopology(devices,links,{system='',expanded=new Set(),overrides={},
   }
   riserApplyEdgeOverrides(edges,boxes,overrides,'topo:');
   const [width,height]=riserBounds(boxes,Math.max(1,next)*SLOT+LEFT+60,y+120,edges);
-  return {kind:'topology',width,height,buildings:[],bands,boxes,edges,groups,nodes,unlinked:new Map(unlinked.length?[['topology',unlinked]]:[]),links:visibleLinks,TOP,COL:SLOT,colorMode:style.byNode?'node':'cable',nodeColors:style.colors};
+  return {kind:'topology',width,height,buildings:[],bands,boxes,edges,groups,nodes,unlinked:new Map(unlinked.length?[['topology',unlinked]]:[]),links:visibleLinks,TOP,COL:SLOT,colorMode:style.byNode?'node':'cable',nodeColors:style.colors,colorOwners:style.owners};
 }
 // 上游／下游：線路方向為「終端 → 節點 → 上層節點」，to 為上游。
 function riserRelated(links,id){
@@ -736,6 +764,47 @@ const riserNumber=value=>value===null||value===undefined||value===''?null:Number
 const riserFormat=value=>Number(value).toLocaleString('zh-TW',{maximumFractionDigits:2});
 // 工程檢核（依資料可判定的項目；資料不足時標示「無法判定」或「待確認」，不視為已確認的設計）。
 // specs：Map(設備識別碼 → 規格)。PoE 以交換器直接連接、非光纖與電源線的終端設備耗電合計；機櫃以安裝於該機櫃的設備高度合計。
+// 影音延長設備的傳輸距離（公尺），依原廠公布的規格；沒有列出的型號標示「無法判定」，不套用其他型號的距離。
+// ATEN VS1828KIT（VS1828T 分配器＋VE1821R 接收器）：產品規格頁，2026-12-23 查核。uhd 為 4K、fhd 為 1080p；hdmi 為設備端 HDMI 線的最長距離。
+const RISER_AV_MODELS=[{name:'ATEN VS1828KIT',pattern:/VS1828|VE1821/i,hdmi:3,cat5e:{uhd:30,fhd:35},cat6:{uhd:40,fhd:50}}];
+function riserAvModel(device){const text=[device?.model,device?.name,device?.type].join(' ');return RISER_AV_MODELS.find(m=>m.pattern.test(text))||null;}
+// 影音線路檢核：接到網路交換器、線路方向、接收器重複、傳輸距離。沒有影音設備的案場不產生任何項目。
+// measured：已依型號檢查距離的網路線（不再套用網路佈線的 90 公尺）。
+function riserAvChecks(devices,links){
+  const out=[],measured=new Set(),device=id=>devices.get(id),role=id=>equipmentAvRole(device(id)?.type),code=id=>device(id)?.code||'?',ends=l=>[l.from_equipment_id,l.to_equipment_id];
+  const model=l=>riserAvModel(device(l.from_equipment_id))||riserAvModel(device(l.to_equipment_id)),extender=id=>['splitter','receiver'].includes(role(id))||Boolean(riserAvModel(device(id)));
+  const name=l=>l.cable_no||`${code(l.from_equipment_id)}→${code(l.to_equipment_id)}`,list=items=>`${items.slice(0,10).join('、')}${items.length>10?' 等':''}`;
+  const own=(links||[]).filter(l=>ends(l).some(extender)),isSwitch=l=>ends(l).some(id=>riserNodeRole(device(id)?.type)==='switch')&&['','網路線'].includes(l.cable_type||'');
+  // 影音設備接到網路交換器。
+  const switched=own.filter(isSwitch),wrong=switched.filter(model),ask=switched.filter(l=>!model(l));
+  if(wrong.length)out.push({level:'warn',title:'影音設備接到網路交換器',detail:`${list(wrong.map(name))}：${model(wrong[0]).name} 的 RJ-45 埠是分配器與接收器直接對接用，不是網路埠，請改接分配器或接收器。`});
+  if(ask.length)out.push({level:'pending',title:'影音設備接到網路交換器（待確認）',detail:`${list(ask.map(name))}：多數 HDMI 延長設備的 RJ-45 不是網路埠，只有網路型（AV over IP）可接交換器，請確認型號。`});
+  // 線路方向：起點為下游、終點為上游（來源 → 分配器 → 接收器 → 顯示設備，越靠近來源越上游）。
+  const rank={source:0,splitter:1,receiver:2,display:3},reversed=(links||[]).filter(l=>rank[role(l.from_equipment_id)]<rank[role(l.to_equipment_id)]);
+  if(reversed.length)out.push({level:'pending',title:'影音線路的起點與終點相反（待確認）',detail:`${list(reversed.map(l=>`${code(l.from_equipment_id)}→${code(l.to_equipment_id)}`))}：起點請填下游、終點填上游（例如 分配器→筆電、接收器→分配器、螢幕→接收器），系統拓樸才會由筆電往下分層。`});
+  // 同一台接收器接了多台顯示設備。
+  const shown=new Map();for(const l of links||[])if(role(l.from_equipment_id)==='display'&&role(l.to_equipment_id)==='receiver')shown.set(l.to_equipment_id,(shown.get(l.to_equipment_id)||0)+1);
+  const twice=[...shown].filter(([,n])=>n>1).map(([id,n])=>`${code(id)} ${n} 台`).sort(naturalCompare);
+  if(twice.length)out.push({level:'pending',title:'影像接收器接了多台顯示設備（待確認）',detail:`${list(twice)}：接收器一般只有 1 個 HDMI 輸出，請確認配線。`});
+  // 傳輸距離。
+  const text=spec=>/5e/i.test(spec)?'cat5e':/cat\.?\s*-?\s*[678]|2L-?2910/i.test(spec)?'cat6':'',meters=l=>Number(l.actual_length)||0,label=l=>`${name(l)} ${riserFormat(meters(l))} 公尺`;
+  const copper=own.filter(l=>l.cable_type==='網路線'&&!isSwitch(l)),far=[],only1080=[],blank=[],unknown=new Set();let good=0;
+  for(const l of copper){
+    const m=model(l);if(!m){for(const id of ends(l))if(extender(id))unknown.add(code(id));continue;}
+    measured.add(l);if(!meters(l)){blank.push(l);continue;}
+    const reach=m[text(l.cable_spec||'')||'cat5e'];
+    if(meters(l)>reach.fhd)far.push(l);else if(meters(l)>reach.uhd)only1080.push(l);else good++;
+  }
+  const limits=items=>[...new Set(items.map(model))].map(m=>`${m.name} 用 CAT.6 最遠 4K ${m.cat6.uhd}、1080p ${m.cat6.fhd} 公尺，用 CAT.5e 最遠 4K ${m.cat5e.uhd}、1080p ${m.cat5e.fhd} 公尺`).join('；')+(items.some(l=>!text(l.cable_spec||''))?'（線材規格待設定的線路以 CAT.5e 計算）':'');
+  if(far.length)out.push({level:'warn',title:'影音線路超過最遠距離',detail:`${list(far.map(label))}：${limits(far)}，請縮短線路或改用其他延長設備。`});
+  if(only1080.length)out.push({level:'pending',title:'影音線路超過 4K 距離（待確認）',detail:`${list(only1080.map(label))}：只能傳 1080p；${limits(only1080)}。`});
+  if(blank.length)out.push({level:'pending',title:'影音線路未填實際長度',detail:`${blank.length} 條：${list(blank.map(name))}，無法檢查傳輸距離；${limits(blank)}。`});
+  if(unknown.size)out.push({level:'unknown',title:'影音傳輸距離',detail:`無法判定：${list([...unknown].sort(naturalCompare))} 的型號沒有內建距離，請在清冊填寫設備型號或依原廠規格確認。`});
+  const hdmi=own.filter(l=>l.cable_type!=='網路線'&&/hdmi/i.test(l.cable_spec||'')&&model(l)&&meters(l)>model(l).hdmi);
+  if(hdmi.length)out.push({level:'warn',title:'HDMI 線超過最遠距離',detail:`${list(hdmi.map(label))}：${model(hdmi[0]).name} 的 HDMI 埠到設備最長 ${model(hdmi[0]).hdmi} 公尺。`});
+  if(good&&!far.length&&!only1080.length&&!blank.length&&!unknown.size)out.push({level:'ok',title:'影音傳輸距離',detail:`${good} 條線路都在 4K 傳輸距離內。`});
+  return {items:out,measured};
+}
 function riserChecks(devices,links,specs=new Map()){
   const out=[],nodes=riserNodeIds(devices,links),linked=new Set(links.flatMap(l=>[l.from_equipment_id,l.to_equipment_id])),spec=id=>specs.get(id)||{},code=id=>devices.get(id)?.code||'?';
   const loose=[...devices.values()].filter(d=>!nodes.has(d.id)&&!linked.has(d.id)).map(d=>d.code).sort(naturalCompare);
@@ -748,7 +817,8 @@ function riserChecks(devices,links,specs=new Map()){
   const numbers=new Map();for(const l of links)if(l.cable_no){const key=String(l.cable_no).toLowerCase();numbers.set(key,[...(numbers.get(key)||[]),l]);}
   const sameNo=[...numbers.values()].filter(v=>v.length>1).map(v=>v[0].cable_no);
   if(sameNo.length)out.push({level:'warn',title:'線路編號重複',detail:`${sameNo.slice(0,10).join('、')}${sameNo.length>10?' 等':''}：請修改或清除自訂的線路編號（清除後依施工規劃清冊的設備編號）。`});
-  const far=links.filter(l=>l.cable_type==='網路線'&&Number(l.actual_length)>90);
+  const av=riserAvChecks(devices,links);out.push(...av.items);
+  const far=links.filter(l=>l.cable_type==='網路線'&&Number(l.actual_length)>90&&!av.measured.has(l));
   if(far.length)out.push({level:'warn',title:'網路線長度超過 90 公尺（待確認）',detail:`${far.map(l=>l.cable_no||devices.get(l.from_equipment_id)?.code).join('、')}：銅纜水平佈線永久鏈路一般以 90 公尺為上限（TIA-568／ISO/IEC 11801），請確認設計或改用光纖。`});
   const cross=links.filter(l=>devices.get(l.from_equipment_id)?.buildingLabel!==devices.get(l.to_equipment_id)?.buildingLabel);
   if(cross.length)out.push({level:'pending',title:'跨建築物線路（待確認）',detail:`${cross.length} 條，請確認骨幹路徑、引進管路與線材等級。`});
@@ -833,7 +903,8 @@ function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,relat
   const byNode=layout.colorMode==='node',nodeColor=id=>byNode?layout.nodeColors?.get(id)||'':'';
   // 圖例：依交換器時列出圖面線路連接的交換器（顏色＋編號，寬度不足時換行），依線材時列出線材類型；最後為未施工（虛線）。
   const legendTypes=[...new Set(edges.map(e=>e.links[0]?.cable_type||''))].filter(Boolean);
-  const legendItems=[...(byNode?[...new Map(edges.map(e=>[e.to,boxes.get(e.to)?.device?.code||''])).entries()].filter(([id,text])=>text&&nodeColor(id)).sort((a,b)=>naturalCompare(a[1],b[1])).map(([id,text])=>({color:nodeColor(id),text}))
+  const legendNode=id=>{const owner=layout.colorOwners?.get(id);return owner?[owner.id,owner.code]:[id,boxes.get(id)?.device?.code||''];};
+  const legendItems=[...(byNode?[...new Map(edges.map(e=>legendNode(e.to))).entries()].filter(([id,text])=>text&&nodeColor(id)).sort((a,b)=>naturalCompare(a[1],b[1])).map(([id,text])=>({color:nodeColor(id),text}))
     :(legendTypes.length?legendTypes:['網路線','光纖']).map(t=>({color:cableColor(t),text:t}))),{color:'#5b6b74',text:'未施工（虛線）',dash:true}];
   const itemWidth=item=>Math.max(110,56+riserTextWidth(item.text,12)),rowWidth=legendItems.reduce((n,item)=>n+itemWidth(item),0);
   const width=Math.max(layout.width,48+riserTextWidth(headline,20),48+riserTextWidth(summary,13),48+456+riserTextWidth('尚未指定配線目的地',12),byNode?0:48+rowWidth);
@@ -845,12 +916,14 @@ function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,relat
     `<text x="24" y="30" font-size="20" font-weight="700" fill="#303b34">${esc(headline)}</text>`,
     `<text x="24" y="52" fill="#66715b">${esc(summary)}</text>`];
   buildings.forEach((b,i)=>parts.push(`<text x="${i*COL+90}" y="${layout.TOP-8}" font-weight="700" fill="#4b6047">${esc(b)}</text>`));
-  for(const band of bands)parts.push(`<rect x="0" y="${band.y}" width="${width}" height="${band.h}" fill="${bands.indexOf(band)%2?'#f7f6ef':'#fbfaf5'}"/><line x1="0" x2="${width}" y1="${band.y+band.h}" y2="${band.y+band.h}" stroke="#c8ccbc" stroke-dasharray="6 5"/><text x="14" y="${band.y+30}" font-size="22" font-weight="700" fill="#303b34">${esc(band.floor)}</text>`);
+  for(const band of bands)parts.push(`<rect x="0" y="${band.y}" width="${width}" height="${band.h}" fill="${bands.indexOf(band)%2?'#f7f6ef':'#fbfaf5'}"/><line x1="0" x2="${width}" y1="${band.y+band.h}" y2="${band.y+band.h}" stroke="#c8ccbc" stroke-dasharray="6 5"/>`);
   for(const e of edges){
     // 線材標籤放在各線路指定的空隙（labelAt：昇位圖在方框旁、系統拓樸在下游方框上方），沒有指定時放在線路中段。
     const op=dim(e.from)&&dim(e.to)?0.18:1,pts=e.points.map(p=>p.join(',')).join(' '),[mx,my]=e.points[Math.max(0,Math.ceil(e.points.length/2)-1)]||e.points[0],[lx,ly]=e.labelAt||[mx+6,my-6];
     parts.push(`<g data-riser-edge="${esc(e.id)}" opacity="${op}"><polyline points="${pts}" fill="none" stroke="transparent" stroke-width="14"/>${e.id===selectedEdge?`<polyline points="${pts}" fill="none" stroke="#c76b12" stroke-opacity="0.35" stroke-width="10" stroke-linejoin="round"/>`:''}<polyline points="${pts}" fill="none" stroke="${e.color}" stroke-width="${e.kind==='trunk'?3.5:2.5}" ${e.status==='pending'?'stroke-dasharray="7 5"':''}/><text x="${lx}" y="${ly}" font-size="11" fill="${byNode?'#303b34':e.color}">${esc(e.label)}</text>${(e.ports||[]).map(p=>`<text x="${p.x}" y="${p.y}" font-size="10" fill="#4f5a49"${p.anchor?` text-anchor="${p.anchor}"`:''}>${esc(p.text)}</text>`).join('')}</g>`);
   }
+  // 樓層（層級）標示畫在線路之上並襯底色：左側骨幹線路多時仍看得到樓層；不攔截點選，線路照常可選取。
+  bands.forEach((band,i)=>parts.push(`<g pointer-events="none"><rect x="10" y="${band.y+8}" width="${riserTextWidth(band.floor,22,true)+8}" height="29" fill="${i%2?'#f7f6ef':'#fbfaf5'}"/><text x="14" y="${band.y+30}" font-size="22" font-weight="700" fill="#303b34">${esc(band.floor)}</text></g>`));
   for(const box of boxes.values()){
     const op=box.kind==='group'?(box.group.devices.every(d=>dim(d.id))?0.25:1):box.kind==='node'&&dim(box.id)?0.25:1;
     // 方框文字依 riserBoxContent 換行（方框已依行數加高、寬度依最長的一行）。
@@ -1086,7 +1159,8 @@ async function openConstructionRiser(projectId,{onClose}={}){
         <label class="construction-item-check span-all"><input type="checkbox" name="skip_linked" checked>略過已有線路的設備（交換器等節點為已有上聯）</label>
         <output class="span-all" data-batch-count></output><div class="construction-plan-actions span-all"><button class="primary">建立線路</button></div></form>
         <p class="form-sync-hint">例如：類型「網路攝影機」、樓層 2F、編號 CAM10～CAM20，目的地 SW-02、網路線 CAT.6，會建立 11 條線路。線路編號依施工規劃清冊的設備編號（CAM10～CAM20），不需輸入；未填的規格、長度與連接埠會標示「待設定」，不會自動產生。施工子項目與施工狀態依施工規劃清冊與設備施工進度自動同步。已在施工規劃清冊填寫建築物的設備，也可在清冊用「依建築物自動配線」一次建立。</p>
-        <p class="form-sync-hint">交換器之間也可批次設定：設備類型選「PoE 交換器」等節點類型，例如編號 SW02～SW04、目的地 CORE-SW01、線材光纖，會建立 3 條上聯線路（系統拓樸依上聯分層）；目的地在其下游的交換器會略過，避免形成迴圈。「全部類型」只包含攝影機等終端設備。</p></details>
+        <p class="form-sync-hint">交換器之間也可批次設定：設備類型選「PoE 交換器」等節點類型，例如編號 SW02～SW04、目的地 CORE-SW01、線材光纖，會建立 3 條上聯線路（系統拓樸依上聯分層）；目的地在其下游的交換器會略過，避免形成迴圈。「全部類型」只包含攝影機等終端設備。</p>
+        <p class="form-sync-hint">影音設備（例如 VS1828KIT）：起點填下游、終點填上游，依序為 分配器→筆電、接收器→分配器、螢幕或投影機→接收器；分配器到接收器的 RJ-45 是影像線路，不接網路交換器。</p></details>
       <details class="roster-panel" ${l?'open':''}><summary>${l?'修改線路':'新增單條線路（例如樓層交換器至核心交換器）'}</summary><form class="roster-editor" data-link-form="single">
         <label>起點設備<select name="from_equipment_id" required>${deviceOptions(l?.from_equipment_id||'')}</select></label><label>起點連接埠<input name="from_port" maxlength="80" value="${esc(l?.from_port||'')}"></label>
         <label>終點設備<select name="to_equipment_id" required>${deviceOptions(l?.to_equipment_id||'')}</select></label><label>終點連接埠<input name="to_port" maxlength="80" value="${esc(l?.to_port||'')}"></label>

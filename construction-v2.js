@@ -4,8 +4,8 @@
 /* ---------- 設備圖示：沿用案場承攬系統的承攬項目圖示（透明背景版本） ---------- */
 const EQUIPMENT_ICON_KEYS=['monitoring','audio','phone','network','barrier','emergency','access','rack','ap','fiber','box'];
 // 配線節點（機房、配線架、機櫃、弱電箱、交換器、控制主機）與終端設備共用同一份清冊與圖示資源。
-const WIRING_NODE_TYPES=['主機房','電信室','弱電機房','MDF 主配線架','IDF 中間配線架','網路機櫃','壁掛式機櫃','弱電箱','接線箱','光纖收容箱','光纖配線架','網路配線架','網路交換器','PoE 交換器','門禁控制器','廣播控制主機','錄影主機'];
-const EQUIPMENT_TYPE_SUGGESTIONS=['監視攝影機','廣播喇叭','門禁讀卡機','網路設備','對講設備','電話','柵欄機','緊急求救按鈕','無線基地台',...WIRING_NODE_TYPES];
+const WIRING_NODE_TYPES=['主機房','電信室','弱電機房','MDF 主配線架','IDF 中間配線架','網路機櫃','壁掛式機櫃','弱電箱','接線箱','光纖收容箱','光纖配線架','網路配線架','網路交換器','PoE 交換器','門禁控制器','廣播控制主機','錄影主機','影像分配器','影像接收器'];
+const EQUIPMENT_TYPE_SUGGESTIONS=['監視攝影機','廣播喇叭','門禁讀卡機','網路設備','對講設備','電話','柵欄機','緊急求救按鈕','無線基地台','筆記型電腦','螢幕','投影機',...WIRING_NODE_TYPES];
 // 與案場系統 serviceNavigationIcon 相同的判斷順序，另加入常見設備類型關鍵字；配線節點（機櫃、光纖、弱電箱、AP）優先判斷，
 // 避免「網路機櫃」「光纖配線架」被歸為一般網路設備。案場承攬系統以同一份 /assets/equipment-icons 圖示顯示（不另存圖檔）。
 function equipmentIconKey(text){
@@ -31,6 +31,13 @@ function equipmentIconUrl(key){return key?`/assets/equipment-icons/${key}.${EQUI
 // 只影響畫面上的設備圖示；承攬項目判斷、同步與昇位圖機櫃判斷仍用上方 equipmentIconKey 的分類，不受影響。
 // 依序比對，較具體的類型在前（例如「閃光喇叭」先於「喇叭」、「PoE 交換器」先於「交換器」、「壁掛式機櫃」先於「機櫃」）。
 const EQUIPMENT_TYPE_ICON_RULES=[
+  // 影音設備放在最前面：「HDMI switch」是影像切換器，不是網路交換器；「閉路電視」仍是攝影機。
+  ['camera',/閉路電視/],
+  ['av-splitter',/(影像|影音|視訊).*(分配|切換|矩陣)|(hdmi|displayport|\bdvi\b|\bvga\b).*(分配|切換|矩陣|splitter|matrix|switch)/],
+  ['av-receiver',/(影像|影音|視訊|hdmi).*(接收|延長|receiver|extender)/],
+  ['projector',/(投影機|projector)/],
+  ['laptop',/(筆記型電腦|筆電|notebook|laptop)/],
+  ['display',/(螢幕|顯示器|顯示幕|電視|display(?!port))/],
   ['strobe-speaker',/(閃光喇叭|閃光揚聲|strobe)/],
   ['amplifier',/(擴大機|擴音機|功放|amplifier|\bamp\b)/],
   ['broadcast-controller',/(廣播.*(主機|控制)|broadcast.*(host|controller)|廣播盤)/],
@@ -68,10 +75,13 @@ function equipmentTypeIconKey(text){
   for(const [key,pattern] of EQUIPMENT_TYPE_ICON_RULES)if(pattern.test(value))return key;
   return EQUIPMENT_CATEGORY_TYPE_ICON[equipmentIconKey(value)]||'';
 }
+// 影音設備在訊號路徑上的角色：來源（筆電）→ 分配器 → 接收器 → 顯示設備（螢幕、投影機）；不是影音設備時為空白。
+const EQUIPMENT_AV_ROLES={laptop:'source','av-splitter':'splitter','av-receiver':'receiver',display:'display',projector:'display'};
+function equipmentAvRole(type){return EQUIPMENT_AV_ROLES[equipmentTypeIconKey(type)]||'';}
 function equipmentTypeIconUrl(key){return `/assets/equipment-icons/types/${key||'default'}.svg`;}
 function equipmentDeviceIconUrl(type){return equipmentTypeIconUrl(equipmentTypeIconKey(type));}
-// 配線節點：機房、配線架、機櫃、弱電箱、交換器、控制器與主機（昇位圖中作為線路匯集點）。
-function isWiringNodeType(type){return /(機房|電信室|配線架|機櫃|rack|\bmdf\b|\bidf\b|弱電箱|接線箱|收容箱|交換器|switch|集線器|控制器|控制主機|錄影主機|\bnvr\b|主機|擴大機)/i.test(String(type||''));}
+// 配線節點：機房、配線架、機櫃、弱電箱、交換器、控制器與主機，以及影像分配器與接收器（昇位圖中作為線路匯集點）。
+function isWiringNodeType(type){return /(機房|電信室|配線架|機櫃|rack|\bmdf\b|\bidf\b|弱電箱|接線箱|收容箱|交換器|switch|集線器|控制器|控制主機|錄影主機|\bnvr\b|主機|擴大機)/i.test(String(type||''))||['splitter','receiver'].includes(equipmentAvRole(type));}
 // 所屬樓層：優先使用清冊的「所屬樓層」，否則由設置區域辨識（例如「2F 走廊」「B1F」「RF」「屋頂」）。
 function equipmentFloor(point){
   const explicit=String(point?.floor||'').trim();if(explicit)return explicit.toUpperCase();
