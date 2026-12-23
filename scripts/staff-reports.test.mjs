@@ -144,6 +144,74 @@ test('front end: 工作管理 tab, dashboard entry, assignment reply button, per
  assert.match(auditUi,/"create_staff_report":"送出員工回報"/);
 });
 
+// 以最小的 DOM 替身執行 staff-reports.js，檢查管理者首頁的「員工回報」區塊。
+class FakeElement{
+ constructor(){this.hidden=false;this.innerHTML='';this.textContent='';this.value='';this.dataset={};this.open=false;this.listeners={};this.cache=new Map();
+  const classes=new Set();this.classList={add:c=>classes.add(c),remove:c=>classes.delete(c),contains:c=>classes.has(c),toggle:(c,force)=>{const on=force===undefined?!classes.has(c):force;if(on)classes.add(c);else classes.delete(c);return on;}};
+  this.elements={namedItem:()=>new FakeElement()};}
+ addEventListener(type,fn){(this.listeners[type]??=[]).push(fn);}
+ querySelector(selector){if(!this.cache.has(selector))this.cache.set(selector,new FakeElement());return this.cache.get(selector);}
+ querySelectorAll(){return [];}
+ replaceChildren(){this.innerHTML='';}
+ setAttribute(){}close(){this.open=false;}showModal(){this.open=true;}closest(){return null;}focus(){}reset(){}
+}
+function staffReportsPage({manage=true,page='dashboard',reports=[],summary}={}){
+ const elements=new Map(),byId=id=>{if(!elements.has(id))elements.set(id,new FakeElement());return elements.get(id);};
+ const requests=[],documentListeners={};let resolveLoad;const plain=()=>JSON.parse(JSON.stringify(requests));
+ const permissions={create:true,manage,stock:manage};
+ const context=vm.createContext({
+  state:{currentUser:{id:'me'},dashboard:{staff_reports:summary??{manage,create:true,manager_unread:2,open:3,urgent_open:1,mine_unread:0}}},
+  document:{getElementById:byId,querySelector:()=>new FakeElement(),querySelectorAll:()=>[],addEventListener:(type,fn)=>{(documentListeners[type]??=[]).push(fn);},visibilityState:'visible'},
+  window:{addEventListener(){}},MutationObserver:class{observe(){}},setInterval(){},console,
+  canModule:module=>module==='staff_reports',accessToken:'token',PREVIEW_MODE:false,currentPage:()=>page,switchPage:async()=>{},
+  apiRequest:request=>{requests.push(request);return new Promise(resolve=>{resolveLoad=resolve;});},
+  esc:value=>String(value??'').replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch])),
+  formatDateTime:value=>String(value),emptyRow:(n,text)=>`<tr><td colspan="${n}">${text}</td></tr>`,matches:()=>true
+ });
+ vm.runInContext(frontend,context);
+ const finishLoad=async()=>{resolveLoad({reports,counts:{manager_unread:reports.filter(r=>r.manager_unread).length,open:reports.filter(r=>['submitted','read','in_progress'].includes(r.status)).length,mine_unread:0},permissions,inventory_items:[],my_assignments:[]});await new Promise(r=>setImmediate(r));};
+ return {context,byId,get requests(){return plain();},finishLoad,click:async target=>{for(const fn of documentListeners.click||[])await fn({target:{closest:selector=>selector.split(',').some(s=>s.includes('data-staff-report-home-open'))?target:null}});}};
+}
+const homeReport=(n,extra={})=>({id:id(200+n),report_no:`SR261222-00${n}`,category:'site_issue',priority:'normal',status:'read',manager_unread:false,reporter_user_id:id(300),reporter_name:`員工${n}`,content:`回報內容 ${n}`,created_at:`2026-12-22T0${n}:00:00+08:00`,items:[],messages:[],...extra});
+
+test('manager home page lists open staff reports: unread and urgent first, at most 6, closed ones left out',async()=>{
+ const reports=[
+  homeReport(1),homeReport(2,{priority:'urgent'}),homeReport(3,{status:'submitted',manager_unread:true}),homeReport(4,{status:'resolved'}),
+  homeReport(5,{category:'material_shortage',content:'',items:[{item_label:'網路線 Cat6',quantity_needed:3,unit:'箱'}],status:'in_progress'}),
+  homeReport(6,{status:'rejected',manager_unread:true}),homeReport(7),homeReport(8),homeReport(9,{content:'<script>x</script>'})
+ ];
+ const page=staffReportsPage({reports}),panel=page.byId('staffReportHomePanel'),list=page.byId('staffReportHomeList');
+ assert.equal(panel.hidden,false);assert.match(list.innerHTML,/載入中…/);
+ assert.deepEqual(page.requests,[{method:'GET',scope:'staff_reports'}],'a manager on the dashboard loads the report list once');
+ assert.match(page.byId('staffReportHomeSummary').innerHTML,/未讀 <b>2<\/b>・未結案 3・<span class="staff-report-urgent">緊急 1<\/span>/);
+ await page.finishLoad();
+ const order=[...list.innerHTML.matchAll(/data-staff-report-home-open="([^"]+)"/g)].map(m=>m[1]);
+ // 未讀（3、6）→ 緊急（2）→ 其他依時間由新到舊；已完成（4）不列；已退回但仍未讀（6）列出。
+ assert.deepEqual(order,[id(206),id(203),id(202),id(209),id(208),id(207)]);
+ assert.match(list.innerHTML,/還有 2 筆待處理，查看全部 →/);
+ assert.match(list.innerHTML,/&lt;script&gt;x&lt;\/script&gt;/);assert.doesNotMatch(list.innerHTML,/<script>/);
+ assert.match(list.innerHTML,/class="staff-report-home-item is-unread" data-staff-report-home-open="50000000-0000-4000-8000-000000000206"/);
+ assert.match(page.byId('staffReportHomeSummary').innerHTML,/未讀 <b>2<\/b>・未結案 7・<span class="staff-report-urgent">緊急 1<\/span>/);
+ // 管理者的數字已移到首頁區塊；工作指派區只留送出入口。
+ assert.doesNotMatch(page.byId('staffReportDashboard').innerHTML,/未讀|未結案/);assert.match(page.byId('staffReportDashboard').innerHTML,/data-staff-report-new/);
+ // 點卡片開啟查看（處理人員開啟未讀回報時標記已讀）。
+ await page.click({dataset:{staffReportHomeOpen:id(203)},hasAttribute:name=>name==='data-staff-report-home-open'});
+ assert.equal(page.byId('staffReportDetailDialog').open,true);
+ assert.deepEqual(page.requests.at(-1),{operation:'read_staff_report',payload:{id:id(203)}});
+});
+
+test('manager home page shows an empty state; reporters and other pages never load or show it',async()=>{
+ const empty=staffReportsPage({reports:[homeReport(1,{status:'resolved'})]});await empty.finishLoad();
+ assert.match(empty.byId('staffReportHomeList').innerHTML,/目前沒有未結案的員工回報/);assert.equal(empty.byId('staffReportHomePanel').hidden,false);
+ const material=staffReportsPage({reports:[homeReport(5,{category:'material_shortage',content:'',items:[{item_label:'網路線 Cat6',quantity_needed:3,unit:'箱'},{item_label:'RJ45',quantity_needed:50,unit:''}],status:'in_progress'})]});await material.finishLoad();
+ assert.match(material.byId('staffReportHomeList').innerHTML,/<b>材料不足／需補貨<\/b>.*<span class="staff-report-home-text">網路線 Cat6 × 3 箱、RJ45 × 50<\/span>/);
+ assert.doesNotMatch(material.byId('staffReportHomeList').innerHTML,/還有/);
+ const reporter=staffReportsPage({manage:false,summary:{manage:false,create:true,manager_unread:0,open:0,urgent_open:0,mine_unread:1}});
+ assert.equal(reporter.byId('staffReportHomePanel').hidden,true);assert.deepEqual(reporter.requests,[],'reporters keep the dashboard summary only');
+ assert.match(reporter.byId('staffReportDashboard').innerHTML,/我的回報有 <b>1<\/b> 筆新回覆/);
+ const elsewhere=staffReportsPage({page:'inventory'});assert.deepEqual(elsewhere.requests,[],'no background load outside the dashboard and the staff reports tab');
+});
+
 test('assignment cards add 回覆 only for the assignee who may send staff reports',()=>{
  const context=vm.createContext({state:{currentUser:{id:'me',role:'custom'},dashboard:{assignments:{pending:[],completed:[]}}},document:{querySelector:()=>({addEventListener(){},closest(){return {};},label:{}}),addEventListener(){}},window:{addEventListener(){}},setInterval(){},
   canAdmin:()=>false,esc:v=>String(v),assignmentPlanningSummary:()=>'',appointmentTypeLabel:()=>'',constructionAssignmentAction:()=>''});

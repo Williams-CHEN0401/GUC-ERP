@@ -7,7 +7,8 @@
  const dialogs=[newDialog,detailDialog],PAGE_SIZE=15,OPEN=['submitted','read','in_progress'];
  const CATEGORY={material_shortage:'材料不足／需補貨',assignment_reply:'工作回覆',site_issue:'現場問題',equipment_issue:'設備問題',other:'其他'};
  const STATUS_TO={read:'已讀',in_progress:'處理中',resolved:'已完成',rejected:'退回'};
- let data=null,loading=false,loadError='',saving=false,view='',page=1,generation=0,detailId='',editor=null,conversion=null,dashboardSummary=null;
+ let data=null,loading=false,loadError='',saving=false,view='',page=1,generation=0,detailId='',editor=null,conversion=null,dashboardSummary=null,summaryKey='';
+ const HOME_LIMIT=6;
  const me=()=>state.currentUser?.id||'';
  const can=key=>data?.permissions?.[key]===true;
  const report=id=>data?.reports.find(r=>r.id===id)||null;
@@ -36,12 +37,14 @@
  function replaceReport(row){if(!data||!row?.id)return;const index=data.reports.findIndex(r=>r.id===row.id);if(index>=0)data.reports[index]=row;else data.reports.unshift(row);}
 
  // 清單
+ // 待處理排序：未讀、緊急在前，再依回報時間由新到舊（清單「待處理」與首頁共用）。
+ const todoOrder=(a,b)=>Number(unread(b))-Number(unread(a))||Number(b.priority==='urgent')-Number(a.priority==='urgent')||String(b.created_at).localeCompare(String(a.created_at));
  function visibleRows(){
   const q=$('staffReportSearch').value,status=$('staffReportStatus').value,category=$('staffReportCategory').value;
   return data.reports.filter(r=>(view==='mine'?own(r):view==='todo'?isOpen(r)||unread(r):true)
    &&(!status||(status==='unread'?unread(r):status==='open'?isOpen(r):r.status===status))&&(!category||r.category===category)
    &&matches([r.report_no,r.reporter_name,CATEGORY[r.category],statusText(r),r.content,itemsText(r),assignmentText(r.assignment),...(r.messages||[]).map(m=>m.body)],q))
-   .sort((a,b)=>view==='todo'?(Number(unread(b))-Number(unread(a))||Number(b.priority==='urgent')-Number(a.priority==='urgent')||String(b.created_at).localeCompare(String(a.created_at))):String(b.created_at).localeCompare(String(a.created_at)));
+   .sort((a,b)=>view==='todo'?todoOrder(a,b):String(b.created_at).localeCompare(String(a.created_at)));
  }
  function render(){
   const manage=can('manage'),tabs=pageEl.querySelector('[data-staff-report-views]');
@@ -64,18 +67,42 @@
   if(data)return {manage:can('manage'),create:can('create'),manager_unread:Number(data.counts?.manager_unread||0),open:Number(data.counts?.open||0),urgent_open:data.reports.filter(r=>r.priority==='urgent'&&isOpen(r)).length,mine_unread:Number(data.counts?.mine_unread||0)};
   return dashboardSummary;
  }
+ const isManager=()=>canModule('staff_reports')&&(data?can('manage'):dashboardSummary?.manage===true);
  function updateBadges(){
   const c=counts(),n=c?(c.manage?c.manager_unread:0)+c.mine_unread:0;
   document.querySelectorAll('[data-staff-report-badge]').forEach(el=>{el.hidden=!n;el.textContent=n>99?'99+':String(n);});
+  renderHome(c);
   const host=$('staffReportDashboard');if(!host)return;
   if(!c||!canModule('staff_reports')){host.hidden=true;host.innerHTML='';return;}
+  // 管理者的未讀與未結案數改在首頁「員工回報」區塊顯示；這裡只留回報人的新回覆與送出入口。
   host.hidden=false;
-  host.innerHTML=(c.manage?`<button type="button" class="staff-report-chip ${c.manager_unread?'has-unread':''}" data-staff-report-goto="todo">員工回報：未讀 <b>${Number(c.manager_unread||0)}</b>・未結案 ${Number(c.open||0)}${c.urgent_open?`（緊急 ${Number(c.urgent_open)}）`:''}</button>`:'')
-   +(c.mine_unread?`<button type="button" class="staff-report-chip has-unread" data-staff-report-goto="mine">我的回報有 <b>${Number(c.mine_unread)}</b> 筆新回覆</button>`:'')
+  host.innerHTML=(c.mine_unread?`<button type="button" class="staff-report-chip has-unread" data-staff-report-goto="mine">我的回報有 <b>${Number(c.mine_unread)}</b> 筆新回覆</button>`:'')
    +(c.create?'<button type="button" class="outline" data-staff-report-new>＋ 回報事項</button>':'');
   if(!host.innerHTML)host.hidden=true;
  }
- globalThis.renderStaffReportDashboard=summary=>{dashboardSummary=summary&&typeof summary==='object'?summary:null;updateBadges();};
+ // 管理者首頁：直接列出未結案（含未讀）的回報，點一下開啟查看與處理。
+ function homeItem(r){
+  const summary=r.category==='material_shortage'&&r.items?.length?itemsText(r):r.content,isUnread=unread(r);
+  return `<button type="button" class="staff-report-home-item${isUnread?' is-unread':''}" data-staff-report-home-open="${esc(r.id)}"><span class="staff-report-home-top"><span class="staff-report-dot" ${isUnread?'':'hidden'} aria-label="未讀"></span><b>${esc(CATEGORY[r.category]||r.category)}</b>${urgentPill(r)}${statusPill(r)}</span>`
+   +`<span class="staff-report-home-text">${esc(String(summary||'').slice(0,120))||'（未填內容）'}</span>`
+   +`<span class="staff-report-home-meta">${esc(r.reporter_name)}・${esc(formatDateTime(r.created_at))}・${esc(r.report_no)}${r.assignment?`<br>${esc(assignmentText(r.assignment))}`:''}</span></button>`;
+ }
+ function renderHome(c){
+  const panel=$('staffReportHomePanel');if(!panel)return;
+  if(!c||!isManager()){panel.hidden=true;$('staffReportHomeList').replaceChildren();return;}
+  panel.hidden=false;
+  $('staffReportHomeSummary').innerHTML=`未讀 <b>${Number(c.manager_unread||0)}</b>・未結案 ${Number(c.open||0)}${c.urgent_open?`・<span class="staff-report-urgent">緊急 ${Number(c.urgent_open)}</span>`:''}`;
+  const list=$('staffReportHomeList');
+  if(!data){list.innerHTML=`<p class="dashboard-empty">${loadError?'無法載入員工回報，請稍後重新整理。':'載入中…'}</p>`;return;}
+  const rows=data.reports.filter(r=>isOpen(r)||unread(r)).sort(todoOrder),more=rows.length-HOME_LIMIT;
+  list.innerHTML=rows.length?rows.slice(0,HOME_LIMIT).map(homeItem).join('')+(more>0?`<button type="button" class="text-button staff-report-home-more" data-staff-report-goto="todo">還有 ${more} 筆待處理，查看全部 →</button>`:''):'<p class="dashboard-empty">目前沒有未結案的員工回報</p>';
+ }
+ globalThis.renderStaffReportDashboard=summary=>{
+  dashboardSummary=summary&&typeof summary==='object'?summary:null;updateBadges();
+  // 首頁資料帶來的數字變了（例如有新回報）才重新讀取清單，避免每次重繪都連線。
+  const key=dashboardSummary?[dashboardSummary.manager_unread,dashboardSummary.open,dashboardSummary.urgent_open].join('|'):'';
+  if(isManager()&&(!data||key!==summaryKey)){summaryKey=key;refresh();}
+ };
 
  // 送出回報
  function assignmentLabel(a){return [a.assigned_date||'',assignmentText(a),String(a.instructions||'').replace(/\s+/g,' ').slice(0,40)].filter(Boolean).join('｜');}
@@ -231,18 +258,21 @@
  pageEl.addEventListener('change',e=>{if(e.target.matches('#staffReportStatus,#staffReportCategory')){page=1;render();}});
  // 首頁、工作指派卡片與其他頁面的入口。
  document.addEventListener('click',async e=>{
-  const target=e.target.closest('[data-staff-report-new],[data-staff-report-goto],[data-staff-report-reply]');if(!target||saving)return;
+  const target=e.target.closest('[data-staff-report-new],[data-staff-report-goto],[data-staff-report-reply],[data-staff-report-home-open]');if(!target||saving)return;
+  if(target.hasAttribute('data-staff-report-home-open'))return void openDetail(target.dataset.staffReportHomeOpen);
   if(target.hasAttribute('data-staff-report-reply'))return void openNew({assignmentId:target.dataset.staffReportReply});
   if(target.hasAttribute('data-staff-report-new'))return void openNew();
   view=target.dataset.staffReportGoto||'';page=1;
   if(view==='mine'){$('staffReportStatus').value='';}
   await switchPage('staffreports');
  });
- const visible=()=>currentPage()==='staffreports'&&document.visibilityState==='visible';
+ // 員工回報分頁，以及管理者在首頁時，每 30 秒與回到視窗時重新讀取。
+ const visible=()=>document.visibilityState==='visible'&&(currentPage()==='staffreports'||currentPage()==='dashboard'&&isManager());
  const refresh=()=>{if(visible()&&!saving&&!dialogs.some(d=>d.open))void load({silent:true});};
  new MutationObserver(()=>{if(pageEl.classList.contains('active')){if(data&&!can('manage'))view='mine';render();refresh();}}).observe(pageEl,{attributes:true,attributeFilter:['class']});
+ const dashboardEl=$('dashboard');if(dashboardEl)new MutationObserver(()=>{if(dashboardEl.classList.contains('active'))refresh();}).observe(dashboardEl,{attributes:true,attributeFilter:['class']});
  window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);setInterval(refresh,30000);
- window.addEventListener('guc:session-changed',()=>{generation++;loading=false;data=null;view='';dashboardSummary=null;conversion=null;for(const d of dialogs)if(d.open)d.close();$('staffReportTable').replaceChildren();render();refresh();});
+ window.addEventListener('guc:session-changed',()=>{generation++;loading=false;data=null;view='';dashboardSummary=null;summaryKey='';conversion=null;for(const d of dialogs)if(d.open)d.close();$('staffReportTable').replaceChildren();render();refresh();});
  // 首頁可能在本檔載入前就已顯示：補上已載入的提醒數。
  render();globalThis.renderStaffReportDashboard(state.dashboard?.staff_reports);globalThis.GucStaffReports={refresh,render,openNew};
 })();

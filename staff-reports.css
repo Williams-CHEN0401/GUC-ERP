@@ -29,6 +29,20 @@
 .staff-report-chip{border:1px solid var(--line);border-radius:999px;background:var(--surface,#fffefa);color:var(--ink);padding:7px 14px;min-height:40px;font:inherit;cursor:pointer}
 .staff-report-chip.has-unread{border-color:#e0b49e;background:#fbefe8}.staff-report-chip b{color:#8b382d}
 .staff-report-dashboard .outline{min-height:40px}
+/* 管理者首頁「員工回報」：未結案的回報卡片，未讀與緊急在前。 */
+.staff-report-home[hidden],.staff-report-home .staff-report-dot[hidden]{display:none!important}
+.staff-report-home #staffReportHomeSummary b{color:#8b382d}
+.staff-report-home-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.staff-report-home-list>.dashboard-empty,.staff-report-home-more{grid-column:1/-1}
+.staff-report-home-more{justify-self:start}
+.staff-report-home-item{display:grid;align-content:start;gap:6px;min-width:0;width:100%;text-align:left;border:1px solid var(--line);border-left:4px solid var(--line);border-radius:10px;background:var(--surface,#fffefa);color:var(--ink);padding:12px 14px;font:inherit;cursor:pointer}
+.staff-report-home-item:hover,.staff-report-home-item:focus-visible{border-color:#879273}
+.staff-report-home-item.is-unread{border-left-color:#b4532a;background:#fdf6f1}
+.staff-report-home-item.is-unread .staff-report-home-text{font-weight:700}
+.staff-report-home-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.staff-report-home .staff-report-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#b4532a}
+.staff-report-home-text{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.staff-report-home-meta{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 .assignment-card-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;flex:0 0 auto}
 /* 送出回報：材料列（序號、搜尋、品項、數量、備註、刪除）。 */
 #staffReportForm .staff-report-line{grid-template-columns:28px minmax(0,1fr) minmax(0,2fr) 110px minmax(0,1fr) 70px;gap:9px;align-items:start}
