@@ -335,7 +335,7 @@ async function openConstructionRoster(projectId){
     if(own.length>1)return `<p class="form-sync-hint span-all">此設備有 ${own.length} 條線路（${esc(own.map(l=>wiringCode(l.to_equipment_id)).join('、'))}），配線目的地請到「弱電工程昇位圖與線路」修改。</p>`;
     const link=own[0],nodes=riserNodeIds(wiring.devices,wiring.links),device=point?.id?wiring.devices.get(point.id):null;
     const list=[...wiring.devices.values()].filter(d=>nodes.has(d.id)&&d.id!==point?.id);
-    const hint=!link&&device?riserWiringCandidates(device,wiring.devices,nodes).candidates:[];
+    const hint=!link&&device?riserWiringCandidates(device,wiring.devices,nodes,wiring.links).candidates:[];
     return `<label>配線目的地（節點）<select name="wiring_target"><option value="">不配線</option>${riserDeviceOptionsHtml(list,link?.to_equipment_id||'')}</select>${hint.length?`<small>依建築物建議：${esc(hint.map(d=>d.code).join('、'))}</small>`:''}</label>
       <label>所屬系統<input name="wiring_system" maxlength="80" value="${esc(link?.system||(device?riserSuggestSystem(device,wiring.links,wiring.devices):''))}" placeholder="例如 監視系統"></label>`;
   }
@@ -353,18 +353,19 @@ async function openConstructionRoster(projectId){
     const groups=riserAutoWiringPlan(wiring.devices,wiring.links),rows=[...groups.auto,...groups.choose].sort((a,b)=>naturalCompare(a.device.buildingLabel,b.device.buildingLabel)||naturalCompare(a.device.code,b.device.code));
     const ids=new Set(rows.map(r=>r.device.id));
     for(const id of [...wiringDraft.keys()])if(!ids.has(id))wiringDraft.delete(id);
-    for(const r of rows)if(!wiringDraft.has(r.device.id))wiringDraft.set(r.device.id,{target:r.candidates.length===1?r.candidates[0].id:'',system:r.system,on:r.candidates.length===1});
+    for(const r of rows)if(!wiringDraft.has(r.device.id))wiringDraft.set(r.device.id,{target:r.auto?r.candidates[0].id:'',system:r.system,on:r.auto});
     const codes=list=>esc(list.slice(0,20).map(r=>r.device.code).join('、'))+(list.length>20?` 等 ${list.length} 台`:'');
     const table=rows.length?`<div class="roster-table-scroll is-preview"><table class="roster-table roster-preview"><thead><tr><th><span class="visually-hidden">選取</span></th><th>設備編號</th><th>類型</th><th>建築物／樓層</th><th>配線目的地（節點）</th><th>所屬系統</th></tr></thead><tbody>${rows.map(r=>{
       const d=r.device,draft=wiringDraft.get(d.id);
       return `<tr data-wiring-row="${esc(d.id)}"${draft.on?' class="is-selected"':''}><td data-label="選取"><input type="checkbox" data-wiring-pick ${draft.on?'checked':''} ${draft.target?'':'disabled'} aria-label="選取 ${esc(d.code)}"></td><th scope="row" data-label="設備編號">${esc(d.code)}</th><td data-label="類型">${esc(d.type||'未填類型')}</td><td data-label="建築物／樓層">${esc(d.buildingLabel)} ${esc(d.floorLabel)}</td>
-        <td data-label="配線目的地（節點）"><select data-wiring-target aria-label="${esc(d.code)} 配線目的地">${r.candidates.length>1?'<option value="">請選擇節點</option>':'<option value="">不建立</option>'}${riserDeviceOptionsHtml(r.candidates,draft.target)}</select>${r.candidates.length>1?`<small>同建築物有 ${r.candidates.length} 台可接</small>`:''}</td>
+        <td data-label="配線目的地（節點）"><select data-wiring-target aria-label="${esc(d.code)} 配線目的地">${r.auto?'<option value="">不建立</option>':'<option value="">請選擇節點</option>'}${riserDeviceOptionsHtml(r.candidates,draft.target)}</select>${r.candidates.length>1?`<small>同建築物有 ${r.candidates.length} 台可接</small>`:''}</td>
         <td data-label="所屬系統"><input data-wiring-system maxlength="80" value="${esc(draft.system)}" aria-label="${esc(d.code)} 所屬系統"></td></tr>`;}).join('')}</tbody></table></div>`:'<p class="form-sync-hint">目前沒有可依建築物自動配線的設備。</p>';
     return `<details class="roster-panel" data-panel="wiring" ${openPanels.has('wiring')?'open':''}><summary>依建築物自動配線${rows.length?`<small>（可配線 ${rows.length} 台）</small>`:''}</summary>
-      <p class="form-sync-hint">本案全部主項目中尚未配線的設備，依「所屬建築物」找同建築物的配線節點（攝影機等網路設備接交換器、喇叭接擴大機或廣播主機），同樓層優先。只有一台可接時自動帶入並勾選；有多台時請選擇。建立的線路會出現在昇位圖，線材類型、規格、連接埠與長度請到昇位圖設定（標示待設定）。</p>
+      <p class="form-sync-hint">本案全部主項目中尚未配線的設備，依「所屬建築物」找同建築物的配線節點（攝影機等網路設備接交換器、喇叭接擴大機或廣播主機、影像接收器接分配器），同樓層優先。只有一台可接時自動帶入並勾選；有多台時請選擇；螢幕與投影機請各選一台接收器。建立的線路會出現在昇位圖，線材類型、規格、連接埠與長度請到昇位圖設定（標示待設定）。</p>
       <p role="status" data-wiring-count></p>${table}
       ${groups.building.length?`<p class="form-sync-hint">缺少建築物 ${groups.building.length} 台：${codes(groups.building)}。<button type="button" class="outline" data-wiring-select="building">在列表選取這些設備</button>（再用「設定建築物／樓層」補上）</p>`:''}
-      ${groups.node.length?`<p class="form-sync-hint">同建築物沒有適合的配線節點 ${groups.node.length} 台：${codes(groups.node)}。請在清冊加入該建築物的交換器、擴大機等節點並填寫建築物，或到昇位圖手動設定。<button type="button" class="outline" data-wiring-select="node">在列表選取這些設備</button></p>`:''}
+      ${groups.node.length?`<p class="form-sync-hint">同建築物沒有適合的配線節點 ${groups.node.length} 台：${codes(groups.node)}。請在清冊加入該建築物的交換器、擴大機、影像分配器等節點並填寫建築物，或到昇位圖手動設定。<button type="button" class="outline" data-wiring-select="node">在列表選取這些設備</button></p>`:''}
+      ${groups.source.length?`<p class="form-sync-hint">影像來源 ${groups.source.length} 台：${codes(groups.source)}，不自動配線。請到昇位圖的「線路清冊與配線設定」新增線路，起點填影像分配器、終點填影像來源。</p>`:''}
       ${rows.length?'<div class="construction-plan-actions"><button type="button" class="primary" data-wiring-create>建立選取的線路</button></div>':''}</details>`;
   }
   function updateWiringCount(){
@@ -739,6 +740,7 @@ async function openConstructionRoster(projectId){
       const chosen=[...wiringDraft].filter(([,d])=>d.on&&d.target);
       if(!chosen.length){status.textContent='請先勾選要建立的線路。';return;}
       const long=chosen.find(([,d])=>d.system.trim().length>80);if(long){status.textContent=`${wiringCode(long[0])} 的所屬系統最多 80 字。`;return;}
+      const twice=riserReceiverTwice(chosen.map(([,d])=>d.target),wiring.devices);if(twice){status.textContent=`接收器 ${twice} 被選了兩次以上：一台接收器接一台螢幕或投影機，請改選其他接收器。`;return;}
       const targets=[...new Set(chosen.map(([,d])=>wiringCode(d.target)))];
       if(!confirm(`建立 ${chosen.length} 條線路（目的地：${targets.slice(0,8).join('、')}${targets.length>8?' 等':''}）？\n線材類型、規格、連接埠與長度標示待設定，可到昇位圖設定。`))return;
       void run(async()=>{
