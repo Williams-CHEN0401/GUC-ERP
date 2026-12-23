@@ -93,6 +93,7 @@ function refreshFormReferenceChoices(snapshot={}){
   const form=document.querySelector('#modalForm'),modal=document.querySelector('#simpleModal.open'),type=modal?.dataset.type;
   const categories=state.categories.filter(row=>row.active).map(row=>[row.id,row.name]);
   document.querySelectorAll('#itemBatchRows select[name="category"]').forEach(select=>replaceReferenceOptions(select,categories));
+  for(const kind of ['pickup','receipt'])replaceReferenceOptions(document.querySelector(`#${kind}ItemSearchCategory`),categories,{placeholder:'所有種類'});
   replaceReferenceOptions(document.querySelector('#adjustCategory'),categories,{placeholder:'請先選擇貨品種類'});
   const adjustment=document.querySelector('#adjustItem'),adjustCategory=document.querySelector('#adjustCategory')?.value;
   replaceReferenceOptions(adjustment,sortRows(state.inventory.filter(row=>row.categoryId===adjustCategory),'name','asc').map(row=>[row.id,`${row.name}｜${row.brand} ${row.model}｜${row.code}`]),{disabled:!adjustCategory});

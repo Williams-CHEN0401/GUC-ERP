@@ -44,8 +44,8 @@
 .staff-report-home-text{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .staff-report-home-meta{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 .assignment-card-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;flex:0 0 auto}
-/* 送出回報：材料列（序號、搜尋、品項、數量、備註、刪除）。 */
-#staffReportForm .staff-report-line{grid-template-columns:28px minmax(0,1fr) minmax(0,2fr) 110px minmax(0,1fr) 70px;gap:9px;align-items:start}
+/* 送出回報：材料列（序號、貨品種類、搜尋、品項、數量、備註、刪除）。 */
+#staffReportForm .staff-report-line{grid-template-columns:28px minmax(0,1fr) minmax(0,1fr) minmax(0,1.8fr) 100px minmax(0,.9fr) 70px;gap:9px;align-items:start}
 #staffReportForm .staff-report-line>.batch-sequence{align-self:start;margin-top:43px}#staffReportForm .staff-report-line>[data-staff-report-item-remove]{margin-top:35px}
 #staffReportForm .staff-report-line label{display:grid;gap:6px}
 .staff-report-modal [data-staff-report-form-message],.staff-report-modal [data-staff-report-reply-message]{color:var(--danger,#8b382d)}

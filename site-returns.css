@@ -7,7 +7,7 @@
 #siteReturnForm fieldset{display:grid;gap:18px;border:0;padding:0;margin:0;min-width:0}
 #siteReturnForm .return-form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 #siteReturnForm .return-customer-selector{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-#siteReturnForm .customer-selector-search,#siteReturnForm .return-project-field{grid-column:1/-1}
+#siteReturnForm .customer-selector-search{grid-column:1/-1}
 #siteReturnForm label{display:grid;gap:6px;min-width:0}#siteReturnForm small{color:var(--muted);font-weight:400}
 #siteReturnForm input,#siteReturnForm select,#siteReturnForm textarea{width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--surface,#fffefa);padding:11px 12px;color:var(--ink);font:inherit;min-height:44px}
 #siteReturnForm :is(input,select,textarea):focus{outline:0;border-color:#849573;box-shadow:0 0 0 3px #e7ecdd}

@@ -2,7 +2,8 @@
 (function(){
  'use strict';
  const value=id=>document.getElementById(id)?.value||'';
- const projectFilters=prefix=>({type:value(prefix+'Type'),category:value(prefix+'Category'),customer_id:value(prefix+'Customer'),department_id:value(prefix+'Department')});
+ const customerFilters=prefix=>({category:value(prefix+'Category'),customer_id:value(prefix+'Customer'),department_id:value(prefix+'Department')});
+ const projectFilters=prefix=>({type:value(prefix+'Type'),...customerFilters(prefix)});
  const reportFilters=()=>({q:value('materialKeyword'),category:value('materialCustomerCategory'),customer_id:value('materialCustomer'),department_id:value('materialDepartment'),project_id:value('materialProject'),type:value('materialWorkType'),from:value('materialDateFrom'),to:value('materialDateTo'),category_id:document.querySelector('[data-gr-material-category]')?.value||''});
  const definitions=[
   ['customers','customerTable','customers',()=>({q:value('customerSearch'),category:value('customerCategoryFilter')})],
@@ -13,14 +14,14 @@
   ['inventory','inventoryTable','inventory',()=>({q:tableState.inventory.search,category_name:value('categoryFilter')})],
   ['product_categories','productCategoryTable','inventory',()=>({q:value('productCategorySearch'),status:value('productCategoryStatus')})],
   ['projects','projectTable','projects',()=>({q:value('projectSearch'),...projectFilters('projectFilter')})],
-  ['construction_projects','constructionProjectTable','projects',()=>({q:value('constructionSearch'),construction_category:value('constructionCategoryFilter')})],
+  ['construction_projects','constructionProjectTable','projects',()=>({q:value('constructionSearch'),construction_category:value('constructionCategoryFilter'),...customerFilters('constructionFilter')})],
   ['construction_plans','constructionPlanningList','projects',()=>({q:value('planningSearch'),...projectFilters('planningFilter')})],
   ['worklogs','worklogTable','worklogs',()=>({q:value('worklogSearch'),category:value('worklogCustomerCategoryFilter'),customer_id:value('worklogCustomerFilter'),department_id:value('worklogDepartmentFilter'),project_id:value('worklogProjectFilter'),type:value('worklogTypeFilter')})],
   ['site_returns','returnTable','purchases',()=>globalThis.GucSiteReturns?.filters()||{}],
   ['receipts','receiptTable','purchases',()=>({q:value('receiptSearch'),from:value('receiptDateFrom'),to:value('receiptDateTo'),supplier_id:value('receiptScopeFilter')})],
   ['supplier_returns','supplierReturnTable','purchases',()=>({q:value('supplierReturnSearch'),from:value('supplierReturnDateFrom'),to:value('supplierReturnDateTo'),supplier_id:value('supplierReturnScopeFilter')})],
-  ['pickups','pickupTable','pickups',()=>({q:value('pickupSearch'),from:value('pickupDateFrom'),to:value('pickupDateTo'),project_id:value('pickupScopeFilter')})],
-  ['repairs','repairTable','repairs',()=>({q:value('repairSearch'),status:value('repairStatusFilter')})],
+  ['pickups','pickupTable','pickups',()=>({q:value('pickupSearch'),from:value('pickupDateFrom'),to:value('pickupDateTo'),project_id:value('pickupScopeFilter'),...customerFilters('pickupFilter')})],
+  ['repairs','repairTable','repairs',()=>({q:value('repairSearch'),status:value('repairStatusFilter'),...customerFilters('repairFilter')})],
   ['appointments','appointmentTable','appointments',()=>({q:value('appointmentSearch'),...projectFilters('appointmentFilter'),status:value('appointmentFilterStatus'),assignee:value('appointmentFilterAssignee'),from:value('appointmentFilterFrom'),to:value('appointmentFilterTo')})],
   ['users','userTable','users',()=>({q:value('userSearch')})],
   ['assignments','pendingAssignmentList','dashboard',()=>({assignment_scope:'mine'})],

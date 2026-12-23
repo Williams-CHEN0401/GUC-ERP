@@ -40,7 +40,7 @@
 .tool-modal label.tool-borrower:has(input:checked){background:#e7ecdd;border-color:#849573}
 .tool-modal .tool-empty{margin:0;color:var(--muted)}
 /* 欄位標題對齊頂端；序號與刪除鈕對齊輸入框（標題列高度＋間距）。 */
-#toolCheckoutForm .tool-line{grid-template-columns:28px minmax(0,2fr) 90px 160px minmax(0,1fr) 70px;gap:9px;align-items:start}
+#toolCheckoutForm .tool-line{grid-template-columns:28px minmax(0,1fr) minmax(0,2fr) 80px 160px minmax(0,1fr) 70px;gap:9px;align-items:start}
 #toolCheckoutForm .tool-line>.batch-sequence{align-self:start;margin-top:43px}#toolCheckoutForm .tool-line>[data-tool-line-remove]{margin-top:35px}
 #toolCheckoutForm .tool-line label{display:grid;gap:6px}#toolCheckoutForm .tool-line small{min-height:1em}
 .tool-modal .tool-history{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}.tool-modal .tool-history h3{margin:0 0 8px;font-size:16px}

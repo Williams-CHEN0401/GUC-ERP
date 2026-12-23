@@ -6,14 +6,14 @@ const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
 const receipts=readFileSync(new URL('../receipt-documents.js',import.meta.url),'utf8');
 function harness(){
  const inventory=[{id:'a',categoryId:'one',name:'光纖測試器',brand:'ACME',model:'F1',code:'Z2'},{id:'b',categoryId:'two',name:'網路測試器',brand:'B',model:'LAN',code:'A1'},{id:'off',categoryId:'off',name:'停用品',code:'OFF'}];
- const rows=[],notices=[],status={textContent:''},input={value:''},results={innerHTML:''},events={},addedTypes=[];
+ const rows=[],notices=[],status={textContent:''},input={value:''},category={value:''},results={innerHTML:''},events={},addedTypes=[];
  const makeRow=(item='',quantity='4')=>{const fields={'[data-batch-item]':{value:item},'[data-batch-category]':{value:''},'[name="batchNote"]':{value:'保留備註'},'[name="batchQuantity"]':{value:quantity,focus(){this.focused=true;}}};return {querySelector:s=>fields[s]};};
  rows.push(makeRow());
  const container={children:rows,querySelectorAll:()=>rows,get lastElementChild(){return rows.at(-1);}};
- const c=vm.createContext({itemAliasTerms:()=>[],itemAliasSummary:()=>"",refreshTransactionAliasLabels(){},state:{inventory,categories:[{id:'one',active:true},{id:'two',active:true},{id:'off',active:false}]},document:{querySelector:s=>s==='#receiptItemSearchScope'?null:s==='#transactionBatchRows'?container:s.endsWith('Results')?results:s.endsWith('Status')?status:input,addEventListener(name,fn){events[name]=fn;}},MAX_BATCH_ROWS:3,canModule:()=>true,showToast:s=>notices.push(s),syncBatchItemOptions(){},syncCablePickupUnit(){},addTransactionBatchRow(type){addedTypes.push(type);rows.push(makeRow('','1'));}});
- for(const name of ['esc','byId','valueText','matches','sortRows','searchValue'])vm.runInContext(app.split(/\r?\n/).find(line=>line.startsWith('function '+name+'(')),c);
+ const c=vm.createContext({itemAliasTerms:()=>[],itemAliasSummary:()=>"",refreshTransactionAliasLabels(){},state:{inventory,categories:[{id:'one',active:true},{id:'two',active:true},{id:'off',active:false}]},document:{querySelector:s=>s==='#receiptItemSearchScope'?null:s==='#transactionBatchRows'?container:s.endsWith('Results')?results:s.endsWith('Status')?status:s.endsWith('ItemSearchCategory')?category:input,addEventListener(name,fn){if(!(name==='change'&&events.change))events[name]=fn;}},MAX_BATCH_ROWS:3,canModule:()=>true,showToast:s=>notices.push(s),syncBatchItemOptions(){},syncCablePickupUnit(){},addTransactionBatchRow(type){addedTypes.push(type);rows.push(makeRow('','1'));}});
+ for(const name of ['esc','byId','valueText','matches','sortRows','searchValue','itemCategoryOptions'])vm.runInContext(app.split(/\r?\n/).find(line=>line.startsWith('function '+name+'(')),c);
  vm.runInContext(app.slice(app.indexOf('function transactionItemSearchFields('),app.indexOf('function itemBatchRow(')),c);
- return {c,rows,notices,status,input,results,events,addedTypes};
+ return {c,rows,notices,status,input,category,results,events,addedTypes};
 }
 test('search is below pickup rows in both entry forms, never inside pickup item label',()=>{
  for(const type of ['pickupModal','workLogPickupModal']){
@@ -61,9 +61,10 @@ test('receipt search respects row cap and CREATE permission, without overwriting
 
 for(const type of ['pickup','receipt']){
  test(`${type}: input/Enter and reference refresh render results without submitting; empty, no match and result cap`,()=>{
-  const {c,input,results,status,events}=harness();let prevented=0;
+  const {c,input,category,results,status,events}=harness();let prevented=0;
   const target={id:type+'ItemSearch'};
   events.input({target});assert.equal(results.innerHTML,'');assert.match(status.textContent,/輸入關鍵字/);
+  category.value='one';events.change({target:{id:type+'ItemSearchCategory'}});assert.match(results.innerHTML,/光纖測試器/);assert.doesNotMatch(results.innerHTML,/網路測試器/);category.value='';
   input.value='LAN';events.input({target});assert.match(results.innerHTML,new RegExp('data-'+type+'-search-item="b"'));assert.match(status.textContent,/找到 1 筆/);
   events.keydown({target,key:'Enter',isComposing:false,preventDefault(){prevented++;}});assert.equal(prevented,1);
   events.keydown({target,key:'Enter',isComposing:true,preventDefault(){prevented++;}});assert.equal(prevented,1);

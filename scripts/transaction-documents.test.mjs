@@ -8,7 +8,7 @@ const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
 function fixture(){
  const elements=new Map(),element=id=>{if(!elements.has(id))elements.set(id,{value:'',innerHTML:''});return elements.get(id);};
  const state={receipts:[],pickups:[],inventory:[{id:'i1',name:'電腦'},{id:'i2',name:'交換器'},{id:'i3',name:'隱藏第三項<script>'}],suppliers:[{id:'s',name:'供應商'}],projects:[{id:'p',name:'維修工作',code:'P001'}],customers:[]};
- const context=vm.createContext({state,tableState:{receipt:{page:1,perPage:10},pickup:{page:1,perPage:10}},document:{querySelector:element,addEventListener:()=>{}},byId:(rows,id)=>rows.find(r=>r.id===id),matches:(values,q)=>!q||values.some(v=>String(v).includes(q)),esc:v=>String(v??'').replaceAll('<','&lt;').replaceAll('>','&gt;'),canModule:()=>true,editableRowAttributes:()=>'',emptyRow:n=>`<tr><td colspan="${n}">無資料</td></tr>`,renderPagination:(key,id,total)=>element(id).total=total});
+ const context=vm.createContext({state,tableState:{receipt:{page:1,perPage:10},pickup:{page:1,perPage:10}},document:{querySelector:element,addEventListener:()=>{}},byId:(rows,id)=>rows.find(r=>r.id===id),matches:(values,q)=>!q||values.some(v=>String(v).includes(q)),esc:v=>String(v??'').replaceAll('<','&lt;').replaceAll('>','&gt;'),canModule:()=>true,syncCustomerFilterGroup(){},customerFilterMatches:()=>true,editableRowAttributes:()=>'',emptyRow:n=>`<tr><td colspan="${n}">無資料</td></tr>`,renderPagination:(key,id,total)=>element(id).total=total});
  for(const name of ['sortRows','tablePage'])vm.runInContext(app.match(new RegExp('function '+name+'\\([^\\n]+'))[0],context);
  vm.runInContext(source,context);return{state,context,element,run:s=>vm.runInContext(s,context)};
 }

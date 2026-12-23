@@ -20,9 +20,9 @@ async function loadReceiptSupplierItems(){
  }catch(error){if(form._supplierGeneration!==generation)return;form._supplierHistory={supplier,items:[],loading:false,error:error.message};}
  renderTransactionItemSearch('receipt');
 }
-function receiptSearchItems(query){
+function receiptSearchItems(query,category=""){
  const form=document.querySelector('#modalForm'),history=form?._supplierHistory;
- const active=state.inventory.filter(item=>state.categories.some(category=>category.id===item.categoryId&&category.active)&&matches([item.name,item.brand,item.model,item.code,...itemAliasTerms(item.id,form?.elements.supplierId?.value)],query));
+ const active=state.inventory.filter(item=>(!category||item.categoryId===category)&&state.categories.some(category=>category.id===item.categoryId&&category.active)&&matches([item.name,item.brand,item.model,item.code,...itemAliasTerms(item.id,form?.elements.supplierId?.value)],query));
  if(document.querySelector('#receiptItemSearchScope')?.value==='all'){
   const rank=new Map((history?.items||[]).map((r,index)=>[r.inventory_item_id,index]));
   return active.sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity)||a.name.localeCompare(b.name,'zh-Hant'));
@@ -60,10 +60,13 @@ async function openReceiptDelivery(id){
  const setBusy=value=>{busy=value;for(const d of [first,site]){d.querySelector('fieldset').disabled=value;d.querySelectorAll('[data-delivery-back]').forEach(b=>b.disabled=value);}};
  const optionRows=(rows,value,label,placeholder)=>'<option value="">'+esc(placeholder)+'</option>'+rows.map(r=>`<option value="${esc(r.id)}" ${r.id===value?'selected':''}>${esc(label(r))}</option>`).join('');
  const fields=site.querySelector('form').elements;
- function choices(resetCustomer=false){
+ const projectDepartment=p=>p?.department_id??byId(state.projects,p?.id)?.departmentId??'';
+ function choices(resetCustomer=false,department=resetCustomer?'':fields.department.value){
   const cid=resetCustomer?'':fields.customer.value,pid=fields.project.value;
   fields.customer.innerHTML=optionRows(options.customers.filter(c=>!fields.category.value||c.category===fields.category.value),cid,c=>c.name,'請選擇客戶');
-  fields.project.innerHTML=optionRows(options.projects.filter(p=>p.customer_id===fields.customer.value),pid,p=>[p.code,p.name].filter(Boolean).join('｜'),'請選擇工作內容');
+  fields.department.innerHTML=departmentOptionsMarkup(fields.customer.value,department,{all:true,legacy:true});
+  fields.department.disabled=!fields.customer.value||!state.customerDepartmentsReady;
+  fields.project.innerHTML=optionRows(options.projects.filter(p=>p.customer_id===fields.customer.value&&(!fields.department.value||projectDepartment(p)===fields.department.value)),pid,p=>[p.code,p.name].filter(Boolean).join('｜'),'請選擇工作內容');
   fields.project.disabled=!fields.customer.value;
  }
  async function confirm(d,destination){
@@ -82,7 +85,7 @@ async function openReceiptDelivery(id){
  site.querySelector('[data-delivery-back]').addEventListener('click',()=>{if(busy)return;first.querySelector('[name="deliveryDate"]').value=fields.deliveryDate.value;site.close();first.showModal();});
  first.querySelector('form').addEventListener('submit',e=>{e.preventDefault();void confirm(first,'company');});
  site.querySelector('form').addEventListener('submit',e=>{e.preventDefault();void confirm(site,'site');});
- fields.category.addEventListener('change',()=>choices(true));fields.customer.addEventListener('change',()=>choices());
+ fields.category.addEventListener('change',()=>choices(true));fields.customer.addEventListener('change',()=>choices(false,''));fields.department.addEventListener('change',()=>choices());
  first.querySelector('[data-delivery-site]').addEventListener('click',async()=>{
   if(busy||!first.querySelector('form').reportValidity())return;setBusy(true);error(first,'');
   try{
@@ -91,7 +94,7 @@ async function openReceiptDelivery(id){
    fields.deliveryDate.value=first.querySelector('[name="deliveryDate"]').value;
    const header=receiptHeader(site.dataset.documentId,'receipt'),selected=options.projects.find(p=>p.id===header?.receipt_project_id),customer=options.customers.find(c=>c.id===selected?.customer_id);
    fields.category.innerHTML=optionRows([...new Set(options.customers.map(c=>c.category))].map(id=>({id})),customer?.category||'',r=>customerCategoryLabel(r.id),'全部客戶分類');
-   choices(true);fields.customer.value=customer?.id||'';choices();fields.project.value=selected?.id||'';
+   choices(true);fields.customer.value=customer?.id||'';choices(false,projectDepartment(selected));fields.project.value=selected?.id||'';
    first.close();site.showModal();
   }catch(e){error(first,e.message);}
   finally{setBusy(false);}

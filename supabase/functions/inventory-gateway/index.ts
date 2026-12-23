@@ -729,6 +729,18 @@ async function restrictedSnapshot(user:AppUser,scopeName:string,optionsOnly=fals
  }
  return null;
 }
+// 挑選客戶與貨品的畫面需要客戶／科室與貨品種類；只補在 RPC 已授權回傳的資料列上，不會多出資料列。
+async function withAssignmentCustomer(data:Row):Promise<Row> {
+ const records=(data.records||[]) as Row[];if(!records.length)return data;
+ const projects=new Map((await getAll("projects?select=id,customer_id,department_id&order=id.asc") as Row[]).map(p=>[p.id,p]));
+ return {...data,records:records.map(r=>({...r,customer_id:projects.get(r.project_id)?.customer_id??null,department_id:projects.get(r.project_id)?.department_id??null}))};
+}
+async function withItemCategories(data:Row):Promise<Row> {
+ const items=(data.items||[]) as Row[];if(!items.length)return data;
+ const [links,categories]=await Promise.all([getAll("inventory_items?select=id,category_id&order=id.asc"),getAll(datasets.categories.path)]) as [Row[],Row[]];
+ const categoryOf=new Map(links.map(i=>[i.id,i.category_id])),names=new Map(categories.map(c=>[c.id,c.name]));
+ return {...data,items:items.map(i=>({...i,category_id:categoryOf.get(i.id)??null,category:names.get(categoryOf.get(i.id))??"未分類"}))};
+}
 // 取貨或進貨人員的受限快照也附上倉儲配置（唯讀），供單據位置提示與唯讀配置圖使用；讀取失敗只列入 errors。
 async function withStorageSnapshot(user:AppUser,snapshot:Row,optionsOnly:boolean):Promise<Row> {
  if(optionsOnly)return snapshot;
@@ -2729,11 +2741,11 @@ async function handleRequest(request: Request) {
       if(scopeName==="receipt_supplier_items"){const supplier=uuid(params.get("supplier_id"));if(!supplier)throw Error("供應商編號不正確。");return json(await rpc("receipt_supplier_items_v1",{p_actor_user_id:user.id,p_supplier_id:supplier}));}
       if(scopeName==="receipt_delivery_options")return json(await rpc("receipt_delivery_options_v1",{p_actor_user_id:user.id}));
       if(scopeName==="dashboard_calendar")return json(await dashboardCalendarSnapshot(user,params));
-      if(scopeName==="assignment_management")return json({...await rpc("work_assignment_management_v1",{p_actor_user_id:user.id}) as Row,current_user:publicUser(user),errors:[]});
+      if(scopeName==="assignment_management")return json({...await withAssignmentCustomer(await rpc("work_assignment_management_v1",{p_actor_user_id:user.id}) as Row),current_user:publicUser(user),errors:[]});
       if(scopeName==="site_returns")return json({...await rpc("site_return_list_v1",{p_actor_user_id:user.id}) as Row,current_user:publicUser(user),errors:[]});
       if(scopeName==="tool_checkouts")return json({...await rpc("tool_checkout_read_v1",{p_actor:user.id}) as Row,current_user:publicUser(user),errors:[]});
       if(scopeName==="staff_reports")return json({...redactStaffReportResult(await rpc("staff_reports_read_v1",{p_actor:user.id})) as Row,current_user:publicUser(user),errors:[]});
-      if(scopeName==="material_estimates"){const id=uuid(params.get("project_id"));if(!id)throw Error("請選擇工作內容。");return json(await rpc("project_material_estimates_v1",{p_actor_user_id:user.id,p_project_id:id,p_options:true}));}
+      if(scopeName==="material_estimates"){const id=uuid(params.get("project_id"));if(!id)throw Error("請選擇工作內容。");return json(await withItemCategories(await rpc("project_material_estimates_v1",{p_actor_user_id:user.id,p_project_id:id,p_options:true}) as Row));}
       if(scopeName==="materials"||scopeName==="work_report"){
         const id=params.get("project_id");if(id&&!uuid(id))throw new Error("工作內容編號不正確。");
         const data=await rpc("work_content_report_v1",{p_actor_user_id:user.id,p_project_id:id?uuid(id):null,p_from:date(params.get("from")),p_to:date(params.get("to")),p_work_type:params.get("work_type")||null,p_accounting:false}) as Row;
