@@ -35,8 +35,8 @@
   const path=target.startsWith('/')?target.slice(1):'xl/'+target.replace(/^\.\//,'');if(path.includes('..'))throw Error('工作表路徑無效。');
   const shared=zip.has('xl/sharedStrings.xml')?nodes(xml(zip.get('xl/sharedStrings.xml')),'si').map(si=>nodes(si,'t').map(n=>n.textContent).join('')):[];
   const rows=nodes(xml(zip.get(path)),'row');if(rows.length>maxRows)throw Error(`工作表最多 ${maxRows} 列（含標題）。`);
-  const values=rows.map(row=>{const cells=[];for(const c of nodes(row,'c')){if(nodes(c,'f').length)throw Error('對照匯入不接受公式，請貼上純值後重試。');const ref=c.getAttribute('r')||'',letters=ref.match(/^[A-Z]+/)?.[0];if(!letters)throw Error('Excel 儲存格位置無效。');let index=0;for(const char of letters)index=index*26+char.charCodeAt(0)-64;if(index>maxColumns)throw Error(`匯入範本最多支援 ${maxColumns} 欄。`);const value=nodes(c,'v')[0]?.textContent||'';cells[index-1]=c.getAttribute('t')==='s'?shared[Number(value)]||'':c.getAttribute('t')==='inlineStr'?nodes(c,'t').map(n=>n.textContent).join(''):value;}return cells;});
-  return {sheetName:first.getAttribute("name"),rows:values};
+  const values=rows.map(row=>{const cells=[];for(const c of nodes(row,'c')){if(nodes(c,'f').length)throw Error('匯入不接受公式，請貼上純值後重試。');const ref=c.getAttribute('r')||'',letters=ref.match(/^[A-Z]+/)?.[0];if(!letters)throw Error('Excel 儲存格位置無效。');let index=0;for(const char of letters)index=index*26+char.charCodeAt(0)-64;if(index>maxColumns)throw Error(`匯入範本最多支援 ${maxColumns} 欄。`);const value=nodes(c,'v')[0]?.textContent||'';cells[index-1]=c.getAttribute('t')==='s'?shared[Number(value)]||'':c.getAttribute('t')==='inlineStr'?nodes(c,'t').map(n=>n.textContent).join(''):value;}return cells;});
+  return {sheetName:first.getAttribute("name"),rows:values,rowNumbers:rows.map((row,i)=>Number(row.getAttribute("r"))||i+1)};
  }
  globalThis.GucWorkbookReader={readSheet};
  globalThis.GucAliasXlsx={read:async file=>(await readSheet(file)).rows};
