@@ -215,10 +215,11 @@ function siteSyncWrites(row,field){return row.action==='insert'?!!row[field]:row
 function siteSyncSelection(rows,excluded){
   const chosen=(rows||[]).filter(r=>siteSyncWritable(r)&&!excluded.has(String(r.code).toLowerCase()));
   return {rows:chosen,codes:chosen.map(r=>r.code),insert:chosen.filter(r=>r.action==='insert').length,fill:chosen.filter(r=>r.action==='fill').length,writable:(rows||[]).filter(siteSyncWritable).length,
-    cable:chosen.filter(r=>siteSyncWrites(r,'network_cable_no')).length,cabinet:chosen.filter(r=>siteSyncWrites(r,'cabinet')).length};
+    cable:chosen.filter(r=>siteSyncWrites(r,'network_cable_no')).length,cabinet:chosen.filter(r=>siteSyncWrites(r,'cabinet')).length,
+    place:chosen.filter(r=>['building_name','floor','installation_location'].some(field=>siteSyncWrites(r,field))).length};
 }
 const SITE_SYNC_ACTIONS={insert:'新增',fill:'補空白欄位',unchanged:'已同步',skipped:'略過'};
-const SITE_SYNC_FIELDS={device_name:'名稱',device_model:'型號',notes:'備註',device_type:'設備種類',link:'建立關聯',device_no:'設備編號',equipment_type:'設備類型',network_cable_no:'網路線號',cabinet:'機櫃'};
+const SITE_SYNC_FIELDS={device_name:'名稱',device_model:'型號',notes:'備註',device_type:'設備種類',link:'建立關聯',device_no:'設備編號',equipment_type:'設備類型',network_cable_no:'網路線號',cabinet:'機櫃',building_name:'建築物',floor:'樓層',installation_location:'設置區域'};
 // 依設備類型建議承攬項目：沿用設備圖示的分類（攝影機→監控、喇叭→廣播、讀卡機→門禁…），只在此客戶有承攬的項目中挑選；
 // 同分類有多個承攬項目時，取名稱與設備類型有共同關鍵字者（例如「廣播喇叭」→「廣播系統」），仍無法判斷則留給使用者選擇。
 function siteSyncSuggestions(types,services,mapping){
@@ -438,7 +439,7 @@ async function openConstructionRoster(projectId){
       ${phone?'<p class="form-sync-hint">電話類設備在案場承攬系統使用電話系統的分機資料，請在案場承攬系統的電話設備管理建立。</p>':''}
       <p role="status">共 ${summary.total||0} 台：新增 ${summary.insert||0}、補空白欄位 ${summary.fill||0}、已同步 ${summary.unchanged||0}、略過 ${summary.skipped||0}。</p>
       <p data-site-sync-selected>已選擇同步 <b>${chosen.codes.length}</b>／${chosen.writable} 台（新增 ${chosen.insert}、補空白欄位 ${chosen.fill}）。</p>
-      <p class="form-sync-hint" data-site-sync-riser>依昇位圖帶入：網路線號 ${chosen.cable} 台、機櫃 ${chosen.cabinet} 台。可在「選擇要同步的設備」查看每台設備的值。</p>
+      <p class="form-sync-hint" data-site-sync-riser>依昇位圖帶入：網路線號 ${chosen.cable} 台、機櫃 ${chosen.cabinet} 台。依清冊帶入：建築物、樓層或設置區域 ${chosen.place} 台。可在「選擇要同步的設備」查看每台設備的值。</p>
       <div class="construction-plan-actions"><button type="button" class="outline" data-site-sync-pick ${data.rows?.length?'':'disabled'}>選擇要同步的設備</button><button type="button" class="primary" data-site-sync-confirm ${chosen.codes.length?'':'disabled'}>確認同步 ${chosen.codes.length} 台</button><button type="button" class="outline" data-site-sync-load>重新比對</button></div>`;
   }
   // 選擇要同步的設備：小視窗內可搜尋、依類型篩選、全選／取消目前列表；只有可新增或補空白的設備可以勾選。

@@ -1,7 +1,7 @@
 // Shared server validation for optional spreadsheet values. Business duplicates
 // are intentional; identifiers and authorization are supplied by the gateway.
 type Row = Record<string, unknown>;
-const deviceText: Record<string, number> = { device_no:120,device_name:160,device_brand:120,device_model:160,network_cable_no:120,cabinet:160,details:4000,notes:4000,access_station_no:80,serial_number:160 };
+const deviceText: Record<string, number> = { device_no:120,device_name:160,device_brand:120,device_model:160,network_cable_no:120,cabinet:160,details:4000,notes:4000,access_station_no:80,serial_number:160,building_name:160,floor:40,installation_location:160 };
 const historyText: Record<string, number> = { description:4000,cause:2000,handling_process:2000,result:2000,notes:2000,worker_names_text:2000 };
 const normalizeHeader=(value:string)=>value.trim().normalize('NFKC').toLocaleLowerCase('zh-Hant').replace(/[\s_\-/／（）()]/g,'');
 const sensitiveName=(value:string)=>['帳號','登入帳號','使用者帳號','登入密碼','username','loginusername','loginpassword','password'].includes(normalizeHeader(value))||/password|passwd|密碼|帳密|secret|token|api.?key/i.test(value);
@@ -61,6 +61,8 @@ export function siteSpreadsheetRow(candidate: unknown, kind: 'devices'|'history'
   if(type&&!['monitoring_host','camera','hub'].includes(type))throw Error('設備種類格式不正確。');
   if(status&&!['planned','installed','tested','active','inactive','maintenance'].includes(status))throw Error('設備狀態格式不正確。');
   result.device_type=type||null;result.status=status||null;
+  // 監控以外的承攬內容：Excel「設備類型」的文字（例如「喇叭」「讀卡機」）存於 equipment_type，與 ERP 清冊的設備類型相同欄位。
+  result.equipment_type=spreadsheetText(row.equipment_type,160)||null;
   // PostgreSQL inet provides the authoritative canonical IP validation.
   result.ip_address=spreadsheetText(row.ip_address,64)||null;
   for(const [key,max] of Object.entries({http_port:65535,resolution_width:16384,resolution_height:16384,fps:240})){
