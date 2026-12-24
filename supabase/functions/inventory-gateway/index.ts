@@ -361,7 +361,7 @@ const OPERATION_MODULES:Record<string,string[]>={
  history:["save_equipment_history","void_maintenance_event"],
  worklogs:["upsert_customer_project_work_log","delete_standalone_work_log","create_site_work_log"],
  staff_reports:["create_staff_report","read_staff_report","comment_staff_report","set_staff_report_status","link_staff_report_assignment"],
- equipment:["import_access_devices","create_site","update_site","delete_site","upsert_contract_site_entry","delete_contract_site_entry","upsert_project_site_entry","delete_project_site_entry","delete_site_entry","create_site_floor","create_site_route","create_site_device","create_site_note","create_site_asset","create_site_attachment_batch","create_contract_site_attachment_batch"],
+ equipment:["import_access_devices","create_site","update_site","delete_site","upsert_contract_site_entry","delete_contract_site_entry","batch_update_site_devices","batch_delete_site_devices","upsert_project_site_entry","delete_project_site_entry","delete_site_entry","create_site_floor","create_site_route","create_site_device","create_site_note","create_site_asset","create_site_attachment_batch","create_contract_site_attachment_batch"],
  backup:["restore_database_backup"]
 };
 function operationPermission(operation:string,payload:Row):{module:string;action:PermissionAction}|null {
@@ -1029,7 +1029,7 @@ async function queryRecords(params: URLSearchParams,user:AppUser) {
   return { records: await get(path), entity: params.get("entity"), sort: params.get("sort"), direction };
 }
 
-const MONITORING_DEVICE_SELECT = "id,site_id,project_id,construction_equipment_id,equipment_type,device_no,device_name,ip_address,device_type,network_cable_no,cabinet,device_brand,device_model,details,notes,http_port,supports_audio,resolution_width,resolution_height,fps,access_station_no,serial_number,installed_on,warranty_end_on,manual_url,spreadsheet_fields,status,credential_configured,created_by,updated_by,created_at,updated_at,row_version";
+const MONITORING_DEVICE_SELECT = "id,site_id,project_id,construction_equipment_id,equipment_type,device_no,device_name,ip_address,device_type,network_cable_no,cabinet,building_name,floor,installation_location,device_brand,device_model,details,notes,http_port,supports_audio,resolution_width,resolution_height,fps,access_station_no,serial_number,installed_on,warranty_end_on,manual_url,spreadsheet_fields,status,credential_configured,created_by,updated_by,created_at,updated_at,row_version";
 const MONITORING_SORTS: Record<string,string> = {
   updated: "updated_at",
   name: "device_name",
@@ -1037,7 +1037,16 @@ const MONITORING_SORTS: Record<string,string> = {
   type: "device_type",
   brand: "device_brand",
   cabinet: "cabinet",
+  building: "building_name",
+  floor: "floor_order",
+  location: "installation_location",
 };
+// 建築物、樓層、設置區域：沒有填寫的排最後；樓層依實際高低排序（floor_order：B1 → 1F → 10F → RF），建築物相同時再依樓層。
+function monitoringOrder(sort: string, direction: string) {
+  const field = MONITORING_SORTS[sort] || MONITORING_SORTS.updated;
+  if (!["building","floor","location"].includes(sort)) return `${field}.${direction},id.asc`;
+  return `${field}.${direction}.nullslast,${sort === "building" ? "floor_order.asc.nullslast," : ""}device_no.asc,id.asc`;
+}
 async function attachMonitoringDeviceDisplayData(records: Row[]) {
   const deviceIds = records.map(row => uuid(row.id)).filter((value): value is string => !!value);
   const siteIds = [...new Set(records.map(row => uuid(row.site_id)).filter((value): value is string => !!value))];
@@ -1124,9 +1133,8 @@ async function monitoringDevices(params: URLSearchParams) {
   const pageSize = Math.min(100, Math.max(10, Math.floor(Number(params.get("page_size")) || 25)));
   const direction = params.get("direction") === "asc" ? "asc" : "desc";
   const sort = text(params.get("sort"));
-  const sortField = MONITORING_SORTS[sort] || MONITORING_SORTS.updated;
   const search = text(params.get("search")).replace(/[,*()]/g, " ").slice(0, 80);
-  let path = `site_devices?select=${MONITORING_DEVICE_SELECT}&deleted_at=is.null&${await monitoringSiteFilter()}&order=${sortField}.${direction},id.asc&limit=${pageSize}&offset=${(page - 1) * pageSize}`;
+  let path = `site_devices?select=${MONITORING_DEVICE_SELECT}&deleted_at=is.null&${await monitoringSiteFilter()}&order=${monitoringOrder(sort,direction)}&limit=${pageSize}&offset=${(page - 1) * pageSize}`;
   const rawSiteId = text(params.get("site_id"));
   const siteId = rawSiteId ? uuid(rawSiteId) : null;
   if (rawSiteId && !siteId) throw new Error("案場編號不正確。");
@@ -1138,13 +1146,14 @@ async function monitoringDevices(params: URLSearchParams) {
   const brand = text(params.get("brand")).slice(0, 120);
   const model = text(params.get("model")).slice(0, 160);
   const cabinet = text(params.get("cabinet")).slice(0, 160);
+  const building = text(params.get("building")).slice(0, 160), floor = text(params.get("floor")).slice(0, 40);
   if (customerId) {
     const scope = await monitoringCustomerScope(customerId);
     if (!scope.sites.length) {
       return {
         records: [],
         pagination: { page, page_size: pageSize, total: 0, page_count: 1 },
-        query: { search, customer_id: customerId, type: type || "", brand, model, cabinet, sort: sort || "updated", direction },
+        query: { search, customer_id: customerId, type: type || "", brand, model, cabinet, building, floor, sort: sort || "updated", direction },
       };
     }
     path += `&site_id=in.(${scope.sites.map(row => row.id).join(",")})`;
@@ -1153,13 +1162,16 @@ async function monitoringDevices(params: URLSearchParams) {
   if (brand) path += `&device_brand=eq.${encodeURIComponent(brand)}`;
   if (model) path += `&device_model=eq.${encodeURIComponent(model)}`;
   if (cabinet) path += `&cabinet=eq.${encodeURIComponent(cabinet)}`;
+  // __blank__：只列出尚未填寫的設備，方便批次補資料。
+  if (building) path += building === "__blank__" ? "&building_name=is.null" : `&building_name=eq.${encodeURIComponent(building)}`;
+  if (floor) path += floor === "__blank__" ? "&floor=is.null" : `&floor=eq.${encodeURIComponent(floor)}`;
   const cable=text(params.get("cable")).slice(0,160);if(cable)path+=`&network_cable_no=eq.${encodeURIComponent(cable)}`;
-  if (search) path += `&or=(device_no.ilike.*${encodeURIComponent(search)}*,device_name.ilike.*${encodeURIComponent(search)}*,ip_address.ilike.*${encodeURIComponent(search)}*,device_brand.ilike.*${encodeURIComponent(search)}*,device_model.ilike.*${encodeURIComponent(search)}*,cabinet.ilike.*${encodeURIComponent(search)}*)`;
+  if (search) path += `&or=(device_no.ilike.*${encodeURIComponent(search)}*,device_name.ilike.*${encodeURIComponent(search)}*,ip_address.ilike.*${encodeURIComponent(search)}*,device_brand.ilike.*${encodeURIComponent(search)}*,device_model.ilike.*${encodeURIComponent(search)}*,cabinet.ilike.*${encodeURIComponent(search)}*,building_name.ilike.*${encodeURIComponent(search)}*,floor.ilike.*${encodeURIComponent(search)}*,installation_location.ilike.*${encodeURIComponent(search)}*)`;
   const result = await getPage(path);
   return {
     records: await attachMonitoringDeviceDisplayData(result.records),
     pagination: { page, page_size: pageSize, total: result.total, page_count: Math.max(1, Math.ceil(result.total / pageSize)) },
-    query: { search, customer_id: customerId || "", type: type || "", brand, model, cabinet, sort: sort || "updated", direction },
+    query: { search, customer_id: customerId || "", type: type || "", brand, model, cabinet, building, floor, sort: sort || "updated", direction },
   };
 }
 async function monitoringSiteFilter() {
@@ -1226,7 +1238,7 @@ async function monitoringDeviceOptions(user: AppUser, params=new URLSearchParams
   const [types, sites, filters, links] = await Promise.all([
     get("monitoring_device_types?is_active=eq.true&select=code,name,sort_order&order=sort_order.asc") as Promise<Row[]>,
     serviceId ? get(`sites?contract_service_type_id=eq.${serviceId}&status=neq.closed&select=id,site_code,site_name&order=site_code.asc`) as Promise<Row[]> : Promise.resolve([]),
-    customerId ? privateReadRpc("monitoring_customer_filters_v1",{p_customer_id:customerId},user) : Promise.resolve({types:[],brands:[],models:[],cabinets:[],network_cables:[]}),
+    customerId ? privateReadRpc("monitoring_customer_filters_v1",{p_customer_id:customerId},user) : Promise.resolve({types:[],brands:[],models:[],cabinets:[],network_cables:[],buildings:[],floors:[]}),
     serviceId ? get(`customer_contract_services?is_active=eq.true&service_type_id=eq.${serviceId}&select=customer_id`) as Promise<Row[]> : Promise.resolve([]),
   ]);
   const customerIds = [...new Set(links.map(row => uuid(row.customer_id)).filter((value): value is string => !!value))];
@@ -1370,9 +1382,22 @@ async function deleteAccount(payload: Row, actor: AppUser) {
 const SITE_DEVICE_STATUSES=["planned","installed","tested","active","inactive","maintenance"];
 const SITE_DEVICE_TEXT:Record<string,[number,string]>={device_brand:[120,"品牌"],device_model:[160,"型號"],access_station_no:[80,"站號"],network_cable_no:[120,"網路線號"],cabinet:[160,"機櫃"],
   details:[4000,"詳細資料"],notes:[4000,"備註"],serial_number:[160,"序號"],equipment_type:[160,"設備類型"]};
+// 建築物、樓層、設置區域：只處理有送出的欄位；連續空白併成一個，樓層存成半形大寫（與資料庫 site_device_location_v1 相同）。
+const SITE_DEVICE_LOCATION:Record<string,[number,string]>={building_name:[160,"建築物"],floor:[40,"樓層"],installation_location:[160,"設置區域"]};
+function siteDeviceLocation(values: Row) {
+  const row:Row={};
+  for(const [key,[max,label]] of Object.entries(SITE_DEVICE_LOCATION)){
+    if(!Object.prototype.hasOwnProperty.call(values,key))continue;
+    const raw=values[key];if(raw!==null&&raw!==undefined&&typeof raw!=="string")throw new Error(`${label}格式不正確。`);
+    let value=text(raw).replace(/\s+/g," ").trim();if(key==="floor")value=value.normalize("NFKC").toUpperCase();
+    if(value.length>max||/[\u0000-\u001f\u007f]/.test(value))throw new Error(`${label}最多 ${max} 字，且不可含控制字元。`);
+    row[key]=value||null;
+  }
+  return row;
+}
 const SITE_DEVICE_INTEGER:Record<string,[number,number,string]>={http_port:[1,65535,"連接埠"],resolution_width:[1,16384,"解析度（寬）"],resolution_height:[1,16384,"解析度（高）"],fps:[1,240,"FPS"]};
 function siteDeviceDetailInput(values: Row) {
-  const row:Row={},has=(key:string)=>Object.prototype.hasOwnProperty.call(values,key),fail=(label:string)=>{throw new Error(`${label}格式不正確。`);};
+  const row:Row=siteDeviceLocation(values),has=(key:string)=>Object.prototype.hasOwnProperty.call(values,key),fail=(label:string)=>{throw new Error(`${label}格式不正確。`);};
   for(const [key,[max,label]] of Object.entries(SITE_DEVICE_TEXT))if(has(key)){const value=nullable(values[key],max);if(value===null)fail(label);row[key]=value||null;}
   for(const [key,[min,max,label]] of Object.entries(SITE_DEVICE_INTEGER))if(has(key)){const raw=text(values[key]),value=Number(raw);if(raw&&(!Number.isInteger(value)||value<min||value>max))fail(label);row[key]=raw?value:null;}
   if(has("ip_address")){const value=ipAddress(values.ip_address);if(value===null)fail("IP 位址");row.ip_address=value||null;}
@@ -1402,10 +1427,10 @@ function mergeSpreadsheetFields(current: unknown, next: Record<string,string>) {
 }
 function monitoringDeviceInput(payload: Row) {
   const values=monitoringImportInput(payload),status=text(payload.status)||"active",audio=payload.supports_audio;
-  if(!["active","inactive","maintenance"].includes(status))throw new Error("設備狀態不正確。");
+  if(!SITE_DEVICE_STATUSES.includes(status))throw new Error("設備狀態不正確。");
   const supportsAudio=audio===null||audio===undefined||audio===""?null:audio===true||audio==="true"?true:audio===false||audio==="false"?false:undefined;
   if(supportsAudio===undefined)throw new Error("音訊欄位不正確。");
-  return {...values,status,supports_audio:supportsAudio};
+  return {...values,...siteDeviceLocation(payload),status,supports_audio:supportsAudio};
 }
 function monitoringImportInput(payload: Row) {
   const deviceName=limited(payload.device_name,160),address=ipAddress(payload.ip_address),type=monitoringDeviceType(payload.device_type);
@@ -1649,7 +1674,7 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     if(!customerId||!Array.isArray(payload.rows)||payload.rows.length<1||payload.rows.length>200||!patch||typeof patch!=="object"||Array.isArray(patch))throw new Error("請選擇客戶、1 至 200 筆設備與修改欄位。");
     const rows=payload.rows.map(candidate=>{const row=candidate as Row;const id=uuid(row?.id),version=Number(row?.row_version);if(!id||!Number.isInteger(version)||version<1)throw new Error("設備編號或版本不正確。");return{id,row_version:version};});
     if(new Set(rows.map(row=>row.id)).size!==rows.length)throw new Error("設備清單不可重複。");
-    const fields=Object.keys(patch),allowed=["device_type","device_brand","device_model","network_cable_no","cabinet","http_port","supports_audio","status","manual_url","details"];
+    const fields=Object.keys(patch),allowed=["device_type","device_brand","device_model","network_cable_no","cabinet","building_name","floor","installation_location","http_port","supports_audio","status","manual_url","details"];
     if(!fields.length||fields.some(field=>!allowed.includes(field)))throw new Error("請勾選有效的批次修改欄位。");
     const normalized=monitoringDeviceInput({device_name:"批次修改",device_type:"camera",device_brand:"未修改",device_model:"未修改",...patch as Row});
     const values=Object.fromEntries(fields.map(field=>[field,normalized[field as keyof typeof normalized]]));
@@ -1660,6 +1685,22 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     const id=uuid(payload.id),rowVersion=Number(payload.row_version);
     if(!id||!Number.isInteger(rowVersion)||rowVersion<1) throw new Error("監控設備或版本不正確。");
     return rpc("delete_monitoring_device_v1",{p_id:id,p_row_version:rowVersion,p_actor:actor});
+  }
+  // 監控以外承攬內容的設備：批次修改與批次刪除（每次 1～200 台，整批成功或整批取消；權限、範圍、版本由資料庫再次檢查）。
+  if(operation==="batch_update_site_devices"||operation==="batch_delete_site_devices") {
+    requireOperation(user,operation,payload,operation==="batch_delete_site_devices"?["admin"]:["admin","operator"]);
+    const customerId=uuid(payload.customer_id),serviceId=uuid(payload.contract_service_type_id);
+    if(!customerId||!serviceId||!Array.isArray(payload.rows)||payload.rows.length<1||payload.rows.length>200)throw new Error("請選擇客戶、承攬內容與 1 至 200 台設備。");
+    const rows=payload.rows.map(candidate=>{const row=candidate as Row,id=uuid(row?.id),version=Number(row?.row_version);if(!id||!Number.isInteger(version)||version<1)throw new Error("設備編號或版本不正確。");return{id,row_version:version};});
+    if(new Set(rows.map(row=>row.id)).size!==rows.length)throw new Error("設備清單不可重複。");
+    if(operation==="batch_delete_site_devices")return rpc("batch_delete_site_devices_v1",{p_customer_id:customerId,p_service_id:serviceId,p_rows:rows,p_actor_user_id:user!.id});
+    const patch=payload.patch;
+    if(!patch||typeof patch!=="object"||Array.isArray(patch))throw new Error("請勾選有效的批次修改欄位。");
+    const fields=Object.keys(patch),allowed=["equipment_type","device_brand","device_model","network_cable_no","cabinet","building_name","floor","installation_location","status","installed_on","warranty_end_on","notes"];
+    if(!fields.length||fields.some(field=>!allowed.includes(field)))throw new Error("請勾選有效的批次修改欄位。");
+    const values=siteDeviceDetailInput(patch as Row);
+    if(fields.includes("status")){const status=text((patch as Row).status);if(!SITE_DEVICE_STATUSES.includes(status))throw new Error("設備狀態不正確。");values.status=status;}
+    return rpc("batch_update_site_devices_v1",{p_customer_id:customerId,p_service_id:serviceId,p_rows:rows,p_patch:values,p_actor_user_id:user!.id});
   }
   if(operation==="import_access_devices") {
     requireOperation(user,operation,payload,["admin","operator"]);
