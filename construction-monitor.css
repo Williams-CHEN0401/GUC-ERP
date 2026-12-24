@@ -413,6 +413,11 @@ html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .m
 .drawing-viewport .drawing-marker span { position:absolute; top:100%; left:50%; transform:translateX(-50%); margin-top:2px; padding:0 4px; border-radius:3px; background:var(--point-color,#126445); color:#fff; font-size:11px; font-weight:700; line-height:16px; white-space:nowrap; pointer-events:none; }
 .drawing-viewport .drawing-marker[data-anchor="label"] { width:30px; height:20px; border-radius:4px; background:transparent; border-style:dashed; }
 .drawing-viewport .drawing-marker[data-anchor="label"] span { display:none; }
+/* 有修改權限時可直接拖曳標記調整設備位置；拖曳中的標記以橘色外框標示（與昇位圖相同）。 */
+.drawing-viewport { -webkit-touch-callout:none; }
+.drawing-viewport.can-move-marker .drawing-marker { cursor:move; }
+.drawing-viewport.is-dragging .drawing-marker { cursor:grabbing; }
+.drawing-viewport .drawing-marker.is-grabbed { z-index:6; animation:none; border-color:#c76b12; box-shadow:0 0 0 3px #c76b1266; }
 .drawing-marker.is-highlight { z-index:5; animation:drawing-pulse 1.2s ease-in-out 4; box-shadow:0 0 0 4px #ffd24a, 0 0 0 7px #c0392b; }
 @keyframes drawing-pulse { 50% { box-shadow:0 0 0 8px #ffd24a, 0 0 0 12px #c0392b88; } }
 @media (prefers-reduced-motion:reduce){ .drawing-marker.is-highlight { animation:none; } }

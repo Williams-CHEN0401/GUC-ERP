@@ -658,13 +658,15 @@ function drawingAssignPanel(row){
 }
 function paintDrawingMarkers(view) {
   updateGalleryPointList(view);
+  const undo=view.host.querySelector('[data-marker-undo]');if(undo)undo.disabled=lastMarkerMove(view)<0;
   const layer=view.host.querySelector('.drawing-markers');
   layer.replaceChildren();
   for(const [code,pos] of Object.entries(view.row.drawing_markers || {})){
     if(!view.codes.includes(code))continue;
     const key=view.progress.get(code)||'pending';
-    for(const [kind,anchor] of [['icon',pos],['label',pos.label]]){
-      if(!Number.isFinite(anchor?.x)||!Number.isFinite(anchor.y))continue;
+    for(const [kind,saved] of [['icon',pos],['label',pos.label]]){
+      if(!Number.isFinite(saved?.x)||!Number.isFinite(saved.y))continue;
+      const held=view.drag?.code===code&&view.drag.kinds.includes(kind)?view.drag:null,anchor=markerAnchor(held?.at,kind)||saved;
       const button=document.createElement('button');
       button.type='button';button.className='drawing-marker';button.dataset.markerCode=code;button.dataset.anchor=kind;
       button.title=code+' · '+drawingProgressLabels[key];button.dataset.pointState=key;button.setAttribute('aria-label',code+(kind==='label'?' 編號':' 圖示')+' · '+drawingProgressLabels[key]);
@@ -672,9 +674,79 @@ function paintDrawingMarkers(view) {
       if(kind==='icon'){const icon=document.createElement('img');icon.alt='';icon.src=drawingMarkerIcon(code,view.row);button.append(icon);}
       const tag=document.createElement('span');tag.textContent=code;button.append(tag);
       if(code===view.highlight)button.classList.add('is-highlight');
+      if(held&&(held.moved||held.touch))button.classList.add('is-grabbed');
       layer.append(button);
     }
   }
+}
+
+/* ---------- 直接拖曳圖上的標記調整設備位置 ---------- */
+// 沿用設定點位的儲存操作（權限、範圍與多人修改檢查都在伺服器）。
+// 設備圖示與圖上的編號重疊時視為同一台設備一起移動；分開標示時各自移動（編號框對準的是圖上印的編號）。
+const MARKER_TOGETHER=.02;
+const markerAnchor=(position,kind)=>kind==='label'?position?.label:position;
+const markerPlaced=anchor=>Number.isFinite(anchor?.x)&&Number.isFinite(anchor.y);
+const markerElement=(view,code,kind)=>view.host.querySelector(`[data-marker-code="${CSS.escape(code)}"][data-anchor="${kind}"]`);
+function markerKinds(position,kind){
+  const label=position?.label;
+  return markerPlaced(position)&&markerPlaced(label)&&Math.max(Math.abs(position.x-label.x),Math.abs(position.y-label.y))<MARKER_TOGETHER?['icon','label']:[kind];
+}
+// 移動後的位置：限制在工程圖範圍（0～1）內，一起移動的圖示與編號保持相對位置。
+function shiftMarker(position,kinds,dx,dy){
+  const anchors=kinds.map(kind=>markerAnchor(position,kind));
+  const shift=(axis,d)=>Math.max(-Math.min(...anchors.map(a=>a[axis])),Math.min(1-Math.max(...anchors.map(a=>a[axis])),d));
+  const x=shift('x',dx),y=shift('y',dy),limit=n=>Math.max(0,Math.min(1,n));
+  return kinds.reduce((next,kind)=>{const a=markerAnchor(position,kind),to={x:limit(a.x+x),y:limit(a.y+y)};return kind==='label'?{...next,label:to}:{...next,...to};},{...position});
+}
+const sameMarker=(a,b,kinds)=>kinds.every(kind=>{const m=markerAnchor(a,kind),n=markerAnchor(b,kind);return markerPlaced(m)&&markerPlaced(n)&&m.x===n.x&&m.y===n.y;});
+// 只有圖示與編號分開標示時才說明移動的是哪一個。
+const markerMoveName=(code,kinds,position)=>kinds.length>1||!markerPlaced(position)||!markerPlaced(position.label)?`${code} `:kinds[0]==='label'?`${code} 圖上的編號`:`${code} 的設備圖示`;
+// 其他點位操作（設定、移除、指定設備）儲存中時不能拖曳；連續拖曳時排隊依序儲存。
+function canMoveMarker(view){return !!view.editable&&(!view.pending||view.markerQueue.length>0);}
+// 只能復原目前仍在該位置的移動（之後被移除、重新設定或由其他人改過的不復原）。
+function lastMarkerMove(view){
+  return (view.markerMoves||[]).map(({code,kinds,to})=>sameMarker(view.row?.drawing_markers?.[code],to,kinds)).lastIndexOf(true);
+}
+function moveDrawingMarker(view,code,kinds,to,undone=false){
+  const before=view.row.drawing_markers?.[code];
+  if(!canMoveMarker(view)||!before||sameMarker(before,to,kinds)){paintDrawingMarkers(view);return;}
+  const after=kinds.reduce((next,kind)=>{const {x,y}=markerAnchor(to,kind);return kind==='label'?{...next,label:{x,y}}:{...next,x,y};},{...before});
+  if(!undone)view.markerMoves=[...view.markerMoves.slice(-49),{code,kinds,from:before,to:after}];
+  view.markerQueue.push({code,before,after,message:undone?`已將 ${markerMoveName(code,kinds,after)}移回原位，已自動儲存。`:`已移動 ${markerMoveName(code,kinds,after).trim()}，已自動儲存。`});
+  view.row.drawing_markers={...view.row.drawing_markers,[code]:after};
+  void saveMarkerMoves(view);
+}
+function undoMarkerMove(view){
+  const at=lastMarkerMove(view);if(at<0||!canMoveMarker(view))return;
+  const {code,kinds,from}=view.markerMoves[at];view.markerMoves=view.markerMoves.filter((_,i)=>i!==at);
+  moveDrawingMarker(view,code,kinds,from,true);
+}
+async function saveMarkerMoves(view){
+  // 儲存期間可能已切換或重新開啟工程圖：只更新仍顯示這張圖的畫面。
+  const show=text=>{const live=activeDrawingAnnotation;if(live?.row!==view.row||!live.viewport)return;paintDrawingMarkers(live);live.host.querySelector('[data-marker-status]').textContent=text;};
+  show('儲存位置中…');
+  if(view.pending)return;
+  view.pending=true;
+  try{
+    let message='';
+    while(view.markerQueue.length){
+      const {code,before,after}=view.markerQueue[0];
+      const data=await apiRequest({operation:'save_construction_drawing_marker',payload:{asset_id:view.row.id,sha256:view.row.sha256,code,expected:before,position:after}});
+      message=view.markerQueue.shift().message;
+      view.row.drawing_markers=view.markerQueue.reduce((all,move)=>({...all,[move.code]:move.after}),data.result);
+    }
+    show(message);
+  }catch(error){
+    // 沒有儲存的移動全部退回，再讀取伺服器上的最新點位。
+    const text=`移動沒有儲存：${error.message}`;
+    for(const move of view.markerQueue.splice(0).reverse())view.row.drawing_markers={...view.row.drawing_markers,[move.code]:move.before};
+    show(text);showToast(text,'設備位置沒有儲存');
+    try{
+      const latest=(await apiRequest({method:'GET',scope:'construction_drawings',planId:view.row.construction_plan_id})).drawings?.find(d=>d.id===view.row.id);
+      if(latest&&latest.sha256===view.row.sha256){view.row.drawing_markers=latest.drawing_markers;show(`${text}（圖面已更新為最新位置）`);}
+      else if(activeDrawingAnnotation===view)await refreshConstructionDrawings();
+    }catch{}
+  }finally{view.pending=false;}
 }
 
 /* ---------- 工程圖檢視：縮放、拖曳、雙指縮放、適應視窗、全螢幕 ---------- */
@@ -701,14 +773,49 @@ function initDrawingViewport(view){
   const viewport=view.viewport,z=view.zoom={scale:1,x:0,y:0,fit:0,width:0,height:0};
   const img=view.stage.querySelector('img');
   img.addEventListener('load',()=>{z.width=img.naturalWidth;z.height=img.naturalHeight;view.stage.style.width=z.width+'px';view.stage.style.height=z.height+'px';drawingFit(view);if(view.pendingFocus){focusDrawingMarker(view,view.pendingFocus);view.pendingFocus=null;}},{once:true});
-  const pointers=new Map();let start=null;
-  viewport.addEventListener('wheel',event=>{event.preventDefault();const r=viewport.getBoundingClientRect();drawingZoomAt(view,event.deltaY<0?1.2:1/1.2,event.clientX-r.left,event.clientY-r.top);},{passive:false});
+  const pointers=new Map();let start=null,holdTimer=0;
+  // 滑鼠直接拖曳標記；觸控按住標記後才拖曳，一般滑動仍是移動工程圖。
+  const release=()=>{clearTimeout(holdTimer);holdTimer=0;};
+  const mark=(d,on)=>{for(const kind of d.kinds)markerElement(view,d.code,kind)?.classList.toggle('is-grabbed',on);};
+  const grab=(code,kind,event,touch=false)=>{
+    const kinds=markerKinds(view.row.drawing_markers?.[code],kind);
+    view.drag={code,kinds,touch,pointer:event.pointerId,x:event.clientX,y:event.clientY,moved:false,at:null};if(touch)mark(view.drag,true);
+  };
+  viewport.classList.toggle('can-move-marker',!!view.editable);
+  viewport.addEventListener('contextmenu',event=>{if(view.drag||holdTimer)event.preventDefault();});
+  viewport.addEventListener('wheel',event=>{event.preventDefault();if(view.drag)return;const r=viewport.getBoundingClientRect();drawingZoomAt(view,event.deltaY<0?1.2:1/1.2,event.clientX-r.left,event.clientY-r.top);},{passive:false});
   viewport.addEventListener('pointerdown',event=>{
-    if(event.pointerType==='mouse'&&event.button!==0)return;
+    release();if(event.pointerType==='mouse'&&event.button!==0||view.drag)return;
+    const marker=z.fit&&!pointers.size&&canMoveMarker(view)&&event.target.closest('[data-marker-code]');
+    // 開始拖曳後才擷取指標：只點一下時 click 仍落在標記上（查看施工進度）。
+    if(marker&&event.pointerType!=='touch'){grab(marker.dataset.markerCode,marker.dataset.anchor,event);return;}
+    if(marker){
+      const {markerCode,anchor}=marker.dataset;
+      holdTimer=setTimeout(()=>{
+        holdTimer=0;const at=pointers.get(event.pointerId);
+        if(!at||pointers.size!==1||start?.moved||!canMoveMarker(view))return;
+        if(!markerElement(view,markerCode,anchor))return;
+        grab(markerCode,anchor,{pointerId:event.pointerId,clientX:at.x,clientY:at.y},true);
+        pointers.clear();start=null;try{viewport.setPointerCapture(event.pointerId);}catch{}
+      },350);
+    }
     pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
     start={x:z.x,y:z.y,scale:z.scale,points:new Map([...pointers].map(([k,v])=>[k,{...v}])),moved:false};
   });
   viewport.addEventListener('pointermove',event=>{
+    const d=view.drag;
+    if(d){
+      if(event.pointerId!==d.pointer)return;
+      // 在圖面外放開滑鼠時收不到放開事件：游標回到圖面時結束拖曳。
+      if(event.pointerType==='mouse'&&!event.buttons){end(event);return;}
+      const dx=event.clientX-d.x,dy=event.clientY-d.y;
+      if(!d.moved){if(Math.hypot(dx,dy)<6)return;d.moved=true;viewport.classList.add('is-dragging');mark(d,true);try{viewport.setPointerCapture(event.pointerId);}catch{}}
+      const from=view.row.drawing_markers?.[d.code];if(!from)return;
+      // 以工程圖原始尺寸的標準化座標（0～1）計算，縮放或裝置不同都不會偏移，也不會移出工程圖。
+      d.at=shiftMarker(from,d.kinds,dx/(z.width*z.scale),dy/(z.height*z.scale));
+      for(const kind of d.kinds){const element=markerElement(view,d.code,kind),to=markerAnchor(d.at,kind);if(element){element.style.left=(to.x*100)+'%';element.style.top=(to.y*100)+'%';}}
+      return;
+    }
     if(!pointers.has(event.pointerId)||!start)return;
     pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
     const r=viewport.getBoundingClientRect();
@@ -728,6 +835,17 @@ function initDrawingViewport(view){
     }
   });
   const end=event=>{
+    const d=view.drag;
+    if(d){
+      if(event.pointerId!==d.pointer)return;
+      view.drag=null;viewport.classList.remove('is-dragging');mark(d,false);
+      // 沒有移動就是點選；按住後放開不當作點選。
+      if(d.moved||d.touch)view.suppressClick=Date.now();
+      if(d.moved&&d.at&&event.type!=='pointercancel')moveDrawingMarker(view,d.code,d.kinds,d.at);
+      else if(d.moved)paintDrawingMarkers(view);
+      return;
+    }
+    release();
     if(!pointers.has(event.pointerId))return;
     pointers.delete(event.pointerId);
     if(start?.moved){view.suppressClick=Date.now();viewport.classList.remove('is-dragging');}
@@ -738,7 +856,7 @@ function initDrawingViewport(view){
   resize.observe(viewport);
   const fullscreen=()=>{view.autoFit=true;requestAnimationFrame(()=>drawingFit(view));const b=view.host.querySelector('[data-drawing-fullscreen]');if(b)b.textContent=document.fullscreenElement===view.host||view.host.classList.contains('is-pseudo-fullscreen')?'離開全螢幕':'全螢幕';};
   document.addEventListener('fullscreenchange',fullscreen);
-  view.cleanup=()=>{resize.disconnect();document.removeEventListener('fullscreenchange',fullscreen);};
+  view.cleanup=()=>{release();view.drag=null;resize.disconnect();document.removeEventListener('fullscreenchange',fullscreen);};
 }
 function focusDrawingMarker(view,code){
   const pos=view.row.drawing_markers?.[code],z=view.zoom;
@@ -797,7 +915,7 @@ async function showDrawingAnnotation(id) {
   const codes=drawingCodes(row);
   const editable=ctx.contexts.some(c=>c.construction_plan_id===plan?.id && c.can_upload);
   drawPager(id);
-  const view={host,row,codes,progress:drawingProgressByCode(ctx.plans),abort:new AbortController(),pending:false,lookup:0};
+  const view={host,row,codes,progress:drawingProgressByCode(ctx.plans),abort:new AbortController(),pending:false,lookup:0,editable,drag:null,markerQueue:[],markerMoves:[]};
   activeDrawingAnnotation=view;host.hidden=false;host.textContent='正在讀取工程圖…';
   try {
     const response=await fetch(NAS_API_ENDPOINT+'?mode=drawing&asset_id='+encodeURIComponent(id),{headers:{Authorization:'Bearer '+accessToken},cache:'no-store',signal:view.abort.signal});
@@ -811,11 +929,11 @@ async function showDrawingAnnotation(id) {
     if(view!==activeDrawingAnnotation || !host.isConnected)return;
     const progressEditable=codes.length&&equipmentProgressRows(ctx.plans,new Set(codes)).length>0;
     host.innerHTML=`<div class="construction-drawing-toolbar drawing-viewer-toolbar"><h3>${esc(drawingTitle(row))}${drawingCategoryText(row)?`<small>${esc(drawingCategoryText(row))}</small>`:''}</h3>
-        <div class="drawing-zoom-controls" role="group" aria-label="工程圖工具">${progressEditable?'<button type="button" class="outline" data-drawing-progress>更新本圖設備進度</button>':''}<button type="button" class="outline" data-drawing-zoom-out aria-label="縮小">－</button><output data-zoom-level>100%</output><button type="button" class="outline" data-drawing-zoom-in aria-label="放大">＋</button><button type="button" class="outline" data-drawing-fit>適應視窗</button><button type="button" class="outline" data-drawing-reset>重設視角</button><button type="button" class="outline" data-drawing-fullscreen>全螢幕</button><button type="button" class="outline" data-drawing-panel aria-expanded="true">設備清單</button><button type="button" class="outline" data-marker-close>收合工程圖</button></div></div>
+        <div class="drawing-zoom-controls" role="group" aria-label="工程圖工具">${progressEditable?'<button type="button" class="outline" data-drawing-progress>更新本圖設備進度</button>':''}${editable&&codes.length?'<button type="button" class="outline" data-marker-undo disabled>復原移動</button>':''}<button type="button" class="outline" data-drawing-zoom-out aria-label="縮小">－</button><output data-zoom-level>100%</output><button type="button" class="outline" data-drawing-zoom-in aria-label="放大">＋</button><button type="button" class="outline" data-drawing-fit>適應視窗</button><button type="button" class="outline" data-drawing-reset>重設視角</button><button type="button" class="outline" data-drawing-fullscreen>全螢幕</button><button type="button" class="outline" data-drawing-panel aria-expanded="true">設備清單</button><button type="button" class="outline" data-marker-close>收合工程圖</button></div></div>
       ${drawingLegend()}
       ${editable&&plan?.drawing_points?.length?drawingAssignPanel(row):''}
       ${editable&&codes.length?`<details class="drawing-locator-settings"><summary>設定原圖點位</summary><fieldset class="drawing-locator"><legend>設定原圖點位</legend><label>設備編號<select data-marker-select><option value="">請選擇編號</option>${codes.map(c=>`<option value="${esc(c)}">${esc(equipmentLabel(drawingPoint(c).point))}</option>`).join('')}</select></label><label>定位對象<select data-marker-kind><option value="pair">編號 → 設備圖示</option><option value="icon">設備圖示</option><option value="label">圖上的編號</option></select></label>
-        <small>選擇設備後，先點圖上的編號，再點同一台設備的圖示。若圖上只有其中一種標記，可切換定位對象。拖曳可移動工程圖，不會誤設點位。</small><button type="button" class="outline danger" data-marker-remove>移除所選定位</button></fieldset></details>`:''}
+        <small>選擇設備後，先點圖上的編號，再點同一台設備的圖示。若圖上只有其中一種標記，可切換定位對象。拖曳空白處可移動工程圖，不會誤設點位；已定位的標記可直接在圖上拖曳調整位置。</small><button type="button" class="outline danger" data-marker-remove>移除所選定位</button></fieldset></details>`:''}
       <div class="drawing-workspace"><div class="drawing-canvas"><div class="drawing-viewport" tabindex="0" aria-label="工程圖：滾輪或雙指縮放，拖曳移動"><div class="drawing-stage"><img alt="工程圖" draggable="false"><div class="drawing-markers"></div></div></div><aside class="drawing-note" hidden role="status"></aside></div>
       <aside class="gallery-point-list drawing-side-panel"><div class="drawing-panel-head"><b>設備清單</b><small data-panel-count></small></div><label>搜尋<input type="search" data-panel-search placeholder="編號、名稱、類型"></label><details open><summary>本圖已定位</summary><div data-panel-located></div></details><details open><summary>本圖未定位</summary><div data-panel-waiting></div></details></aside></div>
       ${pdf?.pages>1?`<p class="form-sync-hint" data-pdf-pages>此 PDF 共 ${pdf.pages} 頁，設備點位只放在第 1 頁；其他樓層或區域請分開上傳成單頁工程圖。</p>`:''}
@@ -824,7 +942,7 @@ async function showDrawingAnnotation(id) {
     initDrawingViewport(view);
     host.querySelector('.drawing-stage img').src=src;paintDrawingMarkers(view);
     const count=Object.keys(row.drawing_markers||{}).filter(c=>codes.includes(c)).length;
-    host.querySelector('[data-marker-status]').textContent=`已定位 ${count}／${codes.length}。點選標記可查看施工進度；滾輪或雙指縮放、拖曳移動。`;
+    host.querySelector('[data-marker-status]').textContent=`已定位 ${count}／${codes.length}。點選標記可查看施工進度；滾輪或雙指縮放、拖曳移動。${editable&&count?'拖曳標記可調整設備位置（手機請先按住標記），放開後自動儲存。':''}`;
   }catch(error){if(view===activeDrawingAnnotation){host.textContent='工程圖讀取失敗。';throw error;}}
 }
 
@@ -919,6 +1037,7 @@ document.addEventListener('click',async event=>{
       const panel=event.target.closest('[data-drawing-panel]');
       if(panel){const hidden=view.host.classList.toggle('is-panel-hidden');panel.setAttribute('aria-expanded',String(!hidden));requestAnimationFrame(()=>{if(view.autoFit!==false)drawingFit(view);});return;}
     }
+    if(event.target.closest('[data-marker-undo]')){undoMarkerMove(view);return;}
     if(event.target.closest('[data-marker-close]')){closeDrawingAnnotations();return;}
     const overview=event.target.closest('[data-overview-mode]');
     if(overview){showDrawingGrid(null,{waiting:overview.dataset.overviewMode==='waiting'});return;}
