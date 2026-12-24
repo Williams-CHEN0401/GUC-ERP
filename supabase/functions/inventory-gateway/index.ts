@@ -1427,7 +1427,7 @@ function mergeSpreadsheetFields(current: unknown, next: Record<string,string>) {
 }
 function monitoringDeviceInput(payload: Row) {
   const values=monitoringImportInput(payload),status=text(payload.status)||"active",audio=payload.supports_audio;
-  if(!["active","inactive","maintenance"].includes(status))throw new Error("設備狀態不正確。");
+  if(!SITE_DEVICE_STATUSES.includes(status))throw new Error("設備狀態不正確。");
   const supportsAudio=audio===null||audio===undefined||audio===""?null:audio===true||audio==="true"?true:audio===false||audio==="false"?false:undefined;
   if(supportsAudio===undefined)throw new Error("音訊欄位不正確。");
   return {...values,...siteDeviceLocation(payload),status,supports_audio:supportsAudio};

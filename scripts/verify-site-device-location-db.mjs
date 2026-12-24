@@ -58,6 +58,7 @@ const sync=(dry,code)=>`public.sync_construction_roster_site_v1('${admin}'::uuid
 const projectSite=`(select id from public.sites where customer_id='${project.customer}' and contract_service_type_id='${surveillance}')`;
 const monitoringIds=`d.id in (select x.id from public.site_devices x where x.site_id='${monitoring.site}' and x.deleted_at is null and x.device_brand is not null and x.device_model is not null and x.status='active' order by x.id limit 3)`;
 const monitoringBatch=patch=>`public.batch_update_monitoring_devices_v1('${monitoring.customer}'::uuid,${versions(monitoringIds)},${json(patch)},'${admin}'::uuid)`;
+const monitoringPlanned=patch=>`public.batch_update_monitoring_devices_v1('${monitoring.customer}'::uuid,${versions('d.id in (select id from verify_planned)')},${json(patch)},'${admin}'::uuid)`;
 
 const out=psql(`begin;
 set local lock_timeout='5s';
@@ -77,6 +78,15 @@ ${step('monitoring mixed saved',`select jsonb_agg(distinct jsonb_build_array(d.b
 ${step('monitoring filters',`select public.monitoring_customer_filters_v1('${monitoring.customer}'::uuid)->'buildings'`)}
 ${step('monitoring single save',`select to_jsonb(public.save_monitoring_device_v4(d.id,d.row_version,'${monitoring.customer}'::uuid,jsonb_build_object('device_name',d.device_name,'device_type',d.device_type,'device_brand',d.device_brand,'device_model',d.device_model,'status','active','ip_address',d.ip_address,'floor','b1f'),null,'${admin}'::uuid)) from public.site_devices d where ${monitoringIds} order by d.id limit 1`)}
 ${fails('monitoring stale version',`public.batch_update_monitoring_devices_v1('${monitoring.customer}'::uuid,(select jsonb_agg(r||'{"row_version":999999}'::jsonb) from jsonb_array_elements(${versions(monitoringIds)}) r),'{"floor":"9F"}'::jsonb,'${admin}'::uuid)`)}
+-- 已規劃的監控設備：單筆與批次修改保留原狀態，也可改成其他狀態；不存在的狀態仍拒絕。
+create temp table verify_planned on commit drop as select d.id from public.site_devices d where ${monitoringIds};
+update public.site_devices d set status='planned' where d.id in (select id from verify_planned);
+${step('planned batch keeps status',`select ${monitoringPlanned({cabinet:'RK-P'})}`)}
+${step('planned batch saved',`select jsonb_agg(distinct jsonb_build_array(d.status,d.cabinet)) from public.site_devices d join verify_planned p on p.id=d.id`)}
+${step('planned single save',`select to_jsonb(public.save_monitoring_device_v4(d.id,d.row_version,'${monitoring.customer}'::uuid,jsonb_build_object('device_name',d.device_name,'device_type',d.device_type,'device_brand',d.device_brand,'device_model',d.device_model,'status',d.status,'ip_address',d.ip_address,'floor','4F'),null,'${admin}'::uuid)) from public.site_devices d join verify_planned p on p.id=d.id order by d.id limit 1`)}
+${step('planned to installed',`select ${monitoringPlanned({status:'installed'})}`)}
+${step('installed saved',`select jsonb_agg(distinct d.status) from public.site_devices d join verify_planned p on p.id=d.id`)}
+${fails('unknown monitoring status',monitoringPlanned({status:'broken'}))}
 ${step('import insert',`select ${importRows([{source_row:2,device_no:A,device_name:'喇叭 1',equipment_type:'吸頂喇叭',building_name:'行政大樓',floor:'1f',installation_location:'大廳',spreadsheet_fields:{}},{source_row:3,device_no:B,device_name:'喇叭 2',equipment_type:'吸頂喇叭',spreadsheet_fields:{}},{source_row:4,device_no:C,device_name:'擴大機',spreadsheet_fields:{}}])}-'import_id'`)}
 ${step('import saved',snapshot(mine))}
 ${step('import overwrite keeps blanks',`select ${importRows([{source_row:2,device_no:A,building_name:'',floor:'2F',equipment_type:'壁掛喇叭',spreadsheet_fields:{}}])}-'import_id'`)}
@@ -135,6 +145,8 @@ assert.deepEqual(value['monitoring mixed batch'],{updated:3});assert.deepEqual(v
 assert(value['monitoring filters'].includes('行政大樓'));
 assert.equal(value['monitoring single save'].floor,'B1F');assert.equal(value['monitoring single save'].building_name,'行政大樓');
 assert.match(value['monitoring stale version'],/已被其他使用者更新/);
+assert.deepEqual(value['planned batch keeps status'],{updated:3});assert.deepEqual(value['planned batch saved'],[['planned','RK-P']]);assert.deepEqual([value['planned single save'].status,value['planned single save'].floor],['planned','4F']);
+assert.deepEqual(value['planned to installed'],{updated:3});assert.deepEqual(value['installed saved'],['installed']);assert.match(value['unknown monitoring status'],/狀態必須填寫/);
 assert.deepEqual(value['import insert'],{inserted:3,updated:0,unchanged:0,replayed:false});
 assert.equal(value['import saved'][A].type,'吸頂喇叭');assert.equal(value['import saved'][A].floor,'1F');assert.equal(value['import saved'][A].location,'大廳');assert.equal(value['import saved'][C].type,null);
 assert.deepEqual(value['import overwrite keeps blanks'],{inserted:0,updated:1,unchanged:0,replayed:false});

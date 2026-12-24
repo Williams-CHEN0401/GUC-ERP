@@ -11,6 +11,7 @@ set local statement_timeout='60s';
 -- 4. 已刪除設備的編號可以再次使用（新增設備時只檢查未刪除的設備）。
 -- 5. Excel 匯入與範本可使用這三個欄位；已儲存的設備範本在最後加上缺少的欄位，讓下載範本、匯入與匯出的格式一致。
 -- 6. ERP 清冊同步：建築物、樓層、設置區域各自寫入欄位（只補空白），不再寫進備註；已同步設備的備註不變。
+-- 7. 監控設備的單筆與批次修改接受資料表允許的六種狀態（原本只接受啟用、停用、維護中，已規劃的設備一編輯就會變成啟用，批次修改則整批失敗）。
 
 alter table public.site_devices
   add column building_name text constraint site_devices_building_name_check check(char_length(building_name)<=160),
@@ -84,6 +85,15 @@ begin
  return new;
 end $$;
 
+-- 監控設備：實際寫入的函式只放寬狀態檢查，其餘內容不變；找不到原本的檢查時中止，不覆寫未知版本。
+do $do$
+declare v_definition text:=pg_get_functiondef('public.upsert_monitoring_device_v2(uuid,integer,uuid,text,text,text,text,text,text,text,text,integer,boolean,integer,integer,integer,text,text,jsonb,text)'::regprocedure);
+  v_from text:=$$p_status not in ('active', 'inactive', 'maintenance')$$; v_to text:=$$p_status not in ('planned', 'installed', 'tested', 'active', 'inactive', 'maintenance')$$;
+begin
+  if char_length(v_definition)-char_length(replace(v_definition,v_from,''))<>char_length(v_from) then raise exception 'upsert_monitoring_device_v2 baseline changed; review before replacing'; end if;
+  execute replace(v_definition,v_from,v_to);
+end $do$;
+
 -- 監控設備：單筆修改。
 CREATE OR REPLACE FUNCTION public.save_monitoring_device_v4(p_id uuid, p_row_version integer, p_customer_id uuid, p_values jsonb, p_credential jsonb, p_actor_user_id uuid)
  RETURNS site_devices
@@ -97,7 +107,7 @@ begin
   if p_values is null or jsonb_typeof(p_values)<>'object' or exists(select 1 from jsonb_object_keys(p_values) k where k not in ('device_name','ip_address','device_type','network_cable_no','cabinet','device_brand','device_model','details','http_port','supports_audio','manual_url','status','building_name','floor','installation_location')) then raise exception '設備修改欄位不正確。'; end if;
   v_location:=public.site_device_location_v1(p_values);
   if nullif(btrim(p_values->>'device_name'),'') is null or nullif(btrim(p_values->>'device_brand'),'') is null or nullif(btrim(p_values->>'device_model'),'') is null
-    or coalesce(p_values->>'device_type','') not in ('camera','monitoring_host','hub') or coalesce(p_values->>'status','') not in ('active','inactive','maintenance') then raise exception '設備名稱、類型、品牌、型號與狀態必須填寫。'; end if;
+    or coalesce(p_values->>'device_type','') not in ('camera','monitoring_host','hub') or coalesce(p_values->>'status','') not in ('planned','installed','tested','active','inactive','maintenance') then raise exception '設備名稱、類型、品牌、型號與狀態必須填寫。'; end if;
   select t.id into v_service from public.contract_service_types t join public.customer_contract_services c on c.service_type_id=t.id
     where c.customer_id=p_customer_id and c.is_active and t.is_active and t.code='surveillance' for share of c,t;
   if v_service is null then raise exception '此客戶沒有有效的監控承攬關聯。'; end if;

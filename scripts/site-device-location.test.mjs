@@ -58,6 +58,15 @@ test('monitoring devices accept the location fields in single and batch saves, o
   const old=harness('operator');assert.equal((await old.send('upsert_monitoring_device',device)).status,201);assert.ok(!('building_name'in old.calls[0].args.p_values)&&!('floor'in old.calls[0].args.p_values));
   const batch=harness('operator');assert.equal((await batch.send('batch_update_monitoring_devices',{customer_id:id(2),rows,patch:{floor:'３f',building_name:''}})).status,201);assert.deepEqual(batch.calls[0].args.p_patch,{building_name:null,floor:'3F'});
 });
+test('monitoring saves accept every status the table allows and never replace it silently',async()=>{
+  const device={customer_id:id(2),device_name:'Camera',device_type:'camera',device_brand:'Test',device_model:'Cam'};
+  for(const status of ['planned','installed','tested','active','inactive','maintenance']){
+    const h=harness('operator');assert.equal((await h.send('upsert_monitoring_device',{...device,id:id(10),row_version:2,status})).status,201,status);assert.equal(h.calls[0].args.p_values.status,status);
+    const batch=harness('operator');assert.equal((await batch.send('batch_update_monitoring_devices',{customer_id:id(2),rows,patch:{status}})).status,201,status);assert.deepEqual(batch.calls[0].args.p_patch,{status});
+  }
+  const added=harness('operator');await added.send('upsert_monitoring_device',device);assert.equal(added.calls[0].args.p_values.status,'active');
+  for(const operation of ['upsert_monitoring_device','batch_update_monitoring_devices']){const h=harness('operator'),r=await h.send(operation,{...device,rows,status:'broken',patch:{status:'broken'}});assert.ok(r.status>=400);assert.equal(h.calls.length,0);}
+});
 test('monitoring list filters, searches and sorts by building and floor',async()=>{
   const filtered=await harness().list('&building='+encodeURIComponent('行政大樓')+'&floor=2F&search='+encodeURIComponent('走廊')+'&sort=building&direction=desc');
   assert.equal(filtered.status,200,JSON.stringify(filtered.body));const query=decodeURIComponent(filtered.path);
@@ -95,5 +104,7 @@ test('migration extends site_devices in place and keeps every function service-r
   const created=[...sql.matchAll(/^create function public\.(\w+)\(/gmi)].map(match=>match[1]);
   assert.deepEqual(created,['site_device_location_v1','floor_order','site_device_batch_scope_v1','batch_update_site_devices_v1','batch_delete_site_devices_v1']);
   for(const name of created){assert.match(sql,new RegExp(`revoke all on function public\\.${name}\\([^)]*\\) from public,anon,authenticated;`));assert.match(sql,new RegExp(`grant execute on function public\\.${name}\\([^)]*\\) to service_role;`));}
+  // 監控存檔接受六種狀態；資料庫既有的寫入函式只替換狀態檢查，版本不符時中止。
+  assert.match(sql,/baseline changed; review before replacing/);assert.doesNotMatch(sql,/coalesce\(p_values->>'status',''\) not in \('active','inactive','maintenance'\)/);
   assert.match(sql,/with \(security_invoker=true\)/);assert.doesNotMatch(sql,/security definer/i);
 });
