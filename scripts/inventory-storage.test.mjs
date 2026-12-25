@@ -476,7 +476,7 @@ test('ticked items and boxes are summarised, pruned after reload and checked per
 
 test('unplaced lists get checkboxes, a select-all and one batch placement path shared with the dropdown picker',()=>{
  assert.match(frontend,/const check=\(kind,id\)=>canPlace\?`<label class="storage-select"><input type="checkbox" data-st-select="\$\{kind\}"/,'checkboxes only with the place permission');
- assert.match(frontend,/<li>\$\{check\('items',i\.id\)\}/);assert.match(frontend,/<li>\$\{it\?check\('boxes',r\.id\):''\}/);
+ assert.match(frontend,/<li>\$\{photo\(i\.id\)\}\$\{check\('items',i\.id\)\}/);assert.match(frontend,/<li>\$\{it\?photo\(it\.id\):''\}\$\{it\?check\('boxes',r\.id\):''\}/);
  assert.match(frontend,/data-st-select-all="items"/);assert.match(frontend,/data-st-select-all="boxes"/);
  assert.match(frontend,/<div class="storage-select-scope"><label class="storage-select-all"[^`]*<div class="storage-select-bar" data-st-select-bar hidden>[^`]*<\/div><\/div><\/section>/,'the sticky action bar only covers the lists, never the section title or filters');
  assert.match(frontend,/if\(set\.size>=STORAGE_SELECT_LIMIT\)\{input\.checked=false;limitToast\(kind\);return;\}/,'ticking past the limit is refused');

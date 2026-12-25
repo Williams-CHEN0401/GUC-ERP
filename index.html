@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="/construction-monitor.css" />
   <link rel="stylesheet" href="/shared-excel-export.css" />
   <link rel="stylesheet" href="/system-backup.css" /><link rel="stylesheet" href="/site-returns.css" />
-    <link rel="stylesheet" href="/typography-rwd.css" /><link rel="stylesheet" href="/item-aliases.css" /><link rel="stylesheet" href="/inventory-storage.css" /><link rel="stylesheet" href="/tool-checkouts.css" /><link rel="stylesheet" href="/staff-reports.css" />
+    <link rel="stylesheet" href="/typography-rwd.css" /><link rel="stylesheet" href="/item-aliases.css" /><link rel="stylesheet" href="/inventory-storage.css" /><link rel="stylesheet" href="/item-photos.css" /><link rel="stylesheet" href="/tool-checkouts.css" /><link rel="stylesheet" href="/staff-reports.css" />
   </head>
   <body>
     <div class="app-shell">
@@ -336,7 +336,8 @@
     <script src="/construction-workbook.js" defer></script>
     <script src="/item-aliases.js" defer></script>
     <script src="/item-batch-import.js" defer></script>
-    <script src="/inventory-storage.js" defer></script>
+    <script src="/item-photos.js" defer></script>
+<script src="/inventory-storage.js" defer></script>
 <script src="/tool-checkouts.js" defer></script>
     <dialog id="staffReportDialog" class="tool-modal staff-report-modal" aria-labelledby="staffReportTitle"><header class="modal-head"><div><h2 id="staffReportTitle">回報事項</h2><p>送出後管理者會在 ERP 看到，處理進度與回覆會顯示在「我的回報」</p></div><button type="button" data-staff-report-close aria-label="關閉">×</button></header><form id="staffReportForm" novalidate><fieldset><div class="tool-form-grid"><label>回報類型<select name="category" required><option value="material_shortage">材料不足／需補貨</option><option value="assignment_reply">工作回覆</option><option value="site_issue">現場問題</option><option value="equipment_issue">設備問題</option><option value="other">其他</option></select></label><label>相關工作指派<select name="assignment"></select><small data-staff-report-assignment-hint></small></label><label class="tool-check"><input name="urgent" type="checkbox">緊急</label></div><section class="batch-editor" data-staff-report-items-section aria-labelledby="staffReportItemsHeading"><div class="batch-editor-head"><div><b id="staffReportItemsHeading">不足的材料</b><small>選擇庫存品項並填寫需要數量；系統會記下目前庫存給管理者參考，不會改動庫存。</small></div><button type="button" class="secondary" data-staff-report-item-add>＋ 新增一列</button></div><div class="transaction-batch" data-staff-report-items></div></section><label><span data-staff-report-content-label>回報內容</span><textarea name="content" maxlength="2000"></textarea></label></fieldset><p data-staff-report-form-message role="alert"></p><div class="form-submit"><button type="submit" class="primary" data-staff-report-save>送出回報</button></div></form></dialog>
     <dialog id="staffReportDetailDialog" class="tool-modal staff-report-modal" aria-labelledby="staffReportDetailTitle"><header class="modal-head"><div><h2 id="staffReportDetailTitle">員工回報</h2><p data-staff-report-detail-sub></p></div><button type="button" data-staff-report-close aria-label="關閉">×</button></header><form id="staffReportDetailForm" novalidate><div class="staff-report-detail" data-staff-report-detail></div><label class="staff-report-reply" data-staff-report-reply><span data-staff-report-reply-label>回覆</span><textarea name="body" maxlength="2000"></textarea></label><p data-staff-report-reply-message role="alert"></p><div class="form-submit staff-report-actions" data-staff-report-actions></div></form></dialog>

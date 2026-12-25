@@ -238,11 +238,12 @@ function refreshTransactionStorageLabels(){
  const form=document.querySelector('#modalForm');if(!form)return;
  const type=document.querySelector('#simpleModal')?.dataset.type||'',ready=!!state.inventoryStorage,index=storageCurrentIndex();
  for(const row of form.querySelectorAll('[data-batch-row]')){
-  const itemId=row.querySelector('[data-batch-item]')?.value||'',html=ready&&itemId?storageHintHtml(index,itemId,type==='receiptModal'?'建議上架':'位置'):'';
+  const itemId=row.querySelector('[data-batch-item]')?.value||'',hint=ready&&itemId?storageHintHtml(index,itemId,type==='receiptModal'?'建議上架':'位置'):'';
+  const photo=itemId&&typeof itemPhotoThumb==='function'?itemPhotoThumb(itemId):'',html=photo?`${photo}<div>${hint}</div>`:hint;
   let output=row.querySelector('[data-transaction-storage]');
   if(!output&&!html)continue;
   if(!output){output=document.createElement('div');output.dataset.transactionStorage='';output.className='transaction-storage span-2';row.append(output);}
-  if(output.innerHTML!==html)output.innerHTML=html;
+  if(output._html!==html){output._html=html;output.innerHTML=html;}
   output.hidden=!html;
  }
 }
@@ -301,6 +302,7 @@ function refreshSiteReturnStorage(){
  const mobile=()=>matchMedia(STORAGE_MOBILE_QUERY).matches;
  const items=()=>state.inventory||[];
  const item=id=>byId(items(),id);
+ const photo=(id,options)=>typeof itemPhotoThumb==='function'?itemPhotoThumb(id,options):'';
  const category=id=>byId(state.categories||[],id);
  const aliasTerms=id=>typeof itemAliasTerms==='function'?itemAliasTerms(id):[];
  const perms=view=>view.readonly?{}:(index.data.permissions||{});
@@ -434,8 +436,8 @@ function refreshSiteReturnStorage(){
  // items：貨架立面（平面圖點開貨架）在每層列出前 3 個品項或餘料箱名稱。
  function tierHtml(view,t,{items=false}={}){
   const cats=index.cats(t.id),list=index.at(t.id),boxes=index.boxesAt(t.id),active=storageActive(t),mismatch=list.some(a=>storageIsMismatch(index,t.id,item(a.inventory_item_id)))||boxes.some(r=>storageIsMismatch(index,t.id,item(r.inventory_item_id)));
-  const names=items?[...list.map(a=>item(a.inventory_item_id)?.name||'已刪除的品項'),...boxes.map(r=>`餘料箱 ${r.label}`)]:[];
-  const itemsHtml=items?`<span class="storage-tier-items">${names.length?names.slice(0,3).map(n=>`<span>${esc(n)}</span>`).join('')+(names.length>3?`<span class="storage-muted">另 ${names.length-3} 項</span>`:''):'<span class="storage-muted">（空）</span>'}</span>`:'';
+  const names=items?[...list.map(a=>[item(a.inventory_item_id)?.name||'已刪除的品項',a.inventory_item_id]),...boxes.map(r=>[`餘料箱 ${r.label}`,r.inventory_item_id])]:[];
+  const itemsHtml=items?`<span class="storage-tier-items">${names.length?names.slice(0,3).map(([n,id])=>`<span class="storage-tier-item">${photo(id,{link:false,small:true,empty:false})}<span>${esc(n)}</span></span>`).join('')+(names.length>3?`<span class="storage-muted">另 ${names.length-3} 項</span>`:''):'<span class="storage-muted">（空）</span>'}</span>`:'';
   const pl=view.placing,place=pl?storageTierPlaceState(index,t.id,pl.items,placingItems(pl).map(it=>it.categoryId)):'',count=list.length+boxes.length;
   const cls=['storage-tier',t.id===view.tierId?'is-selected':'',view.search.tiers.has(t.id)?'is-hit':'',view.focusCat&&!cats.includes(view.focusCat)?'is-dim':'',count?'':'is-empty',active?'':'is-inactive',place==='blocked'?'is-blocked':place==='suggested'?'is-placeable is-suggested':place?'is-placeable':''].filter(Boolean).join(' ');
   return `<button type="button" class="${cls}" data-st-tier="${esc(t.id)}" aria-pressed="${t.id===view.tierId}" aria-label="${esc(t.path_code)}，${esc(catsLabel(cats))}，${list.length} 個品項${boxes.length?`、${boxes.length} 個餘料箱`:''}${active?'':'，已停用'}${mismatch?'，有種類不符的品項':''}"><span class="storage-strip${cats.length?'':' is-none'}">${cats.map(id=>`${storageCategorySwatch(id)}`).join('')}</span><span class="storage-tier-label"><b>${esc(tierLabel(t))}</b><span>${esc(catsLabel(cats))}</span>${itemsHtml}</span><span class="storage-tier-flags">${active?'':'<span aria-hidden="true">⛔</span>'}${mismatch?'<span aria-hidden="true">⚠</span>':''}${count?`<span class="storage-badge">${count}</span>`:''}</span></button>`;
@@ -783,7 +785,7 @@ ${shelf?`<p class="storage-hint">${esc(rowName(index.byId.get(b.location_id)))}�
   const box=region(view,'results');
   if(!view.query.trim()){box.innerHTML='';return;}
   const {results,pathHits}=view.search,link=id=>`<button type="button" class="storage-link" data-st-go="${esc(id)}">${esc(index.path(id))}</button>`;
-  const rows=results.slice(0,30).map(r=>`<li><b>${esc(r.item.code)}</b> ${esc(r.item.name)} → ${r.assignments.map(a=>link(a.location_id)+(a.is_primary?'（主要）':'')).join('、')}${r.boxes?.length?`${r.assignments.length?'；':''}餘料箱 ${r.boxes.map(b=>`${esc(b.label)} ${link(b.placement.location_id)}`).join('、')}`:''}</li>`).join('');
+  const rows=results.slice(0,30).map(r=>`<li>${photo(r.item.id,{empty:false})}<span><b>${esc(r.item.code)}</b> ${esc(r.item.name)} → ${r.assignments.map(a=>link(a.location_id)+(a.is_primary?'（主要）':'')).join('、')}${r.boxes?.length?`${r.assignments.length?'；':''}餘料箱 ${r.boxes.map(b=>`${esc(b.label)} ${link(b.placement.location_id)}`).join('、')}`:''}</span></li>`).join('');
   const places=!results.length&&pathHits?.size?`<li>位置：${[...pathHits].slice(0,20).map(link).join('、')}</li>`:'';
   box.innerHTML=rows||places?`<p class="storage-hint">搜尋結果${results.length>30?`（前 30 筆，共 ${results.length} 筆）`:''}：</p><ul>${rows}${places}</ul>`:'<p class="storage-hint">找不到符合的品項或位置。未上架的品項請按「未上架」查看。</p>';
  }
@@ -798,12 +800,12 @@ ${shelf?`<p class="storage-hint">${esc(rowName(index.byId.get(b.location_id)))}�
   const check=(kind,id)=>canPlace?`<label class="storage-select"><input type="checkbox" data-st-select="${kind}" value="${esc(id)}" ${sel[kind].has(id)?'checked':''}>`:'';
   box.querySelector('[data-st-select-tip]').hidden=!canPlace;
   box.querySelector('[data-st-unassigned-title]').textContent=`未上架品項（${all.length}）`;
-  box.querySelector('[data-st-unassigned-list]').innerHTML=rows.slice(0,100).map(i=>`<li>${check('items',i.id)}<span><span class="storage-code">${esc(i.code)}</span> ${esc(i.name)}<small>${esc(i.category)}｜${esc([i.brand,i.model].filter(Boolean).join(' '))}｜庫存 ${esc(storageStockText(i))}</small></span>${canPlace?`</label><button type="button" class="outline" data-st-place="${esc(i.id)}">指定位置</button>`:''}</li>`).join('')+(rows.length>100?`<li class="storage-hint">另有 ${rows.length-100} 筆，請用種類或搜尋縮小範圍。</li>`:'')||'<li class="storage-hint">沒有符合的未上架品項。</li>';
+  box.querySelector('[data-st-unassigned-list]').innerHTML=rows.slice(0,100).map(i=>`<li>${photo(i.id)}${check('items',i.id)}<span><span class="storage-code">${esc(i.code)}</span> ${esc(i.name)}<small>${esc(i.category)}｜${esc([i.brand,i.model].filter(Boolean).join(' '))}｜庫存 ${esc(storageStockText(i))}</small></span>${canPlace?`</label><button type="button" class="outline" data-st-place="${esc(i.id)}">指定位置</button>`:''}</li>`).join('')+(rows.length>100?`<li class="storage-hint">另有 ${rows.length-100} 筆，請用種類或搜尋縮小範圍。</li>`:'')||'<li class="storage-hint">沒有符合的未上架品項。</li>';
   // 未上架餘料箱：同一個種類與搜尋條件（也可搜箱號、入庫單號），依入庫日期與列序排列。
   const boxes=boxesAll.filter(r=>{const it=item(r.inventory_item_id);return (!select.value||it?.categoryId===select.value)&&storageMatch([it?.code,it?.name,it?.brand,it?.model,r.label,r.document_no,...aliasTerms(r.inventory_item_id)],q);});
   box.querySelector('[data-st-boxes]').hidden=!boxesAll.length;
   box.querySelector('[data-st-boxes-title]').textContent=`未上架餘料箱（${boxesAll.length}）`;
-  box.querySelector('[data-st-boxes-list]').innerHTML=boxes.slice(0,100).map(r=>{const it=item(r.inventory_item_id);return `<li>${it?check('boxes',r.id):''}<span><span class="storage-code">${esc(it?.code||'—')}</span> ${esc(it?.name||'已刪除的品項')}<small>${esc(storageRemnantText(r))}｜入庫 ${esc(meters(r.received_meters))} 米｜${esc(r.return_date||'')}</small></span>${canPlace?`${it?'</label>':''}<button type="button" class="outline" data-st-place-box="${esc(r.id)}">指定位置</button>`:''}</li>`;}).join('')+(boxes.length>100?`<li class="storage-hint">另有 ${boxes.length-100} 箱，請用種類或搜尋縮小範圍。</li>`:'')||'<li class="storage-hint">沒有符合的未上架餘料箱。</li>';
+  box.querySelector('[data-st-boxes-list]').innerHTML=boxes.slice(0,100).map(r=>{const it=item(r.inventory_item_id);return `<li>${it?photo(it.id):''}${it?check('boxes',r.id):''}<span><span class="storage-code">${esc(it?.code||'—')}</span> ${esc(it?.name||'已刪除的品項')}<small>${esc(storageRemnantText(r))}｜入庫 ${esc(meters(r.received_meters))} 米｜${esc(r.return_date||'')}</small></span>${canPlace?`${it?'</label>':''}<button type="button" class="outline" data-st-place-box="${esc(r.id)}">指定位置</button>`:''}</li>`;}).join('')+(boxes.length>100?`<li class="storage-hint">另有 ${boxes.length-100} 箱，請用種類或搜尋縮小範圍。</li>`:'')||'<li class="storage-hint">沒有符合的未上架餘料箱。</li>';
   const shown={items:Math.min(rows.length,100),boxes:Math.min(boxes.length,100)};
   for(const kind of ['items','boxes']){const wrap=box.querySelector(`[data-st-select-all="${kind}"]`).closest('label');wrap.hidden=!canPlace||!shown[kind];const noun=kind==='boxes'?'餘料箱':'品項';wrap.querySelector('[data-st-select-all-text]').textContent=shown[kind]>STORAGE_SELECT_LIMIT?`勾選列出的前 ${STORAGE_SELECT_LIMIT} 個${noun}（共列出 ${shown[kind]}）`:`全選列出的${noun}（${shown[kind]}）`;}
   renderSelection(view);
@@ -836,13 +838,13 @@ ${shelf?`<p class="storage-hint">${esc(rowName(index.byId.get(b.location_id)))}�
  function itemRow(view,t,a){
   const p=perms(view),it=item(a.inventory_item_id),others=index.of(a.inventory_item_id).filter(x=>x.id!==a.id),mismatch=storageIsMismatch(index,t.id,it),inactive=!it||it.stockStatus!=='active',inspect=view.inspect;
   const actions=[p.update?`<button type="button" class="outline" data-st-assignment="${esc(a.id)}" data-act="move">移架</button>`:'',p.update&&!a.is_primary?`<button type="button" class="outline" data-st-assignment="${esc(a.id)}" data-act="primary">設為主要</button>`:'',p.update?`<button type="button" class="outline" data-st-assignment="${esc(a.id)}" data-act="note">備註</button>`:'',p.delete?`<button type="button" class="outline storage-danger" data-st-assignment="${esc(a.id)}" data-act="remove">移除</button>`:''].join('');
-  return `<article class="storage-item${inactive?' is-inactive':''}">${inspect?`<label class="storage-onshelf"><input type="checkbox" data-st-onshelf="${esc(a.id)}" ${inspect.off.has(a.id)?'':'checked'}> 在架</label>`:''}<div class="storage-item-name"><b>${esc(it?.name||'已刪除的品項')}</b>${a.is_primary?'<span class="storage-tag is-primary">★主要</span>':''}${mismatch?'<span class="storage-tag is-mismatch">種類不符</span>':''}${inactive&&it?'<span class="storage-tag is-inactive">品項已停用</span>':''}${storageOutOfStock(it)?'<span class="storage-tag is-inactive">架上應已無貨，可移除位置</span>':''}</div><div class="storage-item-qty">${it?esc(storageStockText(it)):''}</div><div class="storage-item-meta"><span class="storage-code">${esc(it?.code||'—')}</span> ${esc(it?.category||'')}${it?'｜'+esc([it.brand,it.model].filter(Boolean).join(' ')):''}${others.length?`<br>也放在：${others.map(o=>`<button type="button" class="storage-link" data-st-go="${esc(o.location_id)}">${esc(index.path(o.location_id))}</button>${o.is_primary?'★':''}`).join('、')}`:''}${a.note?`<br>備註：${esc(a.note)}`:''}</div>${actions&&!inspect?`<div class="storage-item-actions">${actions}</div>`:''}</article>`;
+  return `<article class="storage-item${inactive?' is-inactive':''}">${inspect?`<label class="storage-onshelf"><input type="checkbox" data-st-onshelf="${esc(a.id)}" ${inspect.off.has(a.id)?'':'checked'}> 在架</label>`:''}${it?photo(it.id):''}<div class="storage-item-name"><b>${esc(it?.name||'已刪除的品項')}</b>${a.is_primary?'<span class="storage-tag is-primary">★主要</span>':''}${mismatch?'<span class="storage-tag is-mismatch">種類不符</span>':''}${inactive&&it?'<span class="storage-tag is-inactive">品項已停用</span>':''}${storageOutOfStock(it)?'<span class="storage-tag is-inactive">架上應已無貨，可移除位置</span>':''}</div><div class="storage-item-qty">${it?esc(storageStockText(it)):''}</div><div class="storage-item-meta"><span class="storage-code">${esc(it?.code||'—')}</span> ${esc(it?.category||'')}${it?'｜'+esc([it.brand,it.model].filter(Boolean).join(' ')):''}${others.length?`<br>也放在：${others.map(o=>`<button type="button" class="storage-link" data-st-go="${esc(o.location_id)}">${esc(index.path(o.location_id))}</button>${o.is_primary?'★':''}`).join('、')}`:''}${a.note?`<br>備註：${esc(a.note)}`:''}</div>${actions&&!inspect?`<div class="storage-item-actions">${actions}</div>`:''}</article>`;
  }
  // 層內的餘料箱：每箱一列，數量欄顯示剩餘米數；已用完或入庫單取消時提示可移除位置。
  function boxRow(view,t,r){
   const p=perms(view),it=item(r.inventory_item_id),pl=r.placement,state=storageRemnantState(r),mismatch=storageIsMismatch(index,t.id,it);
   const actions=[p.update?`<button type="button" class="outline" data-st-box="${esc(pl.id)}" data-act="move">移架</button>`:'',p.update?`<button type="button" class="outline" data-st-box="${esc(pl.id)}" data-act="note">備註</button>`:'',p.delete?`<button type="button" class="outline storage-danger" data-st-box="${esc(pl.id)}" data-act="remove">移除</button>`:''].join('');
-  return `<article class="storage-item storage-box-item${state?' is-inactive':''}"><div class="storage-item-name"><b>${esc(it?.name||'已刪除的品項')}</b><span class="storage-tag is-remnant">餘料箱</span>${mismatch?'<span class="storage-tag is-mismatch">種類不符</span>':''}${state?`<span class="storage-tag is-inactive">${esc(state)}</span>`:''}</div><div class="storage-item-qty">剩 ${esc(meters(r.remaining_meters))} 米</div><div class="storage-item-meta"><span class="storage-code">${esc(it?.code||'—')}</span> ${esc(r.label)}｜入庫 ${esc(meters(r.received_meters))} 米｜${esc(r.return_date||'')}${pl.note?`<br>備註：${esc(pl.note)}`:''}</div>${actions&&!view.inspect?`<div class="storage-item-actions">${actions}</div>`:''}</article>`;
+  return `<article class="storage-item storage-box-item${state?' is-inactive':''}">${it?photo(it.id):''}<div class="storage-item-name"><b>${esc(it?.name||'已刪除的品項')}</b><span class="storage-tag is-remnant">餘料箱</span>${mismatch?'<span class="storage-tag is-mismatch">種類不符</span>':''}${state?`<span class="storage-tag is-inactive">${esc(state)}</span>`:''}</div><div class="storage-item-qty">剩 ${esc(meters(r.remaining_meters))} 米</div><div class="storage-item-meta"><span class="storage-code">${esc(it?.code||'—')}</span> ${esc(r.label)}｜入庫 ${esc(meters(r.received_meters))} 米｜${esc(r.return_date||'')}${pl.note?`<br>備註：${esc(pl.note)}`:''}</div>${actions&&!view.inspect?`<div class="storage-item-actions">${actions}</div>`:''}</article>`;
  }
  function renderPanel(view){
   if(view.design){renderInspector(view);return;}
@@ -999,7 +1001,7 @@ ${boxes.length?`<section class="storage-sec storage-boxes-sec"><div class="stora
   };
   const list=()=>{
    const cat=f.elements.category.value,q=f.elements.q.value,rows=items().filter(i=>i.stockStatus==='active'&&!existing.has(i.id)&&(!cat||i.categoryId===cat)&&storageMatch([i.code,i.name,i.brand,i.model,...aliasTerms(i.id)],q)).sort(byCode);
-   f.querySelector('[data-st-pick-list]').innerHTML=(rows.slice(0,200).map(i=>{const where=index.of(i.id).map(a=>index.path(a.location_id)+(a.is_primary?'★':'')).join('、');return `<label class="storage-pick"><input type="checkbox" value="${esc(i.id)}" ${selected.has(i.id)?'checked':''}><span><b>${esc(i.code)}</b> ${esc(i.name)}<small>${esc(i.category)}｜${esc([i.brand,i.model].filter(Boolean).join(' '))}｜庫存 ${esc(storageStockText(i))}${where?'｜目前位置：'+esc(where):'｜未上架'}</small></span></label>`;}).join('')||'<p class="storage-hint">沒有符合的品項。</p>')+(rows.length>200?`<p class="storage-hint">另有 ${rows.length-200} 筆，請用搜尋縮小範圍。</p>`:'');
+   f.querySelector('[data-st-pick-list]').innerHTML=(rows.slice(0,200).map(i=>{const where=index.of(i.id).map(a=>index.path(a.location_id)+(a.is_primary?'★':'')).join('、');return `<label class="storage-pick"><input type="checkbox" value="${esc(i.id)}" ${selected.has(i.id)?'checked':''}>${photo(i.id,{link:false,empty:false})}<span><b>${esc(i.code)}</b> ${esc(i.name)}<small>${esc(i.category)}｜${esc([i.brand,i.model].filter(Boolean).join(' '))}｜庫存 ${esc(storageStockText(i))}${where?'｜目前位置：'+esc(where):'｜未上架'}</small></span></label>`;}).join('')||'<p class="storage-hint">沒有符合的品項。</p>')+(rows.length>200?`<p class="storage-hint">另有 ${rows.length-200} 筆，請用搜尋縮小範圍。</p>`:'');
    sync();
   };
   f.addEventListener('change',event=>{
