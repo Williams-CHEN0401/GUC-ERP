@@ -430,3 +430,7 @@ input[type=checkbox] { accent-color: var(--green-800); }
   .customer-services-dialog { padding: 0 0 16px; }
   .customer-services-dialog > :not(header) { margin-left: 16px; margin-right: 16px; }
 }
+
+/* 載入共用控制項基礎外觀（shared-controls.css）後，下列既有元件維持原本的間距與直角底線。 */
+.icon-button, .menu-button, [data-page-move], [data-site-page] { padding: 1px 6px; }
+.section-tabs button { border-radius: 0; }
