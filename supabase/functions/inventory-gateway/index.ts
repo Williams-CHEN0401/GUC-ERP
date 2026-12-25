@@ -350,7 +350,7 @@ const OPERATION_MODULES:Record<string,string[]>={
  suppliers:["create_supplier","update_supplier","delete_supplier"],
  appointments:["upsert_customer_appointment"],
  projects:["save_project_material_estimate","create_project","create_erp_project","update_erp_project","delete_erp_project","create_work_assignment","update_work_assignment","update_work_assignment_group","cancel_work_assignment","complete_work_assignment","acknowledge_work_assignment","close_work_content"],
- inventory:["save_item_alias","import_item_aliases","bulk_update_inventory_items","create_product_category","update_product_category","delete_product_category","create_inventory_item","create_inventory_item_batch","update_inventory_item","delete_inventory_item","create_stock_adjustment","create_storage_layout","create_storage_location","update_storage_location","delete_storage_location","update_storage_location_categories","create_storage_assignment","update_storage_assignment","delete_storage_assignment","create_storage_remnant_placement","update_storage_remnant_placement","delete_storage_remnant_placement","save_storage_floor_plan","save_storage_shelf_type","delete_storage_shelf_type"],
+ inventory:["save_item_alias","import_item_aliases","bulk_update_inventory_items","create_product_category","update_product_category","delete_product_category","create_inventory_item","create_inventory_item_batch","update_inventory_item","delete_inventory_item","create_stock_adjustment","create_storage_layout","create_storage_location","update_storage_location","delete_storage_location","update_storage_location_categories","create_storage_assignment","update_storage_assignment","delete_storage_assignment","create_storage_remnant_placement","update_storage_remnant_placement","delete_storage_remnant_placement","save_storage_floor_plan","save_storage_shelf_type","delete_storage_shelf_type","create_item_photo","update_item_photo","delete_item_photo"],
  pickups:["create_pickup","create_pickup_batch","update_pickup","delete_pickups","update_pickup_document","delete_pickup_document","create_company_tool","update_company_tool","delete_company_tool","create_company_vehicle","update_company_vehicle","delete_company_vehicle","create_tool_checkout","update_tool_checkout","return_tool_checkout","delete_tool_checkout"],
  purchases:["create_supplier_return","update_supplier_return","delete_supplier_return","create_site_return","update_site_return","delete_site_return","cancel_site_return","delete_stock_receipt_document","create_stock_receipt_document","update_stock_receipt_document","create_stock_receipt_batch","update_stock_receipt","delete_stock_receipts"],
  repairs:["upsert_repair_item","delete_repair_item"],
@@ -477,6 +477,92 @@ function toolRequest(operation:string,payload:Row,actor:string):[string,Row] {
  if(new Set(lines.map(line=>line.tool_id)).size!==lines.length)throw Error("同一張領用單的工具不可重複，請合併數量。");
  Object.assign(out,{checkout_date:checkoutDate,vehicle_id:vehicle,borrower_ids:borrowers,lines,note:toolText(payload,"note",500,"備註")});
  return ["save_tool_checkout_v1",{p_actor:actor,p_action:action,p_payload:out}];
+}
+// 品項照片：沿用 inventory 權限。原圖存私有 Storage，縮圖與說明存資料庫；SQL 端再次檢查權限、張數、重複與版本。
+const ITEM_PHOTO_OPERATIONS=new Set(["create_item_photo","update_item_photo","delete_item_photo"]);
+const ITEM_PHOTO_BUCKET="inventory-item-photos",ITEM_PHOTO_KINDS=["box","label","product","other"],ITEM_PHOTO_MAX_BYTES=1_000_000,ITEM_PHOTO_THUMB_MAX_BYTES=40_000;
+async function itemPhotoStorage(path:string,init:RequestInit){
+ const headers=new Headers(init.headers);headers.set("apikey",key);headers.set("Authorization",`Bearer ${key}`);
+ return timedFetch(`${url}/storage/v1/object/${path}`,{...init,headers},"照片儲存服務");
+}
+// 從 JPEG 標頭讀取寬高；不是 JPEG 或內容不完整時回傳 null。
+function jpegSize(bytes:Uint8Array):{width:number;height:number}|null {
+ if(bytes.length<4||bytes[0]!==0xff||bytes[1]!==0xd8||bytes[2]!==0xff)return null;
+ let at=2;
+ while(at+9<bytes.length){
+  if(bytes[at]!==0xff)return null;
+  const marker=bytes[at+1];
+  if(marker===0xff){at++;continue;}
+  if(marker===0xd9||marker===0xda)return null;
+  if(marker>=0xc0&&marker<=0xcf&&![0xc4,0xc8,0xcc].includes(marker)){const height=bytes[at+5]<<8|bytes[at+6],width=bytes[at+7]<<8|bytes[at+8];return width&&height?{width,height}:null;}
+  const length=bytes[at+2]<<8|bytes[at+3];if(length<2)return null;
+  at+=2+length;
+ }
+ return null;
+}
+function itemPhotoBytes(value:unknown,limit:number,maxSide:number,label:string){
+ if(typeof value!=="string"||!value||value.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(value))throw Error(`${label}內容不正確，請重新選擇照片。`);
+ if(value.length/4*3>limit+2)throw Error(`${label}檔案過大，請重新選擇照片。`);
+ const bytes=base64ToBytes(value),size=jpegSize(bytes);
+ if(bytes.length>limit)throw Error(`${label}檔案過大，請重新選擇照片。`);
+ if(!size||size.width>maxSide||size.height>maxSide)throw Error(`${label}必須是 JPEG 圖片，且長邊不超過 ${maxSide} 像素。`);
+ return {bytes,...size};
+}
+function itemPhotoDetails(payload:Row,out:Row){
+ if(Object.hasOwn(payload,"kind")){const kind=text(payload.kind);if(!ITEM_PHOTO_KINDS.includes(kind))throw Error("請選擇照片內容。");out.kind=kind;}
+ storageText(payload,"caption",100,"照片說明",out);
+}
+// 移除 Storage 檔案；資料已完成變更，因此失敗只記錄，不讓使用者重送。
+async function removeItemPhotoFiles(paths:string[]){
+ if(!paths.length)return;
+ try{
+  const response=await itemPhotoStorage(ITEM_PHOTO_BUCKET,{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({prefixes:paths})});
+  if(!response.ok)throw Error(String(response.status));
+ }catch(error){console.error("ITEM_PHOTO_FILE_NOT_REMOVED",paths.join(","),error instanceof Error?error.message:"");}
+}
+async function itemPhotoPaths(itemId:string):Promise<string[]>{
+ try{return (await getAll(`inventory_item_photos?inventory_item_id=eq.${itemId}&select=storage_path&order=id.asc`)).map(row=>String(row.storage_path));}
+ catch{return [];}
+}
+async function itemPhotoOperation(operation:string,payload:Row,actor:string):Promise<unknown>{
+ if(operation==="create_item_photo"){
+  const item=uuid(payload.inventory_item_id);if(!item)throw Error("品項識別碼不正確，請重新載入。");
+  const out:Row={kind:"box"};itemPhotoDetails(payload,out);
+  const photo=itemPhotoBytes(payload.image,ITEM_PHOTO_MAX_BYTES,2000,"照片"),thumb=itemPhotoBytes(payload.thumb,ITEM_PHOTO_THUMB_MAX_BYTES,320,"縮圖");
+  const id=crypto.randomUUID(),path=`${item}/${id}.jpg`,digest=new Uint8Array(await crypto.subtle.digest("SHA-256",photo.bytes));
+  Object.assign(out,{id,inventory_item_id:item,file_size:photo.bytes.length,width_px:photo.width,height_px:photo.height,sha256:Array.from(digest,byte=>byte.toString(16).padStart(2,"0")).join(""),thumb:bytesToBase64(thumb.bytes)});
+  const upload=await itemPhotoStorage(`${ITEM_PHOTO_BUCKET}/${path}`,{method:"POST",headers:{"Content-Type":"image/jpeg","x-upsert":"false"},body:photo.bytes});
+  if(!upload.ok){console.error("ITEM_PHOTO_UPLOAD_FAILED",upload.status);throw Error("照片儲存失敗，請稍後重試。");}
+  try{return await rpc("add_inventory_item_photo_v1",{p_actor:actor,p_payload:out});}
+  catch(error){
+   // 逾時不代表沒有寫入：確認資料列不存在才移除檔案；無法確認時保留檔案。
+   let saved:Row[]|null=null;try{saved=await get(`inventory_item_photos?id=eq.${id}&select=id,inventory_item_id,is_primary,row_version`) as Row[];}catch{/* 保留檔案 */}
+   if(saved?.length)return saved[0];
+   if(saved)await removeItemPhotoFiles([path]);
+   throw error;
+  }
+ }
+ const id=uuid(payload.id);if(!id)throw Error("照片識別碼不正確，請重新載入。");
+ const row_version=storageVersion(payload.row_version);
+ if(operation==="update_item_photo"){
+  const out:Row={id,row_version};itemPhotoDetails(payload,out);
+  if(storageBool(payload.is_primary,"主要照片"))out.is_primary=true;
+  return rpc("update_inventory_item_photo_v1",{p_actor:actor,p_payload:out});
+ }
+ const {storage_path,...result}=await rpc("delete_inventory_item_photo_v1",{p_actor:actor,p_id:id,p_row_version:row_version}) as Row;
+ if(storage_path)await removeItemPhotoFiles([String(storage_path)]);
+ return result;
+}
+// 讀取：摘要、縮圖（一次最多 60 張）、單一品項的全部照片、單張原圖（以 base64 回傳，不公開檔案網址）。
+async function readItemPhotos(params:URLSearchParams,actor:string):Promise<Row>{
+ const read=(filters:Row)=>rpc("inventory_item_photos_read_v1",{p_actor:actor,p_filters:filters}) as Promise<Row>;
+ if(params.has("photo_ids"))return read({photo_ids:storageIds(text(params.get("photo_ids")).split(","),1,60,"照片")});
+ if(params.has("inventory_item_id")){const item=uuid(params.get("inventory_item_id"));if(!item)throw Error("品項識別碼不正確，請重新載入。");return read({inventory_item_id:item});}
+ if(!params.has("photo_id"))return read({});
+ const id=uuid(params.get("photo_id"));if(!id)throw Error("照片識別碼不正確，請重新載入。");
+ const photo=(await read({photo_id:id})).photo as Row,file=await itemPhotoStorage(`authenticated/${ITEM_PHOTO_BUCKET}/${photo.storage_path}`,{});
+ if(!file.ok){console.error("ITEM_PHOTO_READ_FAILED",file.status);throw Error("照片讀取失敗，請稍後重試。");}
+ return {photo:{id,mime_type:photo.mime_type,data:bytesToBase64(new Uint8Array(await file.arrayBuffer()))}};
 }
 // 倉儲配置（倉庫／排／組／層、品項上架位置）：沿用 inventory 權限；SQL 端再次檢查權限、版本與層級規則。
 const STORAGE_OPERATIONS=new Set(["create_storage_layout","create_storage_location","update_storage_location","delete_storage_location","update_storage_location_categories","create_storage_assignment","update_storage_assignment","delete_storage_assignment","create_storage_remnant_placement","update_storage_remnant_placement","delete_storage_remnant_placement","save_storage_floor_plan","save_storage_shelf_type","delete_storage_shelf_type"]);
@@ -651,6 +737,7 @@ function authorizeRead(user:AppUser,params:URLSearchParams,siteRequest:boolean) 
  if(scope==="material_estimates"){if(entity||siteRequest)throw Error("不支援此預計用料查詢。");requirePermission(user,"reports");return;}
  if(!siteRequest&&scope==='worklogs'&&!entity&&!hasPermission(user,'worklogs')&&hasConstructionPermission(user,'construction_plans')&&hasConstructionPermission(user,'construction_logs'))return;
  if(scope==="item_aliases"){if(entity||siteRequest)throw Error("不支援此品項對照查詢。");if(!["inventory","purchases","pickups"].some(module=>hasPermission(user,module)))throw Error("沒有品項對照查詢權限。");return;}
+ if(scope==="item_photos"){if(entity||siteRequest)throw Error("不支援此品項照片查詢。");if(!["inventory","purchases","pickups"].some(module=>hasPermission(user,module)))throw Error("沒有品項照片查看權限。");return;}
  if(scope==="inventory_storage"){if(entity||siteRequest)throw Error("不支援此倉儲配置查詢。");if(!["inventory","purchases","pickups"].some(module=>hasPermission(user,module)))throw Error("沒有倉儲配置查看權限。");if(params.get("history_id"))requirePermission(user,"inventory");return;}
   if(scope==="assignment_management"){if(entity)throw new Error("不支援其他資料查詢。");requirePermission(user,"appointments");requirePermission(user,"projects");return;}
  if(["receipt_supplier_items","receipt_delivery_options"].includes(scope)){if(entity)throw Error("不支援其他資料查詢。");if(siteRequest)requirePermission(user,"site");requirePermission(user,"purchases");return;}
@@ -741,11 +828,16 @@ async function withItemCategories(data:Row):Promise<Row> {
  const categoryOf=new Map(links.map(i=>[i.id,i.category_id])),names=new Map(categories.map(c=>[c.id,c.name]));
  return {...data,items:items.map(i=>({...i,category_id:categoryOf.get(i.id)??null,category:names.get(categoryOf.get(i.id))??"未分類"}))};
 }
-// 取貨或進貨人員的受限快照也附上倉儲配置（唯讀），供單據位置提示與唯讀配置圖使用；讀取失敗只列入 errors。
+// 取貨或進貨人員的受限快照也附上倉儲配置與品項照片摘要（唯讀），供單據提示與唯讀配置圖使用；讀取失敗只列入 errors。
 async function withStorageSnapshot(user:AppUser,snapshot:Row,optionsOnly:boolean):Promise<Row> {
  if(optionsOnly)return snapshot;
- try{return {...snapshot,inventory_storage:await rpc("inventory_storage_read_v3",{p_actor:user.id,p_filters:{}})};}
- catch(error){return {...snapshot,errors:[...(Array.isArray(snapshot.errors)?snapshot.errors:[]),{dataset:"inventory_storage",message:error instanceof Error?error.message:"資料載入失敗。"}]};}
+ const result:Row={...snapshot},parts=[["inventory_storage","inventory_storage_read_v3"],["item_photos","inventory_item_photos_read_v1"]];
+ const settled=await Promise.allSettled(parts.map(([,name])=>rpc(name,{p_actor:user.id,p_filters:{}})));
+ settled.forEach((entry,index)=>{
+  if(entry.status==="fulfilled")result[parts[index][0]]=entry.value;
+  else result.errors=[...(Array.isArray(result.errors)?result.errors:[]),{dataset:parts[index][0],message:entry.reason instanceof Error?entry.reason.message:"資料載入失敗。"}];
+ });
+ return result;
 }
 
 const publicUser = (user: AppUser | null) => user ? { id:user.id, username: user.username, display_name: user.display_name, role: user.role, role_name:user.role_name, project_scoped:user.project_scoped===true, permissions:user.permissions, website_access:user.website_access, private_access:privatePublicState() } : null;
@@ -903,7 +995,7 @@ async function scopedSnapshot(user: AppUser, scopeName: string, optionsOnly = fa
   if(scopeName === "appointments")return appointmentSnapshot(user);
   if(scopeName === "dashboard")return dashboardSnapshot(user);
   let names = scopes[scopeName];
-  if(["inventory","transactions"].includes(scopeName)&&names)names=[...names,"item_aliases","inventory_storage"];
+  if(["inventory","transactions"].includes(scopeName)&&names)names=[...names,"item_aliases","inventory_storage","item_photos"];
   if(scopeName==="crm"&&user.permissions&&user.role!=="admin")names=[...new Set([...(hasPermission(user,"customers")?["customers","contract_service_types","customer_contract_services"]:[]),...(hasPermission(user,"projects")?["customers","projects","project_workers","site_workers"]:[]),...(hasPermission(user,"suppliers")?["suppliers"]:[])])];
   if (!names) throw new Error("不支援的資料載入範圍。");
   if(!scopeName.startsWith("site")&&names.includes("customers"))names=[...new Set([...names,"customer_categories","customer_departments"])];
@@ -917,6 +1009,7 @@ async function scopedSnapshot(user: AppUser, scopeName: string, optionsOnly = fa
     if(scopedData&&protectedDatasets.includes(name))return [name,scopedData[name]||[]] as const;
     if(name==="item_aliases")return [name,((await rpc("item_aliases_read_v1",{p_actor:user.id,p_filters:{integration:true}})) as Row).records] as const;
     if(name==="inventory_storage")return [name,await rpc("inventory_storage_read_v3",{p_actor:user.id,p_filters:{}})] as const;
+    if(name==="item_photos")return [name,await rpc("inventory_item_photos_read_v1",{p_actor:user.id,p_filters:{}})] as const;
     const definition = datasets[name];
     if(name==="accounts"&&user.permissions&&!hasPermission(user,"users"))return [name,[]] as const;
     if (definition.adminOnly && user.role !== "admin" && !(["accounts","app_roles"].includes(name)&&user.permissions&&hasPermission(user,"users"))) return [name, []] as const;
@@ -1898,6 +1991,7 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
   if(operation === "save_item_alias"){requireOperation(user,operation,payload,["admin"]);return rpc("save_item_alias_v1",{p_actor:user.id,p_payload:payload});}
   if(operation === "import_item_aliases"){requireOperation(user,operation,payload,["admin"]);return rpc("import_item_aliases_v1",{p_actor:user.id,p_rows:payload.rows});}
   if(STORAGE_OPERATIONS.has(operation)){requireOperation(user,operation,payload,["admin"]);const [fn,args]=storageRequest(operation,payload,user.id);return rpc(fn,args);}
+  if(ITEM_PHOTO_OPERATIONS.has(operation)){requireOperation(user,operation,payload,["admin"]);return itemPhotoOperation(operation,payload,user.id);}
   if(TOOL_OPERATIONS.has(operation)){requireOperation(user,operation,payload,["admin","operator"]);const [fn,args]=toolRequest(operation,payload,user.id);return rpc(fn,args);}
   if(STAFF_REPORT_OPERATIONS.has(operation)){requireOperation(user,operation,payload,["admin","operator"]);const [fn,args]=staffReportRequest(operation,payload,user.id);return redactStaffReportResult(await rpc(fn,args));}
   if (operation === "create_inventory_item") { requireOperation(user,operation,payload,["admin"]); const category_id=uuid(payload.category_id),brand=limited(payload.brand,120),item_name=limited(payload.item_name,200),unit=limited(payload.unit,30),model=nullable(payload.model,120),opening_quantity=nonNegative(payload.opening_quantity); if (!category_id||!brand||!item_name||!unit||model===null||opening_quantity===null) throw new Error("請完整填寫品項資料，期初庫存不可小於 0。"); const result=await rpc("create_inventory_items_batch_v1",{p_rows:[{category_id,model:model||null,brand,item_name,unit,opening_quantity,opening_meters:openingMeters(payload.opening_meters),meters_per_unit:cableMeters(payload.meters_per_unit)}],p_actor:actor}) as Row[];return result[0]; }
@@ -1922,7 +2016,7 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     return;
   }
   if (operation === "update_inventory_item") { requireOperation(user,operation,payload,["admin"]); const id=uuid(payload.id),category_id=uuid(payload.category_id),item_name=limited(payload.item_name,200),brand=limited(payload.brand,120),model=nullable(payload.model,120),unit=limited(payload.unit,30),opening_quantity=nonNegative(payload.opening_quantity),row_version=Number(payload.row_version); if (!id||!category_id||!item_name||!brand||model===null||!unit||opening_quantity===null||!Number.isInteger(opening_quantity)||!Number.isInteger(row_version)||row_version<1) throw new Error("請完整填寫品項資料，期初庫存須為 0 以上整數。"); const meters=payload.meters_per_unit==null||payload.meters_per_unit===''?null:Number(payload.meters_per_unit);if(meters!==null&&(!Number.isFinite(meters)||meters<=0||meters>=1e12||Math.abs(meters*100-Math.round(meters*100))>0.000001))throw Error('每箱／捲米數須為正數，最多兩位小數。'); const categories=await get(`product_categories?id=eq.${category_id}&is_active=eq.true&select=id,name`) as {id:string;name:string}[]; if(categories.length!==1) throw new Error("請選擇有效的貨品種類。"); const response=await db(`inventory_items?id=eq.${id}&row_version=eq.${row_version}`,{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({item_name,category_id,item_type:categories[0].name,brand,model:model||null,unit,opening_quantity,...(Object.hasOwn(payload,"opening_meters")?{opening_meters:openingMeters(payload.opening_meters)}:{}),...(Object.hasOwn(payload,"meters_per_unit")?{meters_per_unit:meters}:{}),...meta})}); if (!response.ok) { const failure=await response.json().catch(()=>({})) as {code?:string;message?:string};if(["P0001","23514"].includes(failure.code||""))throw Error(failure.message||"米數或單位不正確。"); if(failure.code==="23505") throw new Error("相同種類、名稱、品牌與型號的品項已存在。"); throw new Error("品項更新失敗。"); } const rows=await response.json(); if (!Array.isArray(rows)||rows.length!==1) throw new Error("此品項已被其他管理者更新，請重新載入後再編輯。"); return; }
-  if (operation === "delete_inventory_item") { requireOperation(user,operation,payload,["admin"]); const id=uuid(payload.id),row_version=Number(payload.row_version); if(!id||!Number.isInteger(row_version)||row_version<1) throw new Error("品項資料或版本不正確。"); return rpc("delete_inventory_item",{p_id:id,p_row_version:row_version,p_actor:actor}); }
+  if (operation === "delete_inventory_item") { requireOperation(user,operation,payload,["admin"]); const id=uuid(payload.id),row_version=Number(payload.row_version); if(!id||!Number.isInteger(row_version)||row_version<1) throw new Error("品項資料或版本不正確。"); const photos=await itemPhotoPaths(id),result=await rpc("delete_inventory_item",{p_id:id,p_row_version:row_version,p_actor:actor}); await removeItemPhotoFiles(photos); return result; }
   if (["create_site_return","update_site_return","cancel_site_return","delete_site_return"].includes(operation)) {
     requireOperation(user,operation,payload,["admin","operator"]);
     const documentId=uuid(payload.document_id),requestId=uuid(payload.request_id),action=operation.split('_')[0];
@@ -2473,7 +2567,7 @@ function redactAuditValue(value: unknown, depth=0): unknown {
   if(typeof value==="string")return value.replace(/Bearer\s+\S+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:password|token|secret|密碼)\s*[:=]\s*[^\s,;]+/gi,"[已遮蔽]");
   return value;
 }
-const AUDIT_ENTITIES:Record<string,string[]>={"customers":["customer_departments","customer_categories","customers","customer_contacts","customer_contract_services","contract_service_types"],"projects":["project_material_estimates","project","projects","project_workers","construction_plans","construction_plan_items","construction_plan_assignees","construction_details","maintenance_details","project_costs"],"assignments":["work_assignment","work_assignments","staff_reports","staff_report_items","staff_report_messages"],"worklogs":["site_work_logs","site_work_log_workers","site_assets","attachments","work_log_access_requests"],"repairs":["repair_items","repair_item","maintenance_events","maintenance_event_equipment","maintenance_event_workers","maintenance_event_result"],"phone":["phone_systems","phone_extensions","phone_terminal_points","phone_terminal_import_logs","phone_system_credentials","phone_terminal_versions"],"monitoring":["sites","site_devices","site_device_credentials","monitoring_device_imports","access_device_imports","site_spreadsheet_imports","site_spreadsheet_templates"],"inventory":["supplier_item_aliases","inventory_item","inventory_items","product_categories","stock_adjustment","stock_adjustments","suppliers","bulk_update_batches","bulk_update_batch_items","inventory_storage_locations","inventory_storage_location_categories","inventory_storage_assignments","inventory_storage_remnant_placements","inventory_storage_shelf_types","inventory_storage_floor_plans","inventory_storage_floor_blocks"],"transactions":["stock_receipt","stock_receipts","stock_receipt_customers","stock_transaction_documents","pickup_record","pickup_records","supplier_return_documents","supplier_return_lines","supplier_return_customers","site_return_documents","site_return_lines","company_tools","company_vehicles","tool_checkout_documents","tool_checkout_borrowers","tool_checkout_lines"],"accounts":["app_user","app_users","session","app_roles","role_permissions","project_access","erp_private_access"],"accounting":["accounting_material_prices","accounting_worker_wages","supplier_payment_terms","accounting_payroll","accounting_payables"],"performance":["performance_access","performance_reviews","performance_periods","performance_templates","performance_shared_tasks"],"system":["system_operation","system_backup"]};
+const AUDIT_ENTITIES:Record<string,string[]>={"customers":["customer_departments","customer_categories","customers","customer_contacts","customer_contract_services","contract_service_types"],"projects":["project_material_estimates","project","projects","project_workers","construction_plans","construction_plan_items","construction_plan_assignees","construction_details","maintenance_details","project_costs"],"assignments":["work_assignment","work_assignments","staff_reports","staff_report_items","staff_report_messages"],"worklogs":["site_work_logs","site_work_log_workers","site_assets","attachments","work_log_access_requests"],"repairs":["repair_items","repair_item","maintenance_events","maintenance_event_equipment","maintenance_event_workers","maintenance_event_result"],"phone":["phone_systems","phone_extensions","phone_terminal_points","phone_terminal_import_logs","phone_system_credentials","phone_terminal_versions"],"monitoring":["sites","site_devices","site_device_credentials","monitoring_device_imports","access_device_imports","site_spreadsheet_imports","site_spreadsheet_templates"],"inventory":["supplier_item_aliases","inventory_item","inventory_items","product_categories","stock_adjustment","stock_adjustments","suppliers","bulk_update_batches","bulk_update_batch_items","inventory_storage_locations","inventory_storage_location_categories","inventory_storage_assignments","inventory_storage_remnant_placements","inventory_storage_shelf_types","inventory_storage_floor_plans","inventory_storage_floor_blocks","inventory_item_photos"],"transactions":["stock_receipt","stock_receipts","stock_receipt_customers","stock_transaction_documents","pickup_record","pickup_records","supplier_return_documents","supplier_return_lines","supplier_return_customers","site_return_documents","site_return_lines","company_tools","company_vehicles","tool_checkout_documents","tool_checkout_borrowers","tool_checkout_lines"],"accounts":["app_user","app_users","session","app_roles","role_permissions","project_access","erp_private_access"],"accounting":["accounting_material_prices","accounting_worker_wages","supplier_payment_terms","accounting_payroll","accounting_payables"],"performance":["performance_access","performance_reviews","performance_periods","performance_templates","performance_shared_tasks"],"system":["system_operation","system_backup"]};
 // Metadata only: never persist submitted passwords, salary values or request bodies.
 function auditOperation(operation:string,payload:Row){
  const needed=operationPermission(operation,payload),module=needed?.module||"";
@@ -2481,6 +2575,7 @@ function auditOperation(operation:string,payload:Row){
  let entityType=types[module]||"system_operation";
   if(operation.includes("item_alias"))entityType="supplier_item_aliases";
   if(STORAGE_OPERATIONS.has(operation))entityType=operation.includes("floor_plan")?"inventory_storage_floor_plans":operation.includes("shelf_type")?"inventory_storage_shelf_types":operation.includes("remnant")?"inventory_storage_remnant_placements":operation.includes("assignment")?"inventory_storage_assignments":operation.includes("categories")?"inventory_storage_location_categories":"inventory_storage_locations";
+  if(ITEM_PHOTO_OPERATIONS.has(operation))entityType="inventory_item_photos";
   if(TOOL_OPERATIONS.has(operation))entityType=operation.endsWith("company_tool")?"company_tools":operation.endsWith("company_vehicle")?"company_vehicles":"tool_checkout_documents";
   if(STAFF_REPORT_OPERATIONS.has(operation))entityType="staff_reports";
  if(/supplier_return/.test(operation))entityType="supplier_return_documents";
@@ -2753,6 +2848,7 @@ async function handleRequest(request: Request) {
       }
       authorizeRead(user,params,request.headers.get("x-guc-system")==="site");
       if(params.get("scope")==="inventory_storage"){const history=params.get("history_id");if(history&&!uuid(history))throw Error("位置識別碼不正確。");return json({inventory_storage:await rpc("inventory_storage_read_v3",{p_actor:user.id,p_filters:history?{history_id:history}:{}}),current_user:publicUser(user)});}
+      if(params.get("scope")==="item_photos")return json({item_photos:await readItemPhotos(params,user.id),current_user:publicUser(user)});
       if(params.get("scope")==="item_aliases")return json(await rpc("item_aliases_read_v1",{p_actor:user.id,p_filters:{q:params.get("q")||"",supplier_id:params.get("supplier_id")||"",status:params.get("status")||"",history_id:params.get("history_id")||null,export:params.get("export")==="1"}}));
       if(params.get("scope")==="system_backup_authorization")return json({current_user:publicUser(user),authorized:true,action:params.get("action"),capabilities:{view:hasPermission(user,"system_backups","VIEW"),create:hasPermission(user,"system_backups","CREATE"),restore:hasPermission(user,"system_backups","UPDATE")}});
       if(params.get("entity")!=="shared_work_log")params.forEach(value=>assertPrivatePayload(value));

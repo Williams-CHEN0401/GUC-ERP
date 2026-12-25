@@ -1,0 +1,67 @@
+/* 品項照片：清單與單據的縮圖、查看與上傳視窗。視窗外框、標籤與表單沿用倉儲配置（storage-*）的共用樣式。 */
+.item-photo-thumb{position:relative;display:inline-grid;place-items:center;flex:0 0 48px;box-sizing:border-box;width:48px;height:48px;min-width:48px;min-height:48px;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);font-size:12px;font-weight:600;line-height:1.2;text-align:center;word-break:keep-all;cursor:pointer}
+.item-photo-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.item-photo-thumb:hover{border-color:#4b6047}
+.item-photo-thumb.is-empty{border-style:dashed;border-color:#bfc8b5;color:#4b6047}
+span.item-photo-thumb{cursor:inherit}
+span.item-photo-thumb.is-static{color:#71756b;font-weight:400}
+.item-photo-thumb.is-small{flex-basis:28px;width:28px;height:28px;min-width:28px;min-height:28px;border-radius:4px}
+.item-photo-thumb[aria-pressed="true"]{border-color:#4b6047;box-shadow:0 0 0 2px #4b6047}
+.item-photo-thumb>.item-photo-count{position:absolute;right:2px;bottom:2px;min-width:16px;padding:1px 4px;box-sizing:border-box;border-radius:4px;background:#303b34;color:#fffefa;font-size:12px;font-weight:600;line-height:1.2}
+.item-photo-cell{display:flex;align-items:center;gap:10px}
+.item-photo-cell>div{min-width:8em}
+/* 平板、手機的清單有每欄寬度上限（typography-rwd.css），名稱欄加上縮圖與間距的 58px，文字才不會蓋到下一欄。 */
+@media(pointer:coarse) and (min-width:700px){.table-card #inventoryTable td:has(>.item-photo-cell){max-width:calc(16em + 58px)}}
+@media(max-width:699px){.table-card #inventoryTable td:has(>.item-photo-cell){max-width:calc(11em + 58px)}}
+
+/* 品項明細 */
+.item-photo-detail{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--canvas);color:var(--ink)}
+.item-photo-detail-text{flex:1;min-width:0}
+.item-photo-detail-text small{display:block;color:var(--muted);font-size:13px}
+
+/* 倉儲配置：層內容、立面、搜尋結果、未上架與指定品項 */
+.storage-item:has(>.item-photo-thumb){grid-template-columns:48px minmax(0,1fr) auto}
+.storage-item>.item-photo-thumb{grid-row:span 2;align-self:start}
+.storage-item:has(>.item-photo-thumb)>.storage-item-meta{grid-column:2/-1}
+.storage-tier-item{display:flex;align-items:center;gap:6px;min-width:0}
+.storage-tier-item>span:last-child{min-width:0}
+.storage-results li:has(>.item-photo-thumb){display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.storage-unassigned-list li:has(>.item-photo-thumb)>.storage-select,.storage-unassigned-list li:has(>.item-photo-thumb)>span:not(.item-photo-thumb){flex:1;min-width:0}
+
+/* 取貨、進貨：搜尋結果與選好的品項 */
+.pickup-item-results>button:has(>.item-photo-thumb){grid-template-columns:48px minmax(0,1fr);column-gap:12px;align-items:center}
+.pickup-item-results>button>.item-photo-thumb{grid-row:1/span 3}
+.pickup-item-results .item-photo-thumb>.item-photo-count{color:#fffefa}
+.pickup-item-results>button:has(>.item-photo-thumb)>:not(.item-photo-thumb){grid-column:2}
+.transaction-storage:has(>.item-photo-thumb){display:flex;align-items:center;gap:10px}
+.transaction-storage:has(>.item-photo-thumb)>div{min-width:0}
+
+/* 查看與上傳：視窗不在 .storage-view 內，補上共用樣式需要的顏色 */
+.item-photo-dialog{--storage-line:var(--line);--storage-surface:var(--surface);--storage-muted:var(--muted);--storage-green:var(--green-700);--storage-danger:#a1373d}
+.item-photo-dialog[aria-busy="true"]{cursor:progress}
+.item-photo-title{margin:0 0 12px}
+.item-photo-title b{display:block;font-size:17px;overflow-wrap:anywhere}
+.item-photo-title small{display:block;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.item-photo-view{margin:0}
+.item-photo-view img{display:block;width:100%;height:min(52vh,520px);object-fit:contain;border:1px solid var(--line);border-radius:8px;background:#f5f3ed}
+.item-photo-view img.is-loading{opacity:.7}
+.item-photo-view figcaption{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;overflow-wrap:anywhere}
+.item-photo-view figcaption .storage-tag{margin-left:0}
+.item-photo-view figcaption small{margin-left:auto;color:var(--muted);font-size:13px}
+.item-photo-strip{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.item-photo-strip .item-photo-thumb{flex-basis:64px;width:64px;height:64px}
+.item-photo-none{margin:0;padding:32px 16px;border:1px dashed #bfc8b5;border-radius:8px;background:#f5f3ed;color:var(--muted);text-align:center}
+.item-photo-form,.item-photo-upload{display:grid;grid-template-columns:minmax(140px,200px) minmax(0,1fr);align-items:end;gap:12px;margin-top:16px}
+.item-photo-form>.item-photo-buttons,.item-photo-upload>.storage-hint{grid-column:1/-1}
+.item-photo-upload{padding-top:16px;border-top:1px solid var(--line)}
+.item-photo-upload>.storage-hint{margin:0}
+.item-photo-buttons{display:flex;flex-wrap:wrap;gap:8px}
+@media(max-width:780px){
+ .item-photo-detail{flex-wrap:wrap}
+ .item-photo-detail>.outline{flex:1 1 100%}
+ .item-photo-view img{height:min(44vh,360px)}
+ .item-photo-form,.item-photo-upload{grid-template-columns:minmax(0,1fr)}
+ .item-photo-buttons>button{flex:1 1 auto}
+ .storage-unassigned-list li:has(>.item-photo-thumb){display:grid;grid-template-columns:48px minmax(0,1fr);align-items:start}
+ .storage-unassigned-list li:has(>.item-photo-thumb)>[data-st-place],.storage-unassigned-list li:has(>.item-photo-thumb)>[data-st-place-box]{grid-column:1/-1}
+}
