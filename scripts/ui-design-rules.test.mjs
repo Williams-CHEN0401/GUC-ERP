@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const SYSTEM = 'erp', SHARED_CONTROLS = '1c33e45bc27d7557a89a517d3462af3102eded2f2c2a34d1e06cc1404047cb23';
 const BASELINE = {
   pages: ["appointments", "crm", "dashboard", "inventory", "materials", "performance", "projects", "repairs", "settings", "staffreports", "transactions", "worklogs"],
-  styles: ["assignment-calendar.css", "construction-monitor.css", "interface-theme.css", "inventory-storage.css", "item-aliases.css", "performance.css", "search-panels.css", "shared-controls.css", "shared-excel-export.css", "site-returns.css", "staff-reports.css", "styles.css", "system-backup.css", "table-sorting.css", "tool-checkouts.css", "typography-rwd.css", "work-content-report.css"],
+  styles: ["assignment-calendar.css", "construction-monitor.css", "interface-theme.css", "inventory-storage.css", "item-aliases.css", "item-photos.css", "performance.css", "search-panels.css", "shared-controls.css", "shared-excel-export.css", "site-returns.css", "staff-reports.css", "styles.css", "system-backup.css", "table-sorting.css", "tool-checkouts.css", "typography-rwd.css", "work-content-report.css"],
   plainButtons: {"index.html": 36, "app.js": 22, "assignment-management.js": 3, "construction-drawings.js": 1, "contract-service-catalog.js": 2, "customer-appointments.js": 2, "customer-departments.js": 3, "customer-services.js": 1, "inventory-storage.js": 4, "item-aliases.js": 6, "item-batch-import.js": 1, "private-access.js": 1, "receipt-documents.js": 2, "shared-report-ui.js": 3, "site-returns.js": 5, "staff-reports.js": 2, "tool-checkouts.js": 9, "work-content-report.js": 9},
   inlineLooks: {},
   rawFields: {},
