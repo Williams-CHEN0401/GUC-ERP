@@ -33,3 +33,13 @@ test('iOS-only native drawing switch and content-sized tablet tables',()=>{
   // 電腦版（滑鼠）不套用平板規則。
   assert.doesNotMatch(css,/@media \(any-pointer: coarse\)/);
 });
+test('desktop lists keep header text on one line without changing column widths',()=>{
+  const start=css.indexOf('@media (pointer: fine) and (min-width: 700px) {');
+  assert.ok(start>0,'desktop media block present');
+  const block=css.slice(start,css.indexOf('\n}',start));
+  assert.match(block,/:is\(\.table-card, \.table-wrap, \.roster-table-scroll, \.gr-table\) table:not\([^{]*\.dashboard-focus table, \.riser-spec-table\) thead :is\(th, th > button\) \{ white-space: nowrap; \}/);
+  // 首頁小表格與設備規格填寫表維持原欄寬：只在標點處換行，不把詞拆開。
+  assert.match(block,/:is\(\.dashboard-focus \.table-card, \.riser-spec-table\) thead :is\(th, th > button\) \{ word-break: keep-all; overflow-wrap: normal; \}/);
+  // 電腦版不改內容欄寬，避免原本放得下的清單變成要左右捲動。
+  assert.doesNotMatch(block,/max-content|max-width|table-layout/);
+});
