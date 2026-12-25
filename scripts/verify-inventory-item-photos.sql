@@ -80,6 +80,8 @@ begin
  perform pg_temp.expect_error(format('select public.update_inventory_item_photo_v1(%L, %L)', u, jsonb_build_object('id', gen_random_uuid(), 'row_version', 1)), '已被其他使用者更新或刪除');
 
  -- 5. 刪除：權限、版本；刪除主要照片時由最早的一張接手；縮圖一併移除。
+ --  同一交易內 now() 固定，三張照片的建立時間相同；先把第三張改晚，才能確認接手的是最早的一張（實際上傳各自是獨立交易）。
+ update public.inventory_item_photos set created_at = created_at + interval '1 second' where id = p3;
  perform pg_temp.expect_error(format('select public.delete_inventory_item_photo_v1(%L, %L, 3)', u, p2), '沒有品項照片刪除權限');
  perform pg_temp.expect_error(format('select public.delete_inventory_item_photo_v1(%L, %L, 1)', w, p2), '已被其他使用者更新或刪除');
  res := public.delete_inventory_item_photo_v1(w, p2, 3);
