@@ -72,6 +72,21 @@ input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], 
   :is(.dashboard-focus .table-card, .riser-spec-table) thead :is(th, th > button) { word-break: keep-all; overflow-wrap: normal; }
   .dashboard-focus .table-card thead th > button { padding-right: 4px; gap: .25rem; }
 }
+/* 手機（寬度 699px 以下）：一般清單比照平板，依內容決定欄寬（每欄最寬約 11 個字，超過才換行），表頭不換行，在清單框內左右捲動。
+   施工規劃清冊等卡片式清單、分類表與權限表維持原樣。 */
+@media (max-width: 699px) {
+  :is(.table-card, .table-wrap, .gr-table) table:not([data-pane="categories"] table, [data-customer-pane="categories"] table, #permissionSettings table) { width: max-content; min-width: 100%; }
+  :is(.table-card, .table-wrap, .gr-table) table:not([data-pane="categories"] table, [data-customer-pane="categories"] table, #permissionSettings table) thead :is(th, th > button) { white-space: nowrap; }
+  :is(.table-card, .table-wrap, .gr-table) table:not([data-pane="categories"] table, [data-customer-pane="categories"] table, #permissionSettings table) td { word-break: keep-all; overflow-wrap: break-word; max-width: 11em; }
+  .dashboard-focus .table-card table { table-layout: auto; }
+  .dashboard-focus .table-card table :is(th, td) { width: auto; }
+}
+/* 平板與較窄的視窗：貨品種類表的欄寬固定，縮小表頭間距讓「編號字首」維持一行。 */
+@media (min-width: 641px) and (max-width: 1100px) {
+  #inventory [data-pane="categories"] th:first-child { width: 40%; }
+  #inventory [data-pane="categories"] th:nth-child(2) { width: 23%; }
+  #inventory [data-pane="categories"] th > .table-sort-button { padding: 12px 6px; gap: 3px; white-space: nowrap; }
+}
 .sidebar { overflow-y: auto; }
 .sidebar :is(.brand, .sidebar-foot) { flex-shrink: 0; }
 .brand > div { min-width: 0; overflow-wrap: anywhere; }

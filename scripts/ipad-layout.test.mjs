@@ -43,3 +43,19 @@ test('desktop lists keep header text on one line without changing column widths'
   // 電腦版不改內容欄寬，避免原本放得下的清單變成要左右捲動。
   assert.doesNotMatch(block,/max-content|max-width|table-layout/);
 });
+test('phone lists size columns to their content and keep card layouts and permission tables as they are',()=>{
+  const start=css.indexOf('@media (max-width: 699px) {');
+  assert.ok(start>0,'phone media block present');
+  const block=css.slice(start,css.indexOf('\n}',start)),SCOPE=':is(.table-card, .table-wrap, .gr-table) table:not([data-pane="categories"] table, [data-customer-pane="categories"] table, #permissionSettings table)';
+  assert.ok(block.includes(SCOPE+' { width: max-content; min-width: 100%; }'));
+  assert.ok(block.includes(SCOPE+' thead :is(th, th > button) { white-space: nowrap; }'));
+  assert.ok(block.includes(SCOPE+' td { word-break: keep-all; overflow-wrap: break-word; max-width: 11em; }'));
+  // 手機上改為卡片排列的清冊不可套用欄寬規則。
+  assert.doesNotMatch(block,/roster-table|progress-table/);
+  assert.match(block,/\.dashboard-focus \.table-card table \{ table-layout: auto; \}/);
+});
+test('category table header stays on one line on tablets',()=>{
+  const start=css.indexOf('@media (min-width: 641px) and (max-width: 1100px) {');
+  assert.ok(start>0);
+  assert.match(css.slice(start,css.indexOf('\n}',start)),/#inventory \[data-pane="categories"\] th > \.table-sort-button \{ padding: 12px 6px; gap: 3px; white-space: nowrap; \}/);
+});
