@@ -17,6 +17,7 @@ const BASELINE = {
   inlineLooks: {},
   rawFields: {},
   offPalette: {"assignment-calendar.css": 11, "construction-monitor.css": 104, "interface-theme.css": 90, "inventory-storage.css": 59, "item-aliases.css": 8, "performance.css": 11, "search-panels.css": 2, "shared-excel-export.css": 2, "site-returns.css": 5, "staff-reports.css": 17, "styles.css": 195, "system-backup.css": 7, "table-sorting.css": 1, "tool-checkouts.css": 10, "work-content-report.css": 19},
+  offCheck: {},
   offSize: {"construction-monitor.css": 5, "interface-theme.css": 8, "inventory-storage.css": 7, "performance.css": 1, "search-panels.css": 1, "shared-excel-export.css": 1, "site-returns.css": 2, "staff-reports.css": 3, "styles.css": 16, "system-backup.css": 1, "tool-checkouts.css": 2, "work-content-report.css": 5},
 };
 const GUIDE = '請見 docs/ui-design-rules.md。';
@@ -43,9 +44,13 @@ const counts = {
   offSize: css => [...withoutComments(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selector, body]) => /button|input|select|textarea|\.primary|\.outline|\.secondary/.test(selector) && !/checkbox|radio/.test(selector)
     && ([...body.matchAll(/min-height:\s*(\d+)px/g)].some(match => +match[1] < 44) || [...body.matchAll(/border-radius:\s*(\d+)px\s*(?:;|$)/g)].some(match => ![0, 6].includes(+match[1])))).length,
 };
+// 勾選框、單選框不是 20px：直接指定 checkbox／radio 的規則全部檢查；只寫 input 的規則，寬或高小於 32px 時就是勾選框。
+counts.offCheck = css => [...withoutComments(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selector, body]) => { const target = selector.replace(/:not\((?:[^()]|\([^()]*\))*\)/g, ''), direct = /type="?(?:checkbox|radio)/.test(target);
+  if (!direct && !/(?:^|[\s>+~,(])input\s*(?:[,)]|$)/.test(selector)) return false;
+  return [...body.matchAll(/(?:^|[;\s])(?:width|height)\s*:\s*([^;!}]+)/g)].map(match => match[1].trim()).some(size => direct ? size !== '20px' : /^\d+(?:\.\d+)?px$/.test(size) && parseFloat(size) < 32 && size !== '20px'); }).length;
 const tally = (files, count) => Object.fromEntries(files.map(name => [name, count(read(name))]).filter(([, n]) => n));
 const pages = () => erp ? [...read('index.html').matchAll(/<section class="page[^"]*" id="([^"]+)"/g)].map(match => match[1]) : walk('app').filter(name => name.endsWith('/page.tsx'));
-export const snapshot = () => ({ pages: pages().sort(), styles: [...styles].sort(), plainButtons: tally(sources, counts.plainButtons), inlineLooks: tally(sources, counts.inlineLooks), rawFields: tally(sources, counts.rawFields), offPalette: tally(styles, counts.offPalette), offSize: tally(styles, counts.offSize) });
+export const snapshot = () => ({ pages: pages().sort(), styles: [...styles].sort(), plainButtons: tally(sources, counts.plainButtons), inlineLooks: tally(sources, counts.inlineLooks), rawFields: tally(sources, counts.rawFields), offPalette: tally(styles, counts.offPalette), offCheck: tally(styles, counts.offCheck), offSize: tally(styles, counts.offSize) });
 const within = (key, files, rule) => { for (const name of files) { const n = counts[key](read(name)), limit = BASELINE[key][name] || 0; assert.ok(n <= limit, `${name}：${rule}有 ${n} 處，上限 ${limit}。${GUIDE}`); } };
 
 if (!process.env.GUC_UI_SNAPSHOT) {
@@ -68,5 +73,10 @@ if (!process.env.GUC_UI_SNAPSHOT) {
   test('樣式使用網站色票，控制項高度至少 44px、圓角 6px', () => {
     within('offPalette', styles, '色票以外的顏色');
     within('offSize', styles, '高度小於 44px 或圓角不是 6px 的控制項');
+  });
+  test('勾選框與單選框一律 20px', () => {
+    within('offCheck', styles, '不是 20px 的勾選框或單選框規則');
+    for (const bad of ['input[type=checkbox]{width:16px;height:16px}', '.a input[type="radio"]{width:auto}', '.a input{width:18px!important}', '.a input,.b input{height:22px}']) assert.equal(counts.offCheck(bad), 1, bad);
+    for (const fine of ['input[type=checkbox]{width:20px;height:20px}', '.a input{width:100%;min-height:44px}', '.a input:not([type=checkbox]){width:18px}', '.a input[type=radio]{margin:0}']) assert.equal(counts.offCheck(fine), 0, fine);
   });
 }
