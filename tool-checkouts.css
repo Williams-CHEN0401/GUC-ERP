@@ -33,7 +33,7 @@
 .tool-modal :is(input:not([type=checkbox]),select,textarea){width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--surface,#fffefa);padding:11px 12px;color:var(--ink);font:inherit;min-height:44px}
 .tool-modal :is(input,select,textarea):focus{outline:0;border-color:#849573;box-shadow:0 0 0 3px #e7ecdd}
 .tool-modal input[readonly]{background:var(--canvas,#f4f3ea)}.tool-modal textarea{min-height:88px;resize:vertical}
-.tool-modal .tool-check{display:flex;align-items:center;gap:8px;align-self:end;min-height:44px}.tool-modal .tool-check input{width:18px;height:18px}
+.tool-modal .tool-check{display:flex;align-items:center;gap:8px;align-self:end;min-height:44px}.tool-modal .tool-check input{width:20px;height:20px}
 .tool-modal .tool-borrower-chosen{margin:0 0 10px;color:var(--ink)}
 .tool-modal .tool-borrower-list{display:flex;flex-wrap:wrap;gap:8px;max-height:220px;overflow:auto;margin-top:10px}
 .tool-modal label.tool-borrower{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;cursor:pointer;background:var(--surface,#fffefa)}

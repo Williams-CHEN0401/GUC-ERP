@@ -29,5 +29,5 @@ test("施工人員選項保留原生複選、選取計數與手機觸控區域",
   assert.match(app, /new FormData\(form\)\.getAll\("workerIds"\)/);
   assert.match(app, /worker_user_ids:workerIds/);
   assert.match(styles, /\.worker-picker label\{[^}]*min-height:46px[^}]*touch-action:manipulation/);
-  assert.match(styles, /\.worker-picker input\{[^}]*width:21px!important[^}]*height:21px!important/);
+  assert.match(styles, /\.worker-picker input\{[^}]*width:20px!important[^}]*height:20px!important/);
 });
