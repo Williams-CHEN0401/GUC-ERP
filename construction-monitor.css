@@ -251,6 +251,11 @@ html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .m
 .riser-canvas.is-dragging [data-riser-box] { cursor:grabbing; }
 .riser-canvas [data-riser-box].is-grabbed > rect:first-of-type { stroke:#c76b12; stroke-width:3; }
 .riser-canvas { -webkit-touch-callout:none; }
+/* 在圖面上新增線路：由一個圖塊拖曳或依序點選到另一個圖塊，已選與指到的圖塊以外框標示。 */
+.riser-canvas.linking { outline:2px dashed #4b6047; outline-offset:-2px; }
+.riser-canvas.linking [data-riser-box] { cursor:crosshair; }
+.riser-canvas.linking [data-riser-box].is-link-end > rect:first-of-type { stroke:#c76b12; stroke-width:4; }
+.riser-node-link-form [data-draw-error] { margin:0; }
 /* 調整版面：方框右下角拖曳調整大小，線路中段的圓點拖曳移動轉折位置（垂直段左右移、水平段上下移）；選取線路後可指定接點邊。 */
 .riser-canvas.editing .riser-resize-handle { cursor:nwse-resize; }
 .riser-canvas.editing .riser-route-x { cursor:ew-resize; }
