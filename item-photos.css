@@ -9,7 +9,10 @@ span.item-photo-thumb.is-static{color:#71756b;font-weight:400}
 .item-photo-thumb[aria-pressed="true"]{border-color:#4b6047;box-shadow:0 0 0 2px #4b6047}
 .item-photo-thumb>.item-photo-count{position:absolute;right:2px;bottom:2px;min-width:16px;padding:1px 4px;box-sizing:border-box;border-radius:4px;background:#303b34;color:#fffefa;font-size:12px;font-weight:600;line-height:1.2}
 .item-photo-cell{display:flex;align-items:center;gap:10px}
-.item-photo-cell>div{min-width:0}
+.item-photo-cell>div{min-width:8em}
+/* 平板、手機的清單有每欄寬度上限（typography-rwd.css），名稱欄加上縮圖與間距的 58px，文字才不會蓋到下一欄。 */
+@media(pointer:coarse) and (min-width:700px){.table-card #inventoryTable td:has(>.item-photo-cell){max-width:calc(16em + 58px)}}
+@media(max-width:699px){.table-card #inventoryTable td:has(>.item-photo-cell){max-width:calc(11em + 58px)}}
 
 /* 品項明細 */
 .item-photo-detail{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--canvas);color:var(--ink)}
@@ -54,7 +57,6 @@ span.item-photo-thumb.is-static{color:#71756b;font-weight:400}
 .item-photo-upload>.storage-hint{margin:0}
 .item-photo-buttons{display:flex;flex-wrap:wrap;gap:8px}
 @media(max-width:780px){
- .item-photo-cell>div{min-width:9em}
  .item-photo-detail{flex-wrap:wrap}
  .item-photo-detail>.outline{flex:1 1 100%}
  .item-photo-view img{height:min(44vh,360px)}

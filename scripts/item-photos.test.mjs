@@ -177,6 +177,15 @@ test('頁面載入順序與網站安全政策',()=>{
  assert.match(storage,/if\(output\._html!==html\)\{output\._html=html;output\.innerHTML=html;\}/,'縮圖載入後不會反覆重畫取貨、進貨明細');
 });
 
+test('即時庫存名稱欄：縮圖旁的文字至少 8 個字寬，平板與手機的欄寬上限加上縮圖寬度，不蓋到下一欄',()=>{
+ const css=read('../item-photos.css').replaceAll('\r\n','\n'),rwd=read('../typography-rwd.css');
+ assert.ok(css.includes('.item-photo-cell{display:flex;align-items:center;gap:10px}\n.item-photo-cell>div{min-width:8em}'));
+ for(const [media,limit] of [['(pointer:coarse) and (min-width:700px)','16em'],['(max-width:699px)','11em']]){
+  assert.ok(css.includes(`@media${media}{.table-card #inventoryTable td:has(>.item-photo-cell){max-width:calc(${limit} + 58px)}}`),media);
+  assert.ok(rwd.includes(`max-width: ${limit}; }`),'清單欄寬上限改變時，名稱欄要一起調整');
+ }
+});
+
 test('migration 只新增物件：私有儲存桶、RLS、只授權 service_role、函式固定 search_path',()=>{
  for(const table of ['inventory_item_photos','inventory_item_photo_thumbs'])assert.match(migration,new RegExp(`alter table public\\.${table} enable row level security`));
  assert.match(migration,/revoke all on public\.inventory_item_photos, public\.inventory_item_photo_thumbs from public, anon, authenticated;/);
