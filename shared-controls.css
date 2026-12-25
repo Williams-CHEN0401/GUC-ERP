@@ -1,0 +1,56 @@
+/* GUC 共用控制項基礎外觀：按鈕、下拉選單、輸入框、搜尋框、勾選框、檔案選擇、對話框。
+   ERP、報價／會計、案場承攬系統三站使用內容完全相同的檔案；要改外觀請三站一起改，並更新各站的設計規範測試。
+   全部以 :where() 撰寫（權重 0）：頁面沒有另外指定時就套用這裡，新分頁不會再出現瀏覽器預設的灰色按鈕或白底黑框欄位；
+   既有的專用樣式（導覽列、分頁籤、表頭排序、圖示按鈕等）仍以各自的規則為準。 */
+:root {
+  --control-primary: var(--primary, var(--green-800, #4b6047));
+  --control-line: var(--line, #dcded2);
+  --control-surface: var(--surface, #fffefa);
+  --control-ink: var(--ink, #303b34);
+  --control-outline: #bfc8b5;
+  --control-hover: #edf0e5;
+  --control-disabled: #ebece3;
+  --control-disabled-ink: #808577;
+  --control-radius: 6px;
+  --control-height: 44px;
+}
+
+/* 按鈕：未指定樣式時為次要按鈕（白底、綠字、細框）。 */
+:where(button, input:is([type="button"], [type="submit"], [type="reset"])) {
+  box-sizing: border-box; min-height: var(--control-height); padding: 10px 17px;
+  border: 1px solid var(--control-outline); border-radius: var(--control-radius);
+  background-color: var(--control-surface); color: var(--control-primary);
+  font: inherit; font-weight: 600; line-height: 1.45; cursor: pointer;
+}
+:where(button, input:is([type="button"], [type="submit"], [type="reset"])):where(:not(:disabled):hover) { background-color: var(--control-hover); }
+:where(button, input:is([type="button"], [type="submit"], [type="reset"])):where(:disabled) { opacity: .5; cursor: not-allowed; }
+:where(summary) { cursor: pointer; }
+
+/* 下拉選單、輸入框、搜尋框、多行文字。 */
+:where(select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="hidden"], [type="image"], [type="button"], [type="submit"], [type="reset"])) {
+  box-sizing: border-box; min-width: 0; max-width: 100%; min-height: var(--control-height); padding: 10px 12px;
+  border: 1px solid var(--control-line); border-radius: var(--control-radius);
+  background-color: var(--control-surface); color: var(--control-ink);
+  font: inherit; line-height: 1.5;
+}
+:where(textarea) { resize: vertical; }
+:where(select, textarea, input):where(:disabled) { background-color: var(--control-disabled); color: var(--control-disabled-ink); }
+
+/* 勾選框、單選框。 */
+:where(input:is([type="checkbox"], [type="radio"])) { flex: none; width: 20px; height: 20px; accent-color: var(--control-primary); }
+
+/* 選擇檔案。 */
+:where(input[type="file"])::file-selector-button {
+  margin: -4px 12px -4px -4px; padding: 3px 12px;
+  border: 1px solid var(--control-outline); border-radius: var(--control-radius);
+  background-color: var(--control-surface); color: var(--control-primary);
+  font: inherit; font-weight: 600; cursor: pointer;
+}
+:where(input[type="file"]:not(:disabled):hover)::file-selector-button { background-color: var(--control-hover); }
+
+/* 群組框線與對話框。 */
+:where(fieldset) { min-width: 0; border: 1px solid var(--control-line); border-radius: var(--control-radius); }
+:where(dialog) { border: 1px solid var(--control-line); border-radius: 10px; background-color: var(--control-surface); color: var(--control-ink); }
+
+/* 鍵盤操作的焦點框。 */
+:where(button, a, summary, select, textarea, input):where(:focus-visible) { outline: 2px solid var(--control-primary); outline-offset: 2px; }
