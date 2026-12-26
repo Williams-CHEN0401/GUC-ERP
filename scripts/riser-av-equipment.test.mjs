@@ -115,5 +115,5 @@ test('floor labels are drawn above the lines with a backing, and do not block cl
   const {c,devices}=setup([NB,VS,...MON,PJ,...RX]),svg=c.riserSvg(c.riserLayout(devices,wired()),{title:'測試'});
   const label=svg.indexOf('>1F</text>'),lastLine=svg.lastIndexOf('<polyline'),firstBox=svg.indexOf('data-riser-box');
   assert.ok(label>lastLine&&label<firstBox,'label is after the lines and before the boxes');assert.equal(svg.split('>1F</text>').length,2,'drawn once');
-  assert.match(svg,/<g pointer-events="none"><rect x="10" y="\d+" width="\d+" height="29" fill="#(?:f7f6ef|fbfaf5)"\/><text x="14"/);
+  assert.match(svg,/<g pointer-events="none"><rect x="10" y="\d+" width="\d+" height="30" fill="#(?:f7f6ef|fbfaf5)"\/><text x="14"/);
 });

@@ -201,6 +201,8 @@ html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .m
 .riser-toolbar > .riser-output { flex-basis:100%; }
 .riser-viewer { min-width:0; }
 .riser-canvas svg { display:block; max-width:none; }
+/* 新分頁開啟時視窗佔滿整頁，檢視區加高：圖面整張縮放顯示，樓層多時高度越大文字越大。扣除標題列與狀態列，整個檢視區仍在可視範圍內。 */
+@media (min-width:1101px) { html.construction-view-tab .riser-canvas { height:min(80vh,calc(100dvh - 160px)); } }
 .riser-svg [data-riser-device], .riser-svg [data-riser-group], .riser-svg [data-riser-edge] { cursor:pointer; }
 .riser-info { margin-top:10px; }
 .riser-info h3 { margin:0 0 4px; }

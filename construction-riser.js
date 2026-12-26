@@ -385,11 +385,11 @@ function riserBatchSources(devices,links,{building='',type='',floor='',from='',t
 // 手動版面：各元件（設備節點、群組）的位移與大小，於線路計算前套用，線路隨之重畫。昇位圖與系統拓樸各自保存（拓樸以 topo: 為前綴）。
 // 大小（w、h）由「調整版面」拖曳方框右下角設定：文字依新寬度重新換行，高度不小於文字所需（文字不會超出方框）。
 // 線路的手動走線另存於「edge:線路識別碼」（見 riserApplyEdgeOverrides），不是方框。
-function riserApplyOverrides(boxes,overrides,prefix=''){
+function riserApplyOverrides(boxes,overrides,prefix='',m=RISER_GEOMETRY){
   for(const box of boxes.values()){
     box.auto=[box.x,box.y];const o=overrides?.[prefix+box.id];if(!o)continue;
-    if(Number(o.w)>0||Number(o.h)>0){riserBoxContent(box,{w:Number(o.w)||box.w,h:Number(o.h)||0});box.resized=true;}
-    box.x=Math.max(0,box.x+Number(o.dx||0));box.y=Math.max(60,box.y+Number(o.dy||0));box.moved=true;
+    if(Number(o.w)>0||Number(o.h)>0){riserBoxContent(box,{w:Number(o.w)||box.w,h:Number(o.h)||0},m);box.resized=true;}
+    box.x=Math.max(0,box.x+Number(o.dx||0));box.y=Math.max(m.topLimit,box.y+Number(o.dy||0));box.moved=true;
   }
 }
 // 手動走線：線路接在方框的哪一邊（RISER_SIDES）與各轉折段的位移。dir 為由方框往外的方向；一條線路最多 RISER_SHIFTS 個轉折段。
@@ -431,13 +431,13 @@ function riserSegments(points){
   const list=[];for(let k=1;k<points.length-2;k++){const a=points[k],b=points[k+1];list.push({index:k-1,axis:riserSame(a[0],b[0])?'x':'y',a,b});}return list;
 }
 // 連接埠／標籤位置：接點外側（上方的寫在上面、下方的寫在下面、左側的往左寫）。
-function riserPortAt([x,y],side){return side==='top'?{x:x+4,y:y-6}:side==='bottom'?{x:x+4,y:y+14}:side==='left'?{x:x-4,y:y-4,anchor:'end'}:{x:x+4,y:y-4};}
+function riserPortAt([x,y],side,m=RISER_GEOMETRY){return side==='top'?{x:x+4,y:y-6}:side==='bottom'?{x:x+4,y:y+m.under}:side==='left'?{x:x-4,y:y-4,anchor:'end'}:{x:x+4,y:y-4};}
 // 套用線路的手動走線（overrides 的「edge:線路識別碼」）：from／to 為接在起點／終點方框的哪一邊，s 為各轉折段依序的位移
 // （垂直段左右、水平段上下；與目前走線的轉折段數不同時不套用，例如方框移動後走線形狀改變）。
 // 各線路的 route 為自動走線的資料：起訖方框、自動的接點邊（sides）與接點（start／end）。
 // 接點邊與自動相同時以自動走線為基礎（例如跨建築物經上方通道）；指定其他邊時，同一方框同一邊的接點依另一端的位置平均分配，改以 riserRoute 走線。
-// 每條線路另回傳轉折段數（segs）與可拖曳的轉折段（handles）。
-function riserApplyEdgeOverrides(edges,boxes,overrides,prefix=''){
+// 每條線路另回傳轉折段數（segs）、各轉折段目前的位置（segAt）與可拖曳的轉折段（handles）。
+function riserApplyEdgeOverrides(edges,boxes,overrides,prefix='',m=RISER_GEOMETRY){
   const ends=[],center=b=>[b.x+b.w/2,b.y+b.h/2];
   for(const e of edges){
     const r=e.route;if(!r)continue;const o=overrides?.[prefix+'edge:'+e.id];
@@ -452,66 +452,97 @@ function riserApplyEdgeOverrides(edges,boxes,overrides,prefix=''){
     const base=e.sides[0]===r.sides[0]&&e.sides[1]===r.sides[1]?riserCleanPoints(e.points):riserRoute(e.start,e.sides[0],e.end,e.sides[1]);
     const segs=riserSegments(base),shift=Array.isArray(o?.s)&&o.s.length===segs.length?o.s.map(v=>Number(v)||0):null,points=base.map(p=>[...p]);
     if(shift)for(const g of segs){const d=shift[g.index],k=g.index+1,axis=g.axis==='x'?0:1;if(d){points[k][axis]+=d;points[k+1][axis]+=d;}}
-    e.segs=segs.length;e.handles=riserSegments(points).filter(g=>!riserSame(g.a[0],g.b[0])||!riserSame(g.a[1],g.b[1]));
+    e.segs=segs.length;e.segAt=segs.map(g=>({axis:g.axis,at:points[g.index+1][g.axis==='x'?0:1]}));e.handles=riserSegments(points).filter(g=>!riserSame(g.a[0],g.b[0])||!riserSame(g.a[1],g.b[1]));
     if(!o)continue;
     e.manual=true;e.points=riserCleanPoints(points);
     // 系統拓樸的連接埠與標籤跟著接點；昇位圖的標籤位置在方框旁，不變。
-    if(e.portTexts){e.ports=[{...riserPortAt(e.end,e.sides[1]),text:e.portTexts.to},{...riserPortAt(e.start,e.sides[0]),text:e.portTexts.from}].filter(p=>p.text);
-      const at=riserPortAt(e.start,e.sides[0]);e.labelAt=[at.x+2,at.y-(e.portTexts.from&&e.sides[0]!=='bottom'?12:0)];}
+    if(e.portTexts){e.ports=[{...riserPortAt(e.end,e.sides[1],m),text:e.portTexts.to},{...riserPortAt(e.start,e.sides[0],m),text:e.portTexts.from}].filter(p=>p.text);
+      const at=riserPortAt(e.start,e.sides[0],m),below=e.sides[0]==='bottom',rows=(e.labelLines?.length||1)-1;e.labelAt=[at.x+2,below?at.y+(e.portTexts.from?m.line:0):at.y-((e.portTexts.from?1:0)+rows)*m.line];}
   }
 }
 // 展開設備清單的群組會往下長高；手動調整過的版面中，原本緊貼在下方的方框會被蓋住。
 // 套用手動位移後檢查：與展開的群組水平重疊、位置較低且距離不足的方框往下移，被移動的方框再連帶推移它下方的方框（只影響畫面，不改存檔的版面）。
-// 方框的原本寬度（最寬）與最小高度：設備節點 180×50、終端設備群組與「尚未指定配線目的地」230×50。
-const RISER_NODE_W=180,RISER_NODE_H=50,RISER_GROUP_W=230;
+// 圖面尺寸：昇位圖與系統拓樸的所有文字（標題、棟別、樓層、設備、線路標籤、連接埠、圖例）都是同一個字級 RISER_FONT，只以粗體與顏色區分；
+// 方框、行距、樓層帶、線路標籤的空間都由字級與行高推算。圖面放進檢視區時會整張縮小，圖面越寬越高文字就越小，因此留白只留到文字與線路不重疊。
+// font：各種文字列的 [字級, 粗體]；nodeW／groupW 為方框最寬、nodeH 為最小高度、min 為最窄；text 為方框內文字的位置與行距；
+// col：每棟建築物的欄寬；groupX：終端設備群組在欄內的位置；labelW：線路標籤一行最寬；
+// room：方框上下的最小間隔（放得下一行線路標籤）；pitch：節點佔的高度（labels 為方框下方的線路標籤行數）；lead：群組上方每行線路標籤的高度、after：群組佔的高度；
+// pad／padEnd：樓層帶的上下留白；
+// top：第一條樓層帶的位置（crossing 為跨建築物線路數、lines 為標題下方說明的行數）；channel：上方通道與第一條樓層帶的距離；foot：圖例一列的高度。
+// 系統拓樸：slot 為格位寬、left 為層級文字的寬度、gapEnd 為最後一層下方的高度。
+const RISER_FONT=26,RISER_LINE=30;
+const RISER_GEOMETRY={version:2,line:RISER_LINE,under:RISER_FONT,measure:riserTextWidth,font:{title:[RISER_FONT,true],sub:[RISER_FONT,false],row:[RISER_FONT,false]},
+  nodeW:256,nodeH:69,groupW:276,min:{node:150,group:170,unlinked:180},minW:150,icon:36,hint:['收合','展開'],
+  text:{x:54,rowX:16,right:12,title:29,titleStep:RISER_LINE,sub:RISER_LINE,subStep:RISER_LINE,rows:4,row:34,rowStep:RISER_LINE,end:10,openEnd:12},
+  col:696,groupX:376,labelW:{node:292,group:300,topology:290},room:RISER_LINE+6,pitch:(h,labels=1)=>h+Math.max(1,labels)*RISER_LINE+8,lead:RISER_LINE,after:h=>h+8,
+  pad:RISER_LINE+8,padEnd:6,bandMin:42,topLimit:80+RISER_LINE,top:(crossing,lines)=>124+(lines-1)*RISER_LINE+Math.max(0,crossing-1)*6,channel:40,foot:62,title:{up:RISER_FONT+2,down:8},
+  slot:300,left:136,gapEnd:72};
+// 全部都是配線節點（沒有終端設備）的案場：沒有群組欄、方框上方也沒有標籤，欄寬與樓層留白較小，圖面較小、顯示時文字較大。
+const RISER_GEOMETRY_NODES={...RISER_GEOMETRY,col:386,labelW:{...RISER_GEOMETRY.labelW,node:326},pad:28};
+const riserGeometry=devices=>devices.size&&[...devices.values()].every(d=>isWiringNodeType(d.type))?RISER_GEOMETRY_NODES:RISER_GEOMETRY;
+// 2026-12-26 以前的尺寸（字級 10～22 不一）：只用來換算當時儲存的手動版面（見 riserLoadOverrides），圖面一律以上面的尺寸繪製。
+const RISER_GEOMETRY_OLD={version:1,line:12,under:14,measure:(text,size,bold=false)=>{let w=0;for(const ch of String(text))w+=(ch.codePointAt(0)>0x2e7f?size:size*0.62)*(bold?1.1:1);return Math.ceil(w);},font:{title:[13,true],sub:[11,false],row:[12,false]},
+  nodeW:180,nodeH:50,groupW:230,min:{node:120,group:140,unlinked:150},minW:100,icon:30,hint:['點選收合','點選展開'],
+  text:{x:46,rowX:52,right:12,title:21,titleStep:16,sub:18,subStep:14,rows:3,row:22,rowStep:16,end:11,openEnd:12},
+  col:600,groupX:330,labelW:{node:Infinity,group:Infinity,topology:Infinity},room:14,pitch:h=>Math.ceil((h+14)/64)*64,lead:0,after:h=>Math.ceil((h+14)/64)*64,
+  pad:24,padEnd:24,bandMin:40,topLimit:60,top:crossing=>Math.max(96,86+Math.max(0,crossing-1)*6),channel:24,foot:120,title:{up:14,down:6},
+  slot:250,left:120,gapEnd:96};
+// 標題下方的說明約需的寬度：自動排列比這個窄時分成兩行，圖面不會為了說明文字而加寬。
+const RISER_SUMMARY_W=1560;
 // 方框文字換行：放不下時換行（中日韓字元可在任一字後斷行，英數編號在空白或標點後斷行，沒有斷點時才從字中斷開），
 // 最多 limit 行，超過時最後一行以「…」結尾。寬度以 riserTextWidth 估計。
-function riserWrapText(text,size,max,{bold=false,limit=6}={}){
+function riserWrapText(text,size,max,{bold=false,limit=6,measure=riserTextWidth}={}){
   const breakAfter=ch=>ch===' '||ch.codePointAt(0)>0x2e7f||'、，,／/）)]】-_：:'.includes(ch);
   const lastBreak=s=>{let i=0,at=0;for(const ch of s){i+=ch.length;if(breakAfter(ch))at=i;}return at;};
   const lines=[];let line='';
   for(const ch of String(text??'').replace(/\s+/g,' ').trim()){
-    while(line&&riserTextWidth(line+ch,size,bold)>max){
+    while(line&&measure(line+ch,size,bold)>max){
       const at=lastBreak(line),cut=at>0&&at<line.length?at:line.length;
       lines.push(line.slice(0,cut).trimEnd());line=line.slice(cut).trimStart();
     }
-    line+=ch;
+    if(line||ch!==' '||measure!==riserTextWidth)line+=ch;
   }
   if(line||!lines.length)lines.push(line);
   if(lines.length>limit){
     let last=lines.slice(limit-1).join(' ');
-    while(last&&riserTextWidth(last+'…',size,bold)>max)last=[...last].slice(0,-1).join('');
+    while(last&&measure(last+'…',size,bold)>max)last=[...last].slice(0,-1).join('');
     lines.length=limit-1;lines.push(last+'…');
   }
   return lines;
 }
-// 方框內容與大小：文字放不下時換行、方框加高；寬度依最長的一行縮到剛好容納（最窄 120／140／150），最寬為原本的方框寬度，
-// 因此方框的位置、線路通道與已儲存的手動版面都不變。lines 為相對方框左上角的文字列：title 粗體標題、sub 說明、row 展開的設備（device 為設備識別碼）。
-// 一行時與原本相同：標題基線 21、說明 39、高 50；展開的群組設備清單每台 22（第一台基線 64），換行的設備名稱行距 16，最後一行下方留白 12。
+// 線路標籤：放不下時「→交換器」自成一行，其餘在空白處換行（芯數不拆開），不從詞中間斷開。
+function riserLabelLines(label,room,m=RISER_GEOMETRY){
+  const [size]=m.font.sub,fits=text=>m.measure(text,size)<=room;if(fits(label))return [label];
+  const words=label.split(/ (?!芯)/),lines=words[0].startsWith('→')?[words.shift(),'']:[''];
+  for(const word of words){const next=lines.at(-1)?lines.at(-1)+' '+word:word;if(!lines.at(-1)||fits(next))lines[lines.length-1]=next;else lines.push(word);}
+  return lines.filter(Boolean).flatMap(line=>riserWrapText(line,size,room,{limit:3,measure:m.measure}));
+}
+// 方框內容與大小：文字放不下時換行、方框加高；寬度依最長的一行縮到剛好容納（最窄 min），最寬為 nodeW／groupW。
+// lines 為相對方框左上角的文字列：title 粗體標題、sub 說明、row 展開的設備（device 為設備識別碼）；位置與行距見 RISER_GEOMETRY.text。
 // size：使用者拖曳設定的大小（w 寬、h 高）；寬度固定為 w（RISER_SIZE 範圍內）並依此換行，高度取 h 與文字所需的較大者。
-const RISER_SIZE={minW:100,maxW:1200,maxH:2000};
-function riserBoxContent(box,size={}){
+const RISER_SIZE={minW:RISER_GEOMETRY.minW,maxW:1200,maxH:2000};
+function riserBoxContent(box,size={},m=RISER_GEOMETRY){
   const lines=[],put=(role,list,x,y,step,extra={})=>{list.forEach((text,i)=>lines.push({role,text,x,y:y+i*step,first:i===0,...extra}));return y+(list.length-1)*step;};
-  const font={title:[13,true],sub:[11,false],row:[12,false]},right=12,fixedW=Number(size.w)>0?Math.max(RISER_SIZE.minW,Math.min(RISER_SIZE.maxW,Math.round(size.w))):0;let minW,maxW;
+  const {font,text:T,measure}=m,right=T.right,fixedW=Number(size.w)>0?Math.max(m.minW,Math.min(RISER_SIZE.maxW,Math.round(size.w))):0;let minW,maxW;
   const fit=(min,max)=>{minW=fixedW||min;maxW=fixedW||max;};
   if(box.kind==='node'){
-    fit(120,RISER_NODE_W);const d=box.device||{},room=maxW-46-right;
-    const t=put('title',riserWrapText(d.code,13,room,{bold:true}),46,21,16);
-    put('sub',riserWrapText(d.name||d.type||'',11,room),46,t+18,14);
+    fit(m.min.node,m.nodeW);const d=box.device||{},room=maxW-T.x-right;
+    const t=put('title',riserWrapText(d.code,font.title[0],room,{bold:true,measure}),T.x,T.title,T.titleStep);
+    put('sub',riserWrapText(d.name||d.type||'',font.sub[0],room,{measure}),T.x,t+T.sub,T.subStep);
   }else if(box.kind==='group'){
-    fit(140,RISER_GROUP_W);const g=box.group,room=maxW-46-right;
-    const t=put('title',riserWrapText(riserGroupLabel(g.devices.map(x=>x.code)),13,room,{bold:true}),46,21,16);
-    let y=put('sub',riserWrapText(`${g.type||'終端設備'}｜${box.open?'點選收合':'點選展開'}`,11,room),46,t+18,14)+3;
+    fit(m.min.group,m.groupW);const g=box.group,room=maxW-T.x-right;
+    const t=put('title',riserWrapText(riserGroupLabel(g.devices.map(x=>x.code)),font.title[0],room,{bold:true,measure}),T.x,T.title,T.titleStep);
+    let y=put('sub',riserWrapText(`${g.type||'終端設備'}｜${m.hint[box.open?0:1]}`,font.sub[0],room,{measure}),T.x,t+T.sub,T.subStep)+T.rows;
     if(box.open)for(const x of [...g.devices].sort((p,q)=>naturalCompare(p.code,q.code)))
-      y=put('row',riserWrapText(`${x.code} ${x.name&&x.name!==x.code?x.name:x.location||''}`,12,maxW-52-right),52,y+22,16,{device:x.id});
+      y=put('row',riserWrapText(`${x.code} ${x.name&&x.name!==x.code?x.name:x.location||''}`,font.row[0],maxW-T.rowX-right,{measure}),T.rowX,y+T.row,T.rowStep,{device:x.id});
   }else{
-    fit(150,RISER_GROUP_W);const room=maxW-12-right;
-    const t=put('title',riserWrapText(`${box.label||'尚未指定配線目的地'} × ${box.devices.length}`,13,room,{bold:true}),12,21,16);
-    put('sub',riserWrapText(riserGroupLabel(box.devices.map(d=>d.code)).split(' × ')[0],11,room),12,t+18,14);
+    fit(m.min.unlinked,m.groupW);const room=maxW-12-right;
+    const t=put('title',riserWrapText(`${box.label||'尚未指定配線目的地'} × ${box.devices.length}`,font.title[0],room,{bold:true,measure}),12,T.title,T.titleStep);
+    put('sub',riserWrapText(riserGroupLabel(box.devices.map(d=>d.code)).split(' × ')[0],font.sub[0],room,{measure}),12,t+T.sub,T.subStep);
   }
-  const widest=Math.max(0,...lines.map(l=>l.x+riserTextWidth(l.text,...font[l.role])+right));
+  const widest=Math.max(0,...lines.map(l=>l.x+measure(l.text,...font[l.role])+right));
   const wanted=Number(size.h)>0?Math.min(RISER_SIZE.maxH,Math.round(size.h)):0;
-  box.w=Math.max(minW,Math.min(maxW,widest));box.h=Math.max(RISER_NODE_H,Math.max(...lines.map(l=>l.y))+(box.open?12:11),wanted);box.lines=lines;
+  box.w=Math.max(minW,Math.min(maxW,widest));box.h=Math.max(m.nodeH,Math.max(...lines.map(l=>l.y))+(box.open?T.openEnd:T.end),wanted);box.lines=lines;
   return box;
 }
 // 方框文字列輸出為一個 text（換行的各行為 tspan）；before／after 為 x、y 前後的屬性。
@@ -529,9 +560,9 @@ function riserCoverView(box,width,height,fit){
   const scale=Math.min(Math.max(box.width/width,box.height/height),Math.max(fit,1));
   return {scale,x:Math.max(0,(box.width-width*scale)/2),y:Math.max(0,(box.height-height*scale)/2)};
 }
-function riserMakeRoom(boxes,gap=14){
+function riserMakeRoom(boxes,m=RISER_GEOMETRY){
   // 文字換行而加高、使用者調整過大小的方框也一樣（手動版面中原本緊貼在下方的方框）。
-  const all=[...boxes.values()],active=new Set(all.filter(b=>b.open||b.resized||b.h>RISER_NODE_H)),order=new Map(all.map((b,i)=>[b,i]));
+  const gap=m.room,all=[...boxes.values()],active=new Set(all.filter(b=>b.open||b.resized||b.h>m.nodeH)),order=new Map(all.map((b,i)=>[b,i]));
   // 較低的方框往下移；位置完全相同時依排列順序，避免兩個方框互相不推。
   const below=(a,b)=>b.y>a.y||(b.y===a.y&&(b.x>a.x||(b.x===a.x&&order.get(b)>order.get(a))));
   for(let pass=0;active.size&&pass<=all.length;pass++){
@@ -545,12 +576,12 @@ function riserMakeRoom(boxes,gap=14){
   }
 }
 // 樓層帶（系統拓樸為層級帶）依方框的實際位置計算：手動移動、調整大小或展開群組後，樓層文字、分隔線與底色對應方框目前所在的高度；沒有調整時與自動排列相同。
-// 樓層由上而下依方框的平均高度排列（整層互換位置時文字跟著換）；兩層之間的分隔線放在「放錯邊的方框最少」的位置，貼近下方樓層最高的方框（留 PAD），兩層太近時取中間。
+// 樓層由上而下依方框的平均高度排列（整層互換位置時文字跟著換）；兩層之間的分隔線放在「放錯邊的方框最少」的位置，貼近下方樓層最高的方框（留 pad），兩層太近時取中間。
 // 只有少數方框被放到其他樓層的高度時，樓層帶仍依其餘方框，該方框標記 offBand（昇位圖在旁邊標示實際樓層）。bottomOf 為方框所需的下緣，回傳最後一條樓層帶的下緣。
-const RISER_BAND_PAD=24,RISER_BAND_MIN=40,RISER_TOP_LIMIT=60;
-function riserFitBands(boxes,bands,bottomOf){
+// rowsOf 為方框上方的線路標籤行數：pad 已含一行，超過一行時樓層帶再往上留，標籤不壓到分隔線與棟別標題。
+function riserFitBands(boxes,bands,bottomOf,m=RISER_GEOMETRY,rowsOf=()=>1){
   const all=[...boxes.values()];if(!bands.length||!all.length)return 0;
-  const mid=b=>b.y+b.h/2,members=new Map(bands.map(band=>[band,all.filter(b=>b.band===band.floor)])),height=band=>{const own=members.get(band);return own.length?own.reduce((n,b)=>n+mid(b),0)/own.length:band.y;};
+  const mid=b=>b.y+b.h/2,topOf=b=>b.y-(m.version>1?Math.max(0,rowsOf(b)-1)*m.line:0),members=new Map(bands.map(band=>[band,all.filter(b=>b.band===band.floor)])),height=band=>{const own=members.get(band);return own.length?own.reduce((n,b)=>n+mid(b),0)/own.length:band.y;};
   const order=new Map(bands.map((band,i)=>[band,{i,at:height(band)}]));bands.sort((a,b)=>order.get(a).at-order.get(b).at||order.get(a).i-order.get(b).i);
   const cuts=[];
   for(let k=1;k<bands.length;k++){
@@ -560,40 +591,48 @@ function riserFitBands(boxes,bands,bottomOf){
     for(let i=0;i<sorted.length;i++){
       wrong+=upper.has(sorted[i])?-1:1;if(i+1<sorted.length&&mid(sorted[i])===mid(sorted[i+1]))continue;
       const above=sorted.slice(0,i+1).filter(b=>upper.has(b)),below=sorted.slice(i+1).filter(b=>!upper.has(b));if(!above.length||!below.length)continue;
-      const lo=Math.max(...above.map(b=>b.y+b.h)),hi=Math.min(...below.map(b=>b.y)),gap=hi-lo;
-      if(!best||wrong<best.wrong||wrong===best.wrong&&gap>best.gap)best={wrong,gap,y:Math.max(mid(sorted[i]),Math.min(mid(sorted[i+1]),Math.max(hi-RISER_BAND_PAD,(lo+hi)/2)))};
+      const lo=Math.max(...above.map(b=>b.y+b.h)),hi=Math.min(...below.map(topOf)),gap=hi-lo;
+      if(!best||wrong<best.wrong||wrong===best.wrong&&gap>best.gap)best={wrong,gap,y:Math.max(mid(sorted[i]),Math.min(mid(sorted[i+1]),Math.max(hi-m.pad,(lo+hi)/2)))};
     }
-    cuts.push(Math.round(best?best.y:Math.min(...members.get(bands[k]).map(b=>b.y),Infinity)-RISER_BAND_PAD));
+    cuts.push(Math.round(best?best.y:Math.min(...members.get(bands[k]).map(topOf),Infinity)-m.pad));
   }
-  let top=Math.min(...all.map(b=>b.y))-RISER_BAND_PAD;if(cuts.length&&cuts[0]-top<RISER_BAND_MIN)top=cuts[0]-RISER_BAND_MIN;
-  top=Math.max(RISER_TOP_LIMIT,top);
+  let top=Math.min(...all.map(topOf))-m.pad;if(cuts.length&&cuts[0]-top<m.bandMin)top=cuts[0]-m.bandMin;
+  top=Math.max(m.topLimit,top);
   // 每條樓層帶至少容納樓層文字。
-  const edges=[top];for(const y of cuts)edges.push(Math.max(y,edges.at(-1)+RISER_BAND_MIN));
-  edges.push(Math.ceil(Math.max(edges.at(-1)+RISER_BAND_MIN,...all.map(bottomOf))));
+  const edges=[top];for(const y of cuts)edges.push(Math.max(y,edges.at(-1)+m.bandMin));
+  edges.push(Math.ceil(Math.max(edges.at(-1)+m.bandMin,...all.map(bottomOf))));
   bands.forEach((band,i)=>{band.y=edges[i];band.h=edges[i+1]-edges[i];for(const b of members.get(band))b.offBand=mid(b)<band.y||mid(b)>band.y+band.h;});
   return edges.at(-1);
 }
 // 棟別標題：跟著該棟最左邊的方框左右移動、跟著第一條樓層帶上下移動；與其他棟的標題或方框重疊時往右讓開。
-function riserBuildingTitles(buildings,boxes,xOf,y){
+function riserBuildingTitles(buildings,boxes,xOf,y,m=RISER_GEOMETRY){
   const all=[...boxes.values()],placed=[],titles=buildings.map((text,i)=>{
     const own=all.filter(b=>b.building===text),left=pick=>Math.min(...own.map(pick));
-    return {text,x:xOf(i)+(own.length?left(b=>b.x)-left(b=>b.auto?.[0]??b.x):0),y,w:riserTextWidth(text,13,true)};});
+    return {text,x:xOf(i)+(own.length?left(b=>b.x)-left(b=>b.auto?.[0]??b.x):0),y,w:m.measure(text,...m.font.title)};});
   for(const t of [...titles].sort((a,b)=>a.x-b.x)){
     for(let again=true;again;){again=false;
-      for(const b of all)if(b.y<y+6&&b.y+b.h>y-14&&t.x<b.x+b.w&&t.x+t.w>b.x){t.x=b.x+b.w+8;again=true;}
+      for(const b of all)if(b.y<y+m.title.down&&b.y+b.h>y-m.title.up&&t.x<b.x+b.w&&t.x+t.w>b.x){t.x=b.x+b.w+8;again=true;}
       for(const p of placed)if(t.x<p.x+p.w+16&&t.x+t.w+16>p.x){t.x=p.x+p.w+16;again=true;}}
     placed.push(t);
   }
   return titles;
 }
+// 手動走線拉到最後一條樓層帶下方時，樓層帶往下延伸到線路以下，線路不壓在底線與圖例上。回傳最後一條樓層帶的下緣。
+// 舊尺寸不延伸，換算時才與當時的圖面相同。
+function riserCoverEdges(bands,edges,bottom,m){
+  const last=bands.at(-1);if(m.version===1||!last)return bottom;
+  const low=Math.max(...edges.flatMap(e=>e.points.map(p=>p[1])),-Infinity)+16;if(low>last.y+last.h)last.h=Math.ceil(low-last.y);
+  return Math.max(bottom,last.y+last.h);
+}
 // 圖面大小涵蓋所有方框與線路（手動走線可拉到方框外）。
-function riserBounds(boxes,width,height,edges=[]){let w=width,h=height;for(const b of boxes.values()){w=Math.max(w,b.x+b.w+60);h=Math.max(h,b.y+b.h+120);}
-  for(const e of edges)for(const [x,y] of e.points){w=Math.max(w,x+60);h=Math.max(h,y+120);}return [Math.ceil(w),Math.ceil(h)];}
+function riserBounds(boxes,width,height,edges=[],m=RISER_GEOMETRY){let w=width,h=height;for(const b of boxes.values()){w=Math.max(w,b.x+b.w+60);h=Math.max(h,b.y+b.h+m.foot);}
+  for(const e of edges)for(const [x,y] of e.points){w=Math.max(w,x+60);h=Math.max(h,y+m.foot);}
+  if(m.version>1)for(const e of edges)for(const text of e.labelLines||[])w=Math.max(w,e.labelAt[0]+m.measure(text,...m.font.sub)+16);return [Math.ceil(w),Math.ceil(h)];}
 function riserSnap(value){return Math.round(value/RISER_SNAP)*RISER_SNAP;}
 // 拖曳方框後的位移：以畫面上的位置（box.x、box.y，含被展開的群組往下推的距離）加上對齊格線的移動量，換算成相對自動排列位置（box.auto）的 dx、dy，
-// 放開後方框就在看到的位置；左緣與標題列（y 60）為界。保留已調整的大小；沒有移動時回傳 null。
+// 放開後方框就在看到的位置；左緣與標題列（topLimit）為界。保留已調整的大小；沒有移動時回傳 null。
 function riserMoveOverride(box,current,mx,my){
-  const x=Math.max(0,box.x+riserSnap(mx)),y=Math.max(60,box.y+riserSnap(my));if(x===box.x&&y===box.y)return null;
+  const x=Math.max(0,box.x+riserSnap(mx)),y=Math.max(RISER_GEOMETRY.topLimit,box.y+riserSnap(my));if(x===box.x&&y===box.y)return null;
   const [ax,ay]=box.auto||[box.x,box.y];return {...current,dx:x-ax,dy:y-ay};
 }
 // 儲存前整理版面：只保留位移（dx、dy）、大小（w、h，40～4000）、線路接點邊（from、to）與轉折段位移（s，最多 RISER_SHIFTS 段，±50000）；
@@ -604,6 +643,85 @@ function riserCleanOverrides(overrides){
     const v={dx:shift(o?.dx),dy:shift(o?.dy)},w=size(o?.w),h=size(o?.h),s=Array.isArray(o?.s)&&o.s.length<=RISER_SHIFTS?o.s.map(shift):[];
     if(w)v.w=w;if(h)v.h=h;if(RISER_DIR[o?.from])v.from=o.from;if(RISER_DIR[o?.to])v.to=o.to;if(s.some(Boolean))v.s=s;return [key,v];
   }).filter(([key,v])=>key.length<=600&&(v.dx||v.dy||v.w||v.h||v.from||v.to||v.s)));
+}
+// 一個方向的座標換算（換算已儲存的版面用）：spans 為各方框原本的範圍（lo～hi）與新的長度（need）。
+// 換算後每個方框都放得下、先後與對齊不變；方框之間的空隙 gap(原本的空隙, 兩端) 可縮小以吸收變大的方框，之後的方框盡量回到原位（原位置＋shift）。
+// apart：必須保持的最小間隔 [前一個方框, 後一個方框, 間隔]。回傳座標換算函式，空隙與方框內的線路依比例換算。
+function riserStretch(spans,shift,gap,apart=[]){
+  const at=[...new Set(spans.flatMap(s=>[s.lo,s.hi]))].sort((a,b)=>a-b),to=new Map();
+  at.forEach((p,i)=>{
+    let v=p+shift;const q=at[i-1];
+    if(i)v=Math.max(v,to.get(q)+(spans.some(s=>s.lo<=q&&s.hi>=p)?p-q:gap(p-q,q,p)));
+    for(const s of spans)if(s.hi===p&&s.lo<p)v=Math.max(v,to.get(s.lo)+s.need);
+    for(const [a,b,room] of apart)if(b.lo===p&&a.hi<=p)v=Math.max(v,to.get(a.hi)+room);
+    to.set(p,v);
+  });
+  return value=>{
+    if(!at.length)return value+shift;const last=at.at(-1);
+    if(value<=at[0])return value+to.get(at[0])-at[0];if(value>=last)return value+to.get(last)-last;
+    const i=at.findIndex(p=>p>=value),p=at[i],q=at[i-1];return to.get(q)+(value-q)*(to.get(p)-to.get(q))/(p-q);
+  };
+}
+// 已儲存的手動版面記錄「相對自動排列的位移」。字級、方框或欄寬改變後自動排列不同，載入時換算成目前的尺寸：
+// 方框的相對位置、對齊與手動調整的走線維持當時的樣子，只加大放不下的地方。版面存檔時附上尺寸標記（RISER_LAYOUT_MARK：dx 為尺寸版本、w 為欄寬），
+// 沒有標記的為舊尺寸；下次儲存版面才會寫回，只檢視不會更動資料。
+const RISER_LAYOUT_MARK='layout:geometry';
+function riserLoadOverrides(devices,links,saved){
+  const {[RISER_LAYOUT_MARK]:mark,...overrides}=saved||{},version=Number(mark?.dx)||1,col=Number(mark?.w)||0;
+  const now=riserGeometry(devices),views=[['',o=>riserLayout(devices,links,o),now],['topo:',o=>riserTopology(devices,links,o),RISER_GEOMETRY]];
+  let out=overrides;
+  for(const [prefix,make,m] of views){
+    const keys=Object.keys(overrides).filter(k=>k.startsWith('topo:')===Boolean(prefix));if(!keys.length)continue;
+    // 尺寸相同：昇位圖的欄寬與存檔時不同（例如原本只有交換器，後來加上攝影機）才需要換算，方框留在原位。
+    if(version===m.version&&(prefix||!col||col===m.col))continue;
+    const was=version===1?RISER_GEOMETRY_OLD:[RISER_GEOMETRY,RISER_GEOMETRY_NODES].find(g=>g.col===col);if(!was)continue;
+    out={...out,...riserConvertOverrides(make,prefix,overrides,was,m)};
+  }
+  return out===overrides?overrides:riserCleanOverrides(out);
+}
+function riserConvertOverrides(make,prefix,overrides,was,m){
+  const before=make({geometry:was,overrides}),auto=make({}),same=was.version===m.version,out={},boxes=[...before.boxes.values()];if(!boxes.length)return out;
+  // 使用者設定過的大小依方框寬度與高度的比例放大。
+  const sizes=new Map(boxes.map(b=>{
+    const o=overrides[prefix+b.id]||{},k=same?1:b.kind==='node'?m.nodeW/was.nodeW:m.groupW/was.groupW,size={};
+    if(Number(o.w)>0)size.w=Math.round(o.w*k);if(Number(o.h)>0)size.h=Math.round(o.h*(same?1:m.nodeH/was.nodeH));
+    const {w,h}=riserBoxContent({...auto.boxes.get(b.id)},size,m);return [b.id,{size,w,h}];}));
+  const xs=boxes.map(b=>({lo:b.x,hi:b.x+b.w,need:sizes.get(b.id).w})),ys=boxes.map(b=>({lo:b.y,hi:b.y+b.h,need:sizes.get(b.id).h}));
+  // 空隙最少要放得下經過的線路（每條 14）；上下兩個方框之間另放一行線路標籤，跨樓層時再加樓層帶的留白。
+  const bends=before.edges.flatMap(e=>e.segAt||[]),passing=(axis,lo,hi)=>bends.filter(g=>g.axis===axis&&g.at>lo&&g.at<hi).length,apart=[];
+  const between=(lo,hi)=>{const above=new Set(boxes.filter(b=>b.y+b.h===lo).map(b=>b.band)),same=boxes.some(b=>b.y===hi&&above.has(b.band)),lanes=passing('y',lo,hi);return m.room+(same?0:m.padEnd+m.pad)+(lanes?(lanes+1)*14:0);};
+  const extra=(b,kind)=>b.kind===kind?Math.max(0,(auto.boxes.get(b.id).rows||1)-1)*m.line:0;
+  if(!same)boxes.forEach((a,i)=>boxes.forEach((b,j)=>{if(a!==b&&a.y+a.h<=b.y&&a.x<b.x+b.w&&b.x<a.x+a.w)apart.push([ys[i],ys[j],m.room+extra(a,'node')+extra(b,'group')]);}));
+  const mapX=riserStretch(xs,prefix?m.left-was.left:0,(gap,lo,hi)=>same?gap:Math.min(gap,Math.max(48,(passing('x',lo,hi)+1)*14)));
+  const mapY=riserStretch(ys,auto.TOP+m.pad-before.TOP-was.pad,(gap,lo,hi)=>same?gap:Math.min(gap,between(lo,hi)),apart);
+  for(const b of boxes){const [x,y]=auto.boxes.get(b.id).auto;out[prefix+b.id]={dx:Math.round(mapX(b.x))-x,dy:Math.round(mapY(b.y))-y,...sizes.get(b.id).size};}
+  // 線路：先以原本的走線方式（轉折段數）走線，再把各轉折段移到換算後的位置。只處理手動調整過的線路，以及方框位置相同但自動走線方式不同的線路。
+  const edges=o=>new Map(make({overrides:o}).edges.map(e=>[e.id,e])),keyOf=e=>prefix+'edge:'+e.id,sides=e=>{const o=overrides[keyOf(e)]||{};return {dx:0,dy:0,...(RISER_DIR[o.from]?{from:o.from}:{}),...(RISER_DIR[o.to]?{to:o.to}:{})};};
+  const plain=edges({...out,...Object.fromEntries(before.edges.map(e=>[keyOf(e),sides(e)]))}),kept=edges({...out,...Object.fromEntries(before.edges.map(e=>[keyOf(e),{...sides(e),s:Array(e.segs||0).fill(0)}]))});
+  for(const e of before.edges){
+    const key=keyOf(e),base=kept.get(e.id);if(!overrides[key]&&plain.get(e.id)?.segs===e.segs)continue;
+    const value=sides(e);if(base&&e.segs&&base.segs===e.segs)value.s=e.segAt.map((g,i)=>Math.round(((g.axis==='x'?mapX:mapY)(g.at)-base.segAt[i].at)*10)/10);
+    out[key]=value;
+  }
+  return out;
+}
+// 昇位圖的方框是否手動調整過（不含系統拓樸、線路走線與尺寸標記）。
+const riserBoxKey=key=>!key.startsWith('topo:')&&!key.startsWith('edge:')&&key!==RISER_LAYOUT_MARK;
+function riserPlaced(overrides){return Object.keys(overrides||{}).some(riserBoxKey);}
+// 第一次手動調整昇位圖的方框：線路標籤佔兩行以上時，自動排列的位置與基準（box.auto）不同，先記下這些方框目前的位置，其他方框才不會在移動一個方框時跟著跳動。
+function riserHoldBoxes(devices,links,overrides){
+  if(riserPlaced(overrides))return overrides;
+  return {...Object.fromEntries([...riserLayout(devices,links,{overrides}).boxes.values()].filter(b=>b.y!==b.auto[1]).map(b=>[b.id,{dx:0,dy:b.y-b.auto[1]}])),...overrides};
+}
+// 設定一個方框（key，系統拓樸以 topo: 為前綴）的調整並回傳新的版面；value 為空時還原。只剩下 riserHoldBoxes 記下的位置時視為沒有調整，回到自動排列。
+function riserSetBox(devices,links,overrides,key,value){
+  if(!riserBoxKey(key)){const {[key]:_,...rest}=overrides;return value?{...rest,[key]:value}:rest;}
+  const {[key]:_,...rest}=riserHoldBoxes(devices,links,overrides),out=value?{...rest,[key]:value}:rest,others=Object.fromEntries(Object.entries(out).filter(([k])=>!riserBoxKey(k)));
+  const plain=o=>JSON.stringify(Object.entries(o).sort(([a],[b])=>a<b?-1:1));return plain(riserHoldBoxes(devices,links,others))===plain(out)?others:out;
+}
+// 送出儲存的版面：整理後加上尺寸標記；沒有手動調整時為空物件。
+function riserPackOverrides(overrides,devices){
+  const clean=riserCleanOverrides(overrides);return Object.keys(clean).length?{...clean,[RISER_LAYOUT_MARK]:{dx:RISER_GEOMETRY.version,dy:0,w:riserGeometry(devices).col}}:clean;
 }
 // 終端設備群組的線路依連到的節點分開畫：第一個為群組的主要目的地（線路識別碼不變，已儲存的走線仍適用），
 // 設備另有接到其他節點的線路時（例如在圖面上加拉一條）各畫一條，不會只算在主要目的地裡。
@@ -619,9 +737,10 @@ function riserEdgeStyle(devices,links,colorMode){
   return {colors,owners,byNode,color:(cable,target)=>byNode?colors.get(target)||'#5b6b74':cableColor(cable),
     label:(list,target)=>byNode?`→${devices.get(target)?.code||''} ${riserCableLabel(list)}`:riserCableLabel(list)};
 }
-function riserLayout(devices,links,{building='',floor='',system='',expanded=new Set(),overrides={},colorMode='node'}={}){
+// geometry 只在換算已儲存的版面時指定（見 riserLoadOverrides）。
+function riserLayout(devices,links,{building='',floor='',system='',expanded=new Set(),overrides={},colorMode='node',geometry:m=riserGeometry(devices)}={}){
   const visibleLinks=links.filter(l=>devices.has(l.from_equipment_id)&&devices.has(l.to_equipment_id)&&(!system||l.system===system)),style=riserEdgeStyle(devices,links,colorMode);
-  const nodeIds=riserNodeIds(devices,visibleLinks),COL=600,NODE_W=RISER_NODE_W,NODE_H=RISER_NODE_H,GROUP_W=RISER_GROUP_W,ROW=64,PAD=24,CH=6;
+  const nodeIds=riserNodeIds(devices,visibleLinks),COL=m.col,NODE_W=m.nodeW,NODE_H=m.nodeH,NODE_X=30,PAD=m.pad,CH=6;
   const inScope=d=>(!building||d.buildingLabel===building)&&(!floor||d.floorLabel===floor);
   // 終端設備：依「連到的節點、類型、線材」分組；沒有線路的終端設備另列「尚未指定配線目的地」。
   const groups=new Map(),unlinked=new Map();
@@ -646,43 +765,57 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
   const buildingOf=id=>devices.get(id)?.buildingLabel,nodeSet=new Set(nodes.map(n=>n.id));
   const crossing=wires.filter(w=>nodeSet.has(w.target)&&buildingOf(w.target)!==w.g.building).length
     +visibleLinks.filter(l=>nodeSet.has(l.from_equipment_id)&&nodeSet.has(l.to_equipment_id)&&buildingOf(l.from_equipment_id)!==buildingOf(l.to_equipment_id)).length;
-  const TOP=Math.max(96,86+Math.max(0,crossing-1)*CH);
+  const headLines=Math.max(1,buildings.length)*COL+60<RISER_SUMMARY_W?2:1,TOP=m.top(crossing,headLines);
   // 同一樓層在各建築物共用同一條樓層帶，方便跨建築物對照。
-  // 方框大小依文字（riserBoxContent）；每個方框佔整數列（ROW），展開的群組與文字換行而加高的方框多佔幾列。
+  // 方框大小依文字（riserBoxContent）；每個方框佔的高度為 pitch（方框高度＋線路標籤），展開的群組與文字換行而加高的方框佔較多。
   // 群組與「尚未指定配線目的地」的左緣固定，寬度依文字往右縮。
-  const shape=new Map([...nodes.map(n=>[n.id,riserBoxContent({kind:'node',id:n.id,device:n})]),
-    ...[...groups.values()].map(g=>[g.key,riserBoxContent({kind:'group',id:g.key,group:g,open:expanded.has(g.key)})]),
-    ...[...unlinked].map(([key,list])=>{const id='unlinked:'+key.split('\u0000').join('');return [id,riserBoxContent({kind:'unlinked',id,devices:list})];})]);
-  const rowsOf=id=>Math.ceil((shape.get(id).h+14)/ROW),pendingId=(b,f)=>unlinked.has(`${b}\u0000${f}`)?'unlinked:'+b+f:'';
-  const boxes=new Map(),bands=[];let y=TOP;
-  for(const f of allFloors){
-    let rows=1;
-    for(const b of buildings){
-      const n=nodes.filter(x=>x.buildingLabel===b&&x.floorLabel===f).reduce((sum,x)=>sum+rowsOf(x.id),0);
-      const g=[...groups.values()].filter(x=>x.building===b&&x.floor===f).reduce((sum,x)=>sum+rowsOf(x.key),0)+(pendingId(b,f)?rowsOf(pendingId(b,f)):0);
-      rows=Math.max(rows,n,g);
-    }
-    const h=rows*ROW+PAD*2;bands.push({floor:f,y,h});
-    buildings.forEach((b,bi)=>{
-      const x0=bi*COL+60;let ny=y+PAD,gy=y+PAD;
-      nodes.filter(x=>x.buildingLabel===b&&x.floorLabel===f).sort((p,q)=>naturalCompare(p.code,q.code)).forEach(n=>{boxes.set(n.id,{...shape.get(n.id),x:x0+30,y:ny,band:f,building:b});ny+=rowsOf(n.id)*ROW;});
-      [...groups.values()].filter(g=>g.building===b&&g.floor===f).sort((p,q)=>naturalCompare(p.devices[0].code,q.devices[0].code)).forEach(g=>{
-        boxes.set(g.key,{...shape.get(g.key),x:x0+COL-GROUP_W-40,y:gy,band:f,building:b});gy+=rowsOf(g.key)*ROW;
+  const shape=new Map([...nodes.map(n=>[n.id,riserBoxContent({kind:'node',id:n.id,device:n},{},m)]),
+    ...[...groups.values()].map(g=>[g.key,riserBoxContent({kind:'group',id:g.key,group:g,open:expanded.has(g.key)},{},m)]),
+    ...[...unlinked].map(([key,list])=>{const id='unlinked:'+key.split('\u0000').join('');return [id,riserBoxContent({kind:'unlinked',id,devices:list},{},m)];})]);
+  // 線路標籤：終端設備群組寫在方框上方、節點寫在方框下方；太長時換行，每個方框依標籤行數預留高度，標籤不被下一個方框蓋住。
+  const labelText=(list,target,room)=>riserLabelLines(style.label(list,target),room,m),rowsUsed=new Map(),addRows=(id,n)=>rowsUsed.set(id,(rowsUsed.get(id)||0)+n);
+  for(const w of wires)if(nodeSet.has(w.target)){w.text=labelText(w.links,w.target,m.labelW.group);addRows(w.g.key,w.text.length);}
+  const backbone=visibleLinks.filter(l=>nodeSet.has(l.from_equipment_id)&&nodeSet.has(l.to_equipment_id)).map(link=>({link,text:labelText([link],link.to_equipment_id,m.labelW.node)}));
+  for(const t of backbone)addRows(t.link.from_equipment_id,t.text.length);
+  const rowsAt=id=>rowsUsed.get(id)||1,pendingId=(b,f)=>unlinked.has(`${b}\u0000${f}`)?'unlinked:'+b+f:'';
+  // place(rows)：依每個方框預留的標籤行數排列。手動版面的位移以「各一行」的排列為基準（box.auto），之後增減線路、修改線材使標籤行數改變時，已排好的方框不會移動；
+  // 還沒有移動過方框時，以實際行數排列。
+  const place=rowsAt=>{
+    const boxes=new Map(),bands=[],pitchOf=id=>m.pitch(shape.get(id).h,rowsAt(id));let y=TOP;
+    for(const f of allFloors){
+      let tall=m.pitch(NODE_H);
+      for(const b of buildings){
+        const n=nodes.filter(x=>x.buildingLabel===b&&x.floorLabel===f).reduce((sum,x)=>sum+pitchOf(x.id),0);
+        const g=[...groups.values()].filter(x=>x.building===b&&x.floor===f).reduce((sum,x)=>sum+rowsAt(x.key)*m.lead+m.after(shape.get(x.key).h),-m.lead)+(pendingId(b,f)?m.lead+m.after(shape.get(pendingId(b,f)).h):0);
+        tall=Math.max(tall,n,g);
+      }
+      const h=tall+PAD+m.padEnd;bands.push({floor:f,y,h});
+      buildings.forEach((b,bi)=>{
+        const x0=bi*COL+60;let ny=y+PAD,gy=y+PAD-m.lead;
+        nodes.filter(x=>x.buildingLabel===b&&x.floorLabel===f).sort((p,q)=>naturalCompare(p.code,q.code)).forEach(n=>{boxes.set(n.id,{...shape.get(n.id),x:x0+NODE_X,y:ny,band:f,building:b});ny+=pitchOf(n.id);});
+        [...groups.values()].filter(g=>g.building===b&&g.floor===f).sort((p,q)=>naturalCompare(p.devices[0].code,q.devices[0].code)).forEach(g=>{
+          boxes.set(g.key,{...shape.get(g.key),x:x0+m.groupX,y:gy+=rowsAt(g.key)*m.lead,band:f,building:b});gy+=m.after(shape.get(g.key).h);
+        });
+        const pending=pendingId(b,f);
+        if(pending)boxes.set(pending,{...shape.get(pending),x:x0+m.groupX,y:gy+m.lead,band:f,building:b});
       });
-      const pending=pendingId(b,f);
-      if(pending)boxes.set(pending,{...shape.get(pending),x:x0+COL-GROUP_W-40,y:gy,band:f,building:b});
-    });
-    y+=h;
-  }
-  riserApplyOverrides(boxes,overrides);riserMakeRoom(boxes);
-  const bottom=riserFitBands(boxes,bands,b=>b.y+Math.ceil((b.h+14)/ROW)*ROW+PAD)||y;
-  const titles=riserBuildingTitles(buildings,boxes,i=>i*COL+90,Math.max(TOP,bands[0]?.y||0)-8);
+      y+=h;
+    }
+    return {boxes,bands,y};
+  };
+  const base=place(()=>1),{boxes,bands,y}=riserPlaced(overrides)?base:place(rowsAt);
+  riserApplyOverrides(boxes,overrides,'',m);for(const b of boxes.values()){const {x,y}=base.boxes.get(b.id);b.rows=rowsAt(b.id);if(boxes!==base.boxes)b.auto=[x,y];}
+  riserMakeRoom(boxes,m);
+  const bottom=riserFitBands(boxes,bands,b=>b.y+(b.kind==='node'?m.pitch(b.h,rowsAt(b.id)):m.after(b.h))+m.padEnd,m,b=>b.kind==='group'?rowsAt(b.id):1)||y;
+  const titles=riserBuildingTitles(buildings,boxes,i=>i*COL+60+NODE_X,Math.max(TOP,bands[0]?.y||0)-8,m);
   // 線路：終端群組 → 節點（接在節點右側，經節點與群組之間的通道）；節點 ↔ 節點（接在節點左側，經左側骨幹通道）；跨建築物的線路經上方通道。
   // 線路不重疊：每條線在方框邊上各有自己的接點、各佔一條垂直通道、跨建築物時各佔一層上方通道（交叉可以，不共用線段）。
-  const edges=[],colOf=box=>Math.floor((box.x-60)/COL);let across=0;const channel=()=>TOP-24-(across++)*CH;
+  const edges=[],colOf=box=>Math.floor((box.x-60)/COL);let across=0;const channel=()=>TOP-m.channel-(across++)*CH;
+  // 走線方式：不同欄的方框經上方通道（3 個轉折段），同一欄直接相連（1 段）。已手動調整過轉折段的線路維持當時的走線方式，方框移到別欄時調整的位置仍適用。
+  const crosses=(id,a,b)=>{const o=m.version>1&&overrides?.['edge:'+id],n=o&&!o.from&&!o.to&&Array.isArray(o.s)?o.s.length:0;return n===3||n!==1&&colOf(a)!==colOf(b);};
   const branches=wires.map(w=>({w,from:boxes.get(w.g.key),to:boxes.get(w.target)})).filter(e=>e.from&&e.to);
   riserSpreadAttach(branches,e=>e.w.target,e=>e.from.y,(e,t)=>{e.ty=e.to.y+e.to.h*t;});
-  for(const e of branches){e.sy=e.from.y+NODE_H*(e.w.nth+1)/(e.w.count+1);e.cross=colOf(e.from)!==colOf(e.to);if(e.cross)e.ch=channel();}
+  for(const e of branches){e.sy=e.from.y+NODE_H*(e.w.nth+1)/(e.w.count+1);e.cross=crosses(e.w.id,e.from,e.to);if(e.cross)e.ch=channel();}
   // 每棟建築物節點與群組之間的通道：接到本欄節點的線路從節點往外排（垂直距離越長越靠近節點），
   // 從本欄群組往其他建築物的線路從群組往內排（垂直距離越短越靠近群組），彼此不交叉。
   const gaps=new Map(),addGap=(col,entry)=>gaps.set(col,[...(gaps.get(col)||[]),entry]);
@@ -691,48 +824,45 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
     if(e.cross)addGap(colOf(e.from),{e,side:'source',len:Math.abs(e.sy-e.ch)});
   }
   for(const list of gaps.values()){
-    const step=Math.max(3,Math.min(10,(COL-GROUP_W-40-30-NODE_W-28)/Math.max(1,list.length-1)));
+    const step=Math.max(3,Math.min(10,(m.groupX-NODE_X-NODE_W-28)/Math.max(1,list.length-1)));
     list.filter(x=>x.side==='target').sort((p,q)=>q.len-p.len||p.e.ty-q.e.ty).forEach((x,i)=>{x.e.mid=x.e.to.x+x.e.to.w+14+i*step;});
     list.filter(x=>x.side==='source').sort((p,q)=>p.len-q.len||p.e.sy-q.e.sy).forEach((x,i)=>{x.e.out=x.e.from.x-14-i*step;});
   }
-  const labelEnd=new Map();
+  const labelRow=new Map();
   for(const e of branches){
     const {w,from}=e,{g}=w,sx=from.x,tx=e.to.x+e.to.w,label=style.label(w.links,w.target);
-    // 標籤放在終端設備群組上方的空隙（每個群組一個位置，不被方框遮住，也不與同一台交換器的其他線路疊在一起）；同一群組接到多個節點時依序往右排。
-    const lx=labelEnd.get(g.key)??from.x+2;labelEnd.set(g.key,lx+riserTextWidth(label,11)+10);
-    edges.push({id:w.id,kind:'branch',links:w.links,color:style.color(w.cable,w.target),status:riserLinkStatus(w.links),label,
-      points:e.cross?[[sx,e.sy],[e.out,e.sy],[e.out,e.ch],[e.mid,e.ch],[e.mid,e.ty],[tx,e.ty]]:[[sx,e.sy],[e.mid,e.sy],[e.mid,e.ty],[tx,e.ty]],from:g.key,to:w.target,labelAt:[lx,from.y-4],
+    // 標籤放在終端設備群組上方的空隙（每個群組一個位置，不被方框遮住，也不與同一台交換器的其他線路疊在一起）；同一群組接到多個節點時由上往下各佔一行。
+    const row=labelRow.get(g.key)||0;labelRow.set(g.key,row+w.text.length);
+    edges.push({id:w.id,kind:'branch',links:w.links,color:style.color(w.cable,w.target),status:riserLinkStatus(w.links),label,labelLines:w.text,
+      points:e.cross?[[sx,e.sy],[e.out,e.sy],[e.out,e.ch],[e.mid,e.ch],[e.mid,e.ty],[tx,e.ty]]:[[sx,e.sy],[e.mid,e.sy],[e.mid,e.ty],[tx,e.ty]],from:g.key,to:w.target,labelAt:[from.x+2,from.y-7-(rowsAt(g.key)-1-row)*m.line],
       route:{from:g.key,to:w.target,sides:['left','right'],start:[sx,e.sy],end:[tx,e.ty]}});
   }
   const trunks=[];
-  for(const link of visibleLinks){
-    if(!nodeIds.has(link.from_equipment_id)||!nodeIds.has(link.to_equipment_id))continue;
-    const a=boxes.get(link.from_equipment_id),b=boxes.get(link.to_equipment_id);if(a&&b)trunks.push({link,a,b});
-  }
+  for(const {link,text} of backbone)trunks.push({link,text,a:boxes.get(link.from_equipment_id),b:boxes.get(link.to_equipment_id)});
   // 節點之間的線路接在節點左側：同一節點的上聯與下聯一起分配接點（依另一端的高度），不共用同一點；左側骨幹通道每條線各一條。
   riserSpreadAttach(trunks.flatMap(e=>[{e,end:'a',node:e.a.id,other:e.b.y},{e,end:'b',node:e.b.id,other:e.a.y}]),p=>p.node,p=>p.other,(p,t)=>{if(p.end==='a')p.e.ay=p.e.a.y+p.e.a.h*t;else p.e.by=p.e.b.y+p.e.b.h*t;});
   const uplinks=new Map(),lane=new Map(),laneOf=(box,col)=>{const k=lane.get(col)||0;lane.set(col,k+1);return box.x-14-k*7;};
   for(const e of trunks){
-    const {link,a,b,ay,by}=e;
+    const {link,text,a,b,ay,by}=e;
     // 節點之間的線路標籤放在起點（下游）節點方框下方的空隙；同一節點有多條上聯時往下排。
-    const nth=uplinks.get(a.id)||0;uplinks.set(a.id,nth+1);
+    const row=uplinks.get(a.id)||0;uplinks.set(a.id,row+text.length);
     const col=colOf(a),colB=colOf(b),laneA=laneOf(a,col);let points;
-    if(colB===col)points=[[a.x,ay],[laneA,ay],[laneA,by],[b.x,by]];
+    if(!crosses('l:'+link.id,a,b))points=[[a.x,ay],[laneA,ay],[laneA,by],[b.x,by]];
     else{const top=channel(),laneB=laneOf(b,colB);points=[[a.x,ay],[laneA,ay],[laneA,top],[laneB,top],[laneB,by],[b.x,by]];}
-    edges.push({id:'l:'+link.id,kind:'trunk',links:[link],color:style.color(link.cable_type,link.to_equipment_id),status:link.status,label:style.label([link],link.to_equipment_id),points,from:link.from_equipment_id,to:link.to_equipment_id,
-      labelAt:[a.x+2,a.y+a.h+11+nth*12],route:{from:link.from_equipment_id,to:link.to_equipment_id,sides:['left','left'],start:[a.x,ay],end:[b.x,by]}});
+    edges.push({id:'l:'+link.id,kind:'trunk',links:[link],color:style.color(link.cable_type,link.to_equipment_id),status:link.status,label:style.label([link],link.to_equipment_id),labelLines:text,points,from:link.from_equipment_id,to:link.to_equipment_id,
+      labelAt:[a.x+2,a.y+a.h+m.under+row*m.line],route:{from:link.from_equipment_id,to:link.to_equipment_id,sides:['left','left'],start:[a.x,ay],end:[b.x,by]}});
   }
-  riserApplyEdgeOverrides(edges,boxes,overrides);
+  riserApplyEdgeOverrides(edges,boxes,overrides,'',m);
   // 沒有調整時寬度為各建築物的欄寬；移動或調整大小後改依內容（方框、線路、棟別標題），集中排列後不留空白，圖面可放大顯示。
-  const adjusted=[...boxes.values()].some(b=>b.moved||b.resized),base=adjusted?Math.max(0,...titles.map(t=>t.x+t.w+60)):Math.max(1,buildings.length)*COL+60;
-  const [width,height]=riserBounds(boxes,base,bottom+120,edges);
-  return {kind:'riser',width,height,buildings,titles,bands,boxes,edges,groups,nodes,unlinked,links:visibleLinks,TOP,COL,colorMode:style.byNode?'node':'cable',nodeColors:style.colors,colorOwners:style.owners};
+  const adjusted=[...boxes.values()].some(b=>b.moved||b.resized),least=adjusted?Math.max(0,...titles.map(t=>t.x+t.w+60)):Math.max(1,buildings.length)*COL+60;
+  const [width,height]=riserBounds(boxes,least,riserCoverEdges(bands,edges,bottom,m)+m.foot,edges,m);
+  return {kind:'riser',width,height,headLines,buildings,titles,bands,boxes,edges,groups,nodes,unlinked,links:visibleLinks,TOP,COL,colorMode:style.byNode?'node':'cable',nodeColors:style.colors,colorOwners:style.owners};
 }
 // 系統拓樸：依線路上下游分層（無上游的節點為核心層），終端設備群組排在所連節點下方；線路兩端標示連接埠。
-function riserTopology(devices,links,{system='',expanded=new Set(),overrides={},colorMode='node'}={}){
+function riserTopology(devices,links,{system='',expanded=new Set(),overrides={},colorMode='node',geometry:m=RISER_GEOMETRY}={}){
   const visibleLinks=links.filter(l=>devices.has(l.from_equipment_id)&&devices.has(l.to_equipment_id)&&(!system||l.system===system)),style=riserEdgeStyle(devices,links,colorMode);
   // LEFT：左側保留層級標籤（核心層、第 N 層、尚未連線）的寬度，設備方塊不壓到標籤。
-  const nodeIds=riserNodeIds(devices,visibleLinks),NODE_H=RISER_NODE_H,SLOT=250,TOP=96,GAP=96,LEFT=120,byCode=(a,b)=>naturalCompare(a.code,b.code);
+  const nodeIds=riserNodeIds(devices,visibleLinks),NODE_H=m.nodeH,SLOT=m.slot,PAD=m.pad,LEFT=m.left,byCode=(a,b)=>naturalCompare(a.code,b.code);
   const linked=new Set(visibleLinks.flatMap(l=>[l.from_equipment_id,l.to_equipment_id]));
   const nodes=[...nodeIds].map(id=>devices.get(id)).filter(d=>d&&linked.has(d.id)).sort(byCode),nodeSet=new Set(nodes.map(n=>n.id));
   // 上游節點：第一條由此節點連到其他節點的線路（其餘線路仍會畫出）。
@@ -766,30 +896,41 @@ function riserTopology(devices,links,{system='',expanded=new Set(),overrides={},
   for(const g of groups.values())if(!seen.has(g.key))place(g.key,0);
   // 方框大小依文字（riserBoxContent），在所屬格位內置中；同一層的高度取該層最高的方框。
   const shapes=new Map(),shapeOf=id=>{
-    if(!shapes.has(id)){const g=groups.get(id);shapes.set(id,riserBoxContent(g?{kind:'group',id,group:g,open:expanded.has(id)}:{kind:'node',id,device:devices.get(id)}));}
+    if(!shapes.has(id)){const g=groups.get(id);shapes.set(id,riserBoxContent(g?{kind:'group',id,group:g,open:expanded.has(id)}:{kind:'node',id,device:devices.get(id)},{},m));}
     return shapes.get(id);
   };
   const depthMax=Math.max(0,...level.values()),rowH=Array.from({length:depthMax+1},()=>NODE_H);
   for(const [id,d] of level)rowH[d]=Math.max(rowH[d],shapeOf(id).h);
-  const bands=[],rowY=[];let y=TOP;
-  if(level.size)for(let d=0;d<=depthMax;d++){rowY[d]=y+24;const h=rowH[d]+GAP;bands.push({floor:d===0?'核心層':`第 ${d+1} 層`,y,h});y+=h;}
+  // 兩層之間的高度：上層方框下方的水平段（每條線一層，有上游連接埠時每層放得下一行文字）＋下層方框上方的線路標籤與下游連接埠。
+  const ports=list=>{const p=[...new Set(list.filter(Boolean))].sort(naturalCompare);return p.length<=1?p[0]||'':`${p[0]}～${p.at(-1)}`;};
+  const wires=[...[...groups.values()].flatMap(g=>riserGroupWires(g).map(w=>({w,links:w.links,from:g.key,to:w.target}))),
+    ...visibleLinks.filter(l=>nodeSet.has(l.from_equipment_id)&&nodeSet.has(l.to_equipment_id)).map(link=>({link,links:[link],from:link.from_equipment_id,to:link.to_equipment_id}))];
+  const above=new Map(),below=new Map();
+  for(const e of wires){
+    e.text=riserLabelLines(style.label(e.links,e.to),m.labelW.topology,m);e.toPort=ports(e.links.map(l=>l.to_port||''));e.fromPort=ports(e.links.map(l=>l.from_port||''));
+    const up=above.get(e.from)||{rows:0,port:0},down=below.get(e.to)||{left:0,right:0,port:false};
+    above.set(e.from,{rows:up.rows+e.text.length,port:Math.max(up.port,e.fromPort?1:0)});
+    if(slot.get(e.from)<slot.get(e.to))down.left++;else if(slot.get(e.from)>slot.get(e.to))down.right++;if(e.toPort)down.port=true;below.set(e.to,down);
+  }
+  const old=m.version===1,labelRoom=id=>old?16:8+((above.get(id)?.rows||0)+(above.get(id)?.port||0))*m.line,laneBase=id=>16+(!old&&below.get(id)?.port?m.line-6:0),laneStep=id=>!old&&below.get(id)?.port?m.line:14;
+  const gapAfter=d=>{
+    if(old||d>=depthMax)return m.gapEnd;const at=k=>[...level].filter(([,v])=>v===k).map(([id])=>id);
+    const lanes=Math.max(0,...at(d).filter(id=>below.has(id)).map(id=>laneBase(id)+Math.min(8,Math.max(below.get(id).left,below.get(id).right,1))*laneStep(id)));
+    return Math.max(84,lanes+Math.max(0,...at(d+1).map(labelRoom))+8);
+  };
+  const headLines=Math.max(1,next)*SLOT+LEFT+60<RISER_SUMMARY_W?2:1,TOP=m.top(0,headLines),bands=[],rowY=[];let y=TOP;
+  if(level.size)for(let d=0;d<=depthMax;d++){rowY[d]=y+PAD;const h=rowH[d]+gapAfter(d);bands.push({floor:d===0?'核心層':`第 ${d+1} 層`,y,h});y+=h;}
   const boxes=new Map();
   for(const [id,d] of level){const s=shapeOf(id);boxes.set(id,{...s,x:Math.round(LEFT+slot.get(id)*SLOT+(SLOT-s.w)/2),y:rowY[d],band:bands[d].floor});}
   if(unlinked.length){
-    unlinked.sort(byCode);const box=riserBoxContent({kind:'unlinked',id:'unlinked:topology',label:'尚未連線',x:LEFT,y:y+24,band:'尚未連線',devices:unlinked});
-    bands.push({floor:'尚未連線',y,h:box.h+GAP});boxes.set(box.id,box);y+=box.h+GAP;
+    unlinked.sort(byCode);const box=riserBoxContent({kind:'unlinked',id:'unlinked:topology',label:'尚未連線',x:LEFT,y:y+PAD,band:'尚未連線',devices:unlinked},{},m);
+    bands.push({floor:'尚未連線',y,h:box.h+m.gapEnd});boxes.set(box.id,box);y+=box.h+m.gapEnd;
   }
-  riserApplyOverrides(boxes,overrides,'topo:');riserMakeRoom(boxes);
-  const bottom=riserFitBands(boxes,bands,b=>b.y+b.h+GAP-24)||y;
-  const ports=list=>{const p=[...new Set(list.filter(Boolean))].sort(naturalCompare);return p.length<=1?p[0]||'':`${p[0]}～${p.at(-1)}`;};
+  riserApplyOverrides(boxes,overrides,'topo:',m);riserMakeRoom(boxes,m);
+  const bottom=riserFitBands(boxes,bands,b=>b.y+b.h+m.gapEnd-PAD,m,b=>(above.get(b.id)?.rows||0)+(above.get(b.id)?.port||0))||y;
   // 線路不重疊：同一個上游方框的線路在方框底邊各有自己的接點（依下游位置由左到右），水平段各在不同高度；
   // 左側下游越靠左越高、右側下游越靠右越高，彼此不交叉。下游有多條上聯時，頂邊也各有接點。
-  const entries=[];
-  for(const g of groups.values())for(const w of riserGroupWires(g)){const a=boxes.get(g.key),b=boxes.get(w.target);if(a&&b)entries.push({a,b,w});}
-  for(const link of visibleLinks){
-    if(!nodeSet.has(link.from_equipment_id)||!nodeSet.has(link.to_equipment_id))continue;
-    const a=boxes.get(link.from_equipment_id),b=boxes.get(link.to_equipment_id);if(a&&b)entries.push({a,b,link});
-  }
+  const entries=wires.map(e=>({...e,a:boxes.get(e.from),b:boxes.get(e.to)})).filter(e=>e.a&&e.b);
   riserSpreadAttach(entries,e=>e.b.id,e=>e.a.x+e.a.w/2,(e,t)=>{e.px=e.b.x+e.b.w*t;});
   riserSpreadAttach(entries,e=>e.a.id,e=>e.b.x+e.b.w/2,(e,t)=>{e.cx=e.a.x+e.a.w*t;});
   const byParent=new Map();for(const e of entries)byParent.set(e.b.id,[...(byParent.get(e.b.id)||[]),e]);
@@ -797,25 +938,24 @@ function riserTopology(devices,links,{system='',expanded=new Set(),overrides={},
     const left=list.filter(e=>e.cx<e.px-0.5).sort((p,q)=>p.cx-q.cx),right=list.filter(e=>e.cx>e.px+0.5).sort((p,q)=>q.cx-p.cx);
     left.forEach((e,i)=>{e.rank=i;});right.forEach((e,i)=>{e.rank=i;});
     const ranks=Math.max(left.length,right.length,1);
-    for(const e of list){const py=e.b.y+e.b.h,cy=e.a.y,step=Math.max(4,Math.min(14,(cy-py-32)/ranks));e.mid=Math.min(cy-12,Math.round(py+16+(e.rank||0)*step));}
+    for(const e of list){const py=e.b.y+e.b.h,cy=e.a.y,base=laneBase(e.b.id),step=Math.max(4,Math.min(laneStep(e.b.id),(cy-py-base-labelRoom(e.a.id))/ranks));e.mid=Math.min(cy-12,Math.round(py+base+(e.rank||0)*step));}
   }
   // 標籤：線材標示放在下游方框上方的垂直段旁（每個下游一欄，不與其他線路的標示重疊）；
   // 上游連接埠放在自己的水平段上方、靠近上游接點那一端（左側下游往左寫、右側往右寫），上下對齊的線路放在上游方框下方。
   const edges=[],labels=new Map();
   for(const e of entries){
-    const {a,b,w,link}=e,py=b.y+b.h,cy=a.y,bend=Math.abs(e.cx-e.px)>=0.5,left=e.cx<e.px;
+    const {a,b,w,link,text,toPort,fromPort}=e,py=b.y+b.h,cy=a.y,bend=Math.abs(e.cx-e.px)>=0.5,left=e.cx<e.px;
     const points=bend?[[e.cx,cy],[e.cx,e.mid],[e.px,e.mid],[e.px,py]]:[[e.cx,cy],[e.cx,Math.round(py+(cy-py)/2)],[e.px,py]];
-    const toPort=w?ports(w.links.map(l=>l.to_port)):link.to_port||'',fromPort=w?ports(w.links.map(l=>l.from_port)):link.from_port||'';
-    const portLabels=[bend?{x:left?e.px-4:e.px+4,y:e.mid-4,text:toPort,anchor:left?'end':''}:{x:e.px+6,y:py+14,text:toPort},{x:e.cx+6,y:cy-8,text:fromPort}].filter(p=>p.text);
+    const portLabels=[bend?{x:left?e.px-4:e.px+4,y:e.mid-4,text:toPort,anchor:left?'end':''}:{x:e.px+6,y:py+m.under,text:toPort},{x:e.cx+6,y:cy-8,text:fromPort}].filter(p=>p.text);
     // 同一個方框有多條上聯時，標籤依序往上排，不疊在一起。
-    const nth=labels.get(a.id)||0;labels.set(a.id,nth+1);const labelAt=[e.cx+6,cy-(fromPort?20:8)-nth*12];
+    const row=labels.get(a.id)||0;labels.set(a.id,row+text.length);const labelAt=[e.cx+6,cy-8-((above.get(a.id)?.port||0)+row+text.length-1)*m.line];
     const route={from:a.id,to:b.id,sides:['top','bottom'],start:[e.cx,cy],end:[e.px,py]},portTexts={from:fromPort,to:toPort};
-    edges.push(w?{id:w.id,kind:'branch',links:w.links,color:style.color(w.cable,w.target),status:riserLinkStatus(w.links),label:style.label(w.links,w.target),points,from:w.g.key,to:w.target,ports:portLabels,labelAt,route,portTexts}
-      :{id:'l:'+link.id,kind:'trunk',links:[link],color:style.color(link.cable_type,link.to_equipment_id),status:link.status,label:style.label([link],link.to_equipment_id),points,from:link.from_equipment_id,to:link.to_equipment_id,ports:portLabels,labelAt,route,portTexts});
+    edges.push(w?{id:w.id,kind:'branch',links:w.links,color:style.color(w.cable,w.target),status:riserLinkStatus(w.links),label:style.label(w.links,w.target),labelLines:text,points,from:w.g.key,to:w.target,ports:portLabels,labelAt,route,portTexts}
+      :{id:'l:'+link.id,kind:'trunk',links:[link],color:style.color(link.cable_type,link.to_equipment_id),status:link.status,label:style.label([link],link.to_equipment_id),labelLines:text,points,from:link.from_equipment_id,to:link.to_equipment_id,ports:portLabels,labelAt,route,portTexts});
   }
-  riserApplyEdgeOverrides(edges,boxes,overrides,'topo:');
-  const adjusted=[...boxes.values()].some(b=>b.moved||b.resized),[width,height]=riserBounds(boxes,adjusted?0:Math.max(1,next)*SLOT+LEFT+60,bottom+120,edges);
-  return {kind:'topology',width,height,buildings:[],titles:[],bands,boxes,edges,groups,nodes,unlinked:new Map(unlinked.length?[['topology',unlinked]]:[]),links:visibleLinks,TOP,COL:SLOT,colorMode:style.byNode?'node':'cable',nodeColors:style.colors,colorOwners:style.owners};
+  riserApplyEdgeOverrides(edges,boxes,overrides,'topo:',m);
+  const adjusted=[...boxes.values()].some(b=>b.moved||b.resized),[width,height]=riserBounds(boxes,adjusted?0:Math.max(1,next)*SLOT+LEFT+60,riserCoverEdges(bands,edges,bottom,m)+m.foot,edges,m);
+  return {kind:'topology',width,height,headLines,buildings:[],titles:[],bands,boxes,edges,groups,nodes,unlinked:new Map(unlinked.length?[['topology',unlinked]]:[]),links:visibleLinks,TOP,COL:SLOT,colorMode:style.byNode?'node':'cable',nodeColors:style.colors,colorOwners:style.owners};
 }
 // 上游／下游：線路方向為「終端 → 節點 → 上層節點」，to 為上游。
 function riserRelated(links,id){
@@ -957,20 +1097,25 @@ function riserFingerprint(devices,links,specs,layoutVersion){
   return riserHash(JSON.stringify([[...devices.values()].map(d=>[d.id,d.code,d.name||'',d.type||'',d.model||'',d.buildingLabel,d.floorLabel,d.location||'']).sort(byFirst),
     links.map(l=>[l.id,l.row_version]).sort(byFirst),[...specs.values()].map(s=>[s.equipment_id,s.row_version]).sort(byFirst),layoutVersion??0]));
 }
-// 文字寬度估計：中日韓與全形字約等於字級，其餘約 0.62 字級，粗體再加寬 10%（用於圖面寬度與方框文字換行，不需精確）。
-function riserTextWidth(text,size,bold=false){let w=0;for(const ch of String(text))w+=(ch.codePointAt(0)>0x2e7f?size:size*0.62)*(bold?1.1:1);return Math.ceil(w);}
+// 文字寬度估計（用於圖面寬度與方框文字換行）：中日韓與全形字等於字級，其餘依字元類別取思源黑體與微軟正黑體中較寬的約略值，寧可略寬也不讓文字超出方框。
+function riserTextWidth(text,size,bold=false){
+  let w=0;for(const ch of String(text))w+=ch.codePointAt(0)>0x1fff||ch==='×'?1:(ch===' '?0.26:/[0-9]/.test(ch)?0.6:/[MWmw@%]/.test(ch)?1:/[A-HJ-Z]/.test(ch)?0.72:/[ijlftrI.,:;!|'/()[\]-]/.test(ch)?0.44:0.63)*(bold?1.04:1);
+  return Math.ceil(w*size);
+}
 // SVG：icons 為「圖示網址 → data URL」時，圖示只內嵌一次（defs），其餘以 use 引用，控制圖面大小。
 // 圖面寬度至少容納標題、說明與圖例，設備少的系統拓樸不會把標題與圖例切掉。
 // editing：調整版面時加上方框右下角的大小控點（data-riser-resize）與線路中段的拖曳控點（data-riser-route，axis 為拖曳方向）；
 // selectedEdge：點選的線路加上醒目底色。輸出與儲存的圖面版本不含控點。
+// 字級只設在最外層（RISER_FONT），所有文字大小一致；線路標籤與連接埠畫在所有線路之上並加上底色外框，線路經過時仍看得清楚。
 function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,related=null,icons={},selectedEdge=null,editing=false}={}){
   const {bands,boxes,edges}=layout,now=new Date().toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false});
-  const headline=`${title}｜${heading}`,summary=`產生時間 ${now}｜設備 ${layout.nodes.length} 個節點、${[...layout.groups.values()].reduce((n,g)=>n+g.devices.length,0)} 台終端｜線路 ${layout.links.length} 條｜系統產生之規劃輔助圖，非正式施工圖或竣工圖`;
+  const F=RISER_FONT,G=RISER_GEOMETRY,bold=text=>riserTextWidth(text,F,true),plain=text=>riserTextWidth(text,F),halo=' stroke="#fbfaf5" stroke-width="6" stroke-linejoin="round" paint-order="stroke"';
+  const headline=`${title}｜${heading}`,summary=`產生時間 ${now}｜設備 ${layout.nodes.length} 個節點、${[...layout.groups.values()].reduce((n,g)=>n+g.devices.length,0)} 台終端｜線路 ${layout.links.length} 條`,notice='系統產生之規劃輔助圖，非正式施工圖或竣工圖',intro=layout.headLines===2?[summary,notice]:[`${summary}｜${notice}`];
   const dim=id=>selected&&related&&!(id===selected||related.up.has(id)||related.down.has(id)),used=new Map();
   const icon=(d,x,y)=>{
     const url=equipmentDeviceIconUrl(d?.type);
     if(icons[url]){if(!used.has(url))used.set(url,'riser-icon-'+used.size);const id=used.get(url);return `<use href="#${id}" xlink:href="#${id}" x="${x}" y="${y}"/>`;}
-    return `<image href="${esc(url)}" x="${x}" y="${y}" width="30" height="30"/>`;
+    return `<image href="${esc(url)}" x="${x}" y="${y}" width="${G.icon}" height="${G.icon}"/>`;
   };
   // 線路依交換器上色時：交換器方框左側加同色色條、終端設備群組外框用所接交換器的顏色，線路標籤用文字色（標籤已標示交換器編號）。
   const byNode=layout.colorMode==='node',nodeColor=id=>byNode?layout.nodeColors?.get(id)||'':'';
@@ -979,52 +1124,61 @@ function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,relat
   const legendNode=id=>{const owner=layout.colorOwners?.get(id);return owner?[owner.id,owner.code]:[id,boxes.get(id)?.device?.code||''];};
   const legendItems=[...(byNode?[...new Map(edges.map(e=>legendNode(e.to))).entries()].filter(([id,text])=>text&&nodeColor(id)).sort((a,b)=>naturalCompare(a[1],b[1])).map(([id,text])=>({color:nodeColor(id),text}))
     :(legendTypes.length?legendTypes:['網路線','光纖']).map(t=>({color:cableColor(t),text:t}))),{color:'#5b6b74',text:'未施工（虛線）',dash:true}];
-  const itemWidth=item=>Math.max(110,56+riserTextWidth(item.text,12)),rowWidth=legendItems.reduce((n,item)=>n+itemWidth(item),0);
-  const width=Math.max(layout.width,48+riserTextWidth(headline,20),48+riserTextWidth(summary,13),48+456+riserTextWidth('尚未指定配線目的地',12),byNode?0:48+rowWidth);
+  // 圖例依序為說明、線路顏色、方框種類，由左到右排成一列，圖面較窄時換列。
+  const legend=[{text:`圖例${byNode?'（線路顏色＝連接的交換器，交換器方框左側為同色色條）':''}`,title:true},...legendItems,
+    {text:'配線節點（機房／機櫃／交換器）',look:'fill="#eef0e8" stroke="#5b6b74"'},{text:'終端設備群組',look:'fill="#eaf2fd" stroke="#2f6fd6"'},{text:'尚未指定配線目的地',look:'fill="#fff6e6" stroke="#c76b12" stroke-dasharray="5 4"'}];
+  const ROW=RISER_LINE+3,itemWidth=item=>item.title?bold(item.text)+24:74+plain(item.text);
+  const width=Math.max(layout.width,48+bold(headline),...intro.map(text=>48+plain(text)),...legend.map(item=>24+itemWidth(item)));
   const legendRows=[[]];let rowUsed=0;
-  for(const item of legendItems){const w=itemWidth(item);if(legendRows.at(-1).length&&rowUsed+w>width-48){legendRows.push([]);rowUsed=0;}legendRows.at(-1).push(item);rowUsed+=w;}
-  const legendExtra=(legendRows.length-1)*22,height=layout.height+legendExtra;
-  const parts=[`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="'Noto Sans TC',sans-serif" font-size="13" class="riser-svg">`,
+  for(const item of legend){const w=itemWidth(item);if(legendRows.at(-1).length&&rowUsed+w>width-24){legendRows.push([]);rowUsed=0;}legendRows.at(-1).push(item);rowUsed+=w;}
+  const legendExtra=(legendRows.length-1)*ROW,height=layout.height+legendExtra;
+  const parts=[`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="'Noto Sans TC',sans-serif" font-size="${F}" class="riser-svg">`,
     `<rect width="${width}" height="${height}" fill="#fffefa"/>`,
-    `<text x="24" y="30" font-size="20" font-weight="700" fill="#303b34">${esc(headline)}</text>`,
-    `<text x="24" y="52" fill="#66715b">${esc(summary)}</text>`];
+    `<text x="24" y="38" font-weight="700" fill="#303b34">${esc(headline)}</text>`,
+    ...intro.map((text,i)=>`<text x="24" y="${72+i*G.line}" fill="#66715b">${esc(text)}</text>`)];
   for(const band of bands)parts.push(`<rect x="0" y="${band.y}" width="${width}" height="${band.h}" fill="${bands.indexOf(band)%2?'#f7f6ef':'#fbfaf5'}"/><line x1="0" x2="${width}" y1="${band.y+band.h}" y2="${band.y+band.h}" stroke="#c8ccbc" stroke-dasharray="6 5"/>`);
   // 棟別標題畫在底色之上：方框移到標題以上的高度時，底色往上延伸也不會蓋住標題。
   for(const t of layout.titles)parts.push(`<text x="${t.x}" y="${t.y}" font-weight="700" fill="#4b6047">${esc(t.text)}</text>`);
+  const texts=[];
   for(const e of edges){
     // 線材標籤放在各線路指定的空隙（labelAt：昇位圖在方框旁、系統拓樸在下游方框上方），沒有指定時放在線路中段。
     const op=dim(e.from)&&dim(e.to)?0.18:1,pts=e.points.map(p=>p.join(',')).join(' '),[mx,my]=e.points[Math.max(0,Math.ceil(e.points.length/2)-1)]||e.points[0],[lx,ly]=e.labelAt||[mx+6,my-6];
-    parts.push(`<g data-riser-edge="${esc(e.id)}" opacity="${op}"><polyline points="${pts}" fill="none" stroke="transparent" stroke-width="14"/>${e.id===selectedEdge?`<polyline points="${pts}" fill="none" stroke="#c76b12" stroke-opacity="0.35" stroke-width="10" stroke-linejoin="round"/>`:''}<polyline points="${pts}" fill="none" stroke="${e.color}" stroke-width="${e.kind==='trunk'?3.5:2.5}" ${e.status==='pending'?'stroke-dasharray="7 5"':''}/><text x="${lx}" y="${ly}" font-size="11" fill="${byNode?'#303b34':e.color}">${esc(e.label)}</text>${(e.ports||[]).map(p=>`<text x="${p.x}" y="${p.y}" font-size="10" fill="#4f5a49"${p.anchor?` text-anchor="${p.anchor}"`:''}>${esc(p.text)}</text>`).join('')}</g>`);
+    parts.push(`<g data-riser-edge="${esc(e.id)}" opacity="${op}"><polyline points="${pts}" fill="none" stroke="transparent" stroke-width="14"/>${e.id===selectedEdge?`<polyline points="${pts}" fill="none" stroke="#c76b12" stroke-opacity="0.35" stroke-width="10" stroke-linejoin="round"/>`:''}<polyline points="${pts}" fill="none" stroke="${e.color}" stroke-width="${e.kind==='trunk'?3.5:2.5}" ${e.status==='pending'?'stroke-dasharray="7 5"':''}/></g>`);
+    texts.push(`<g data-riser-edge="${esc(e.id)}" data-riser-label="" opacity="${op}"${halo}><text x="${lx}" y="${ly}" fill="${byNode?'#303b34':e.color}">${(e.labelLines||[e.label]).map((text,i)=>i?`<tspan x="${lx}" y="${ly+i*G.line}">${esc(text)}</tspan>`:esc(text)).join('')}</text>${(e.ports||[]).map(p=>`<text x="${p.x}" y="${p.y}" fill="#4f5a49"${p.anchor?` text-anchor="${p.anchor}"`:''}>${esc(p.text)}</text>`).join('')}</g>`);
   }
+  parts.push(...texts);
   // 樓層（層級）標示畫在線路之上並襯底色：左側骨幹線路多時仍看得到樓層；不攔截點選，線路照常可選取。
-  bands.forEach((band,i)=>parts.push(`<g pointer-events="none"><rect x="10" y="${band.y+8}" width="${riserTextWidth(band.floor,22,true)+8}" height="29" fill="${i%2?'#f7f6ef':'#fbfaf5'}"/><text x="14" y="${band.y+30}" font-size="22" font-weight="700" fill="#303b34">${esc(band.floor)}</text></g>`));
+  bands.forEach((band,i)=>parts.push(`<g pointer-events="none"><rect x="10" y="${band.y+5}" width="${bold(band.floor)+8}" height="${G.line}" fill="${i%2?'#f7f6ef':'#fbfaf5'}"/><text x="14" y="${band.y+30}" font-weight="700" fill="#303b34">${esc(band.floor)}</text></g>`));
   for(const box of boxes.values()){
     const op=box.kind==='group'?(box.group.devices.every(d=>dim(d.id))?0.25:1):box.kind==='node'&&dim(box.id)?0.25:1;
     // 方框文字依 riserBoxContent 換行（方框已依行數加高、寬度依最長的一行）。
     const lines=box.lines||riserBoxContent({...box}).lines,role=r=>lines.filter(l=>l.role===r);
     // 調整版面：右下角的大小控點（拖曳調整寬高，雙擊還原自動大小）。
     const grip=editing?`<g class="riser-resize-handle" data-riser-resize="${esc(box.id)}"><rect x="${box.x+box.w-14}" y="${box.y+box.h-14}" width="14" height="14" rx="3" fill="#fff" stroke="#2f6fd6" stroke-width="1.5"/><path d="M${box.x+box.w-10} ${box.y+box.h-3}L${box.x+box.w-3} ${box.y+box.h-10}M${box.x+box.w-6} ${box.y+box.h-3}L${box.x+box.w-3} ${box.y+box.h-6}" stroke="#2f6fd6" stroke-width="1.5"/></g>`:'';
-    if(box.kind==='node'){const d=box.device;parts.push(`<g data-riser-device="${esc(d.id)}" data-riser-box="${esc(box.id)}" opacity="${op}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="6" fill="#eef0e8" stroke="${selected===d.id?'#c76b12':'#5b6b74'}" stroke-width="${selected===d.id?3:1.5}"/>${nodeColor(d.id)?`<rect x="${box.x+2}" y="${box.y+3}" width="5" height="${box.h-6}" rx="2" fill="${nodeColor(d.id)}"/>`:''}${icon(d,box.x+9,box.y+10)}${riserTextLines(box,role('title'),'',' font-weight="700" fill="#303b34"')}${riserTextLines(box,role('sub'),'',' font-size="11" fill="#66715b"')}${grip}</g>`);}
-    else if(box.kind==='group'){const g=box.group,d=g.devices[0];parts.push(`<g data-riser-group="${esc(g.key)}" data-riser-box="${esc(box.id)}" opacity="${op}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="8" fill="#eaf2fd" stroke="${g.devices.some(x=>x.id===selected)?'#c76b12':nodeColor(g.target)||'#2f6fd6'}" stroke-width="${byNode?2:1.5}"/>${icon(d,box.x+8,box.y+10)}${riserTextLines(box,role('title'),'',' font-weight="700" fill="#1f4f9a"')}${riserTextLines(box,role('sub'),'',' font-size="11" fill="#4b5d73"')}`);
+    if(box.kind==='node'){const d=box.device;parts.push(`<g data-riser-device="${esc(d.id)}" data-riser-box="${esc(box.id)}" opacity="${op}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="6" fill="#eef0e8" stroke="${selected===d.id?'#c76b12':'#5b6b74'}" stroke-width="${selected===d.id?3:1.5}"/>${nodeColor(d.id)?`<rect x="${box.x+2}" y="${box.y+3}" width="5" height="${box.h-6}" rx="2" fill="${nodeColor(d.id)}"/>`:''}${icon(d,box.x+11,box.y+8)}${riserTextLines(box,role('title'),'',' font-weight="700" fill="#303b34"')}${riserTextLines(box,role('sub'),'',' fill="#66715b"')}${grip}</g>`);}
+    else if(box.kind==='group'){const g=box.group,d=g.devices[0];parts.push(`<g data-riser-group="${esc(g.key)}" data-riser-box="${esc(box.id)}" opacity="${op}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="8" fill="#eaf2fd" stroke="${g.devices.some(x=>x.id===selected)?'#c76b12':nodeColor(g.target)||'#2f6fd6'}" stroke-width="${byNode?2:1.5}"/>${icon(d,box.x+10,box.y+8)}${riserTextLines(box,role('title'),'',' font-weight="700" fill="#1f4f9a"')}${riserTextLines(box,role('sub'),'',' fill="#4b5d73"')}`);
       // 展開的設備清單：每台設備一個 text（點選即選取該設備），名稱換行的各行為 tspan。
       if(box.open){const rows=role('row');rows.forEach((l,i)=>{if(!l.first)return;let j=i+1;while(j<rows.length&&!rows[j].first)j++;
-        parts.push(riserTextLines(box,rows.slice(i,j),` data-riser-device="${esc(l.device)}"`,` font-size="12" fill="${l.device===selected?'#c76b12':'#303b34'}"`));});}
+        parts.push(riserTextLines(box,rows.slice(i,j),` data-riser-device="${esc(l.device)}"`,` fill="${l.device===selected?'#c76b12':'#303b34'}"`));});}
       parts.push(grip+'</g>');}
-    else parts.push(`<g data-riser-unlinked="${esc(box.id)}" data-riser-box="${esc(box.id)}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="8" fill="#fff6e6" stroke="#c76b12" stroke-dasharray="5 4"/>${riserTextLines(box,role('title'),'',' font-weight="700" fill="#8a4a0c"')}${riserTextLines(box,role('sub'),'',' font-size="11" fill="#8a4a0c"')}${grip}</g>`);
+    else parts.push(`<g data-riser-unlinked="${esc(box.id)}" data-riser-box="${esc(box.id)}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="8" fill="#fff6e6" stroke="#c76b12" stroke-dasharray="5 4"/>${riserTextLines(box,role('title'),'',' font-weight="700" fill="#8a4a0c"')}${riserTextLines(box,role('sub'),'',' fill="#8a4a0c"')}${grip}</g>`);
   }
   // 移到其他樓層高度的方框：旁邊標示設備實際的樓層（節點在右上方、群組在右下方，不與線路標籤重疊），避免誤認為底色所示的樓層。
-  if(layout.kind==='riser')for(const box of boxes.values())if(box.offBand)parts.push(`<text data-riser-floor-tag="" pointer-events="none" x="${box.x+box.w}" y="${box.kind==='node'?box.y-5:box.y+box.h+13}" text-anchor="end" font-size="12" font-weight="700" fill="#8a4a0c">${esc(box.band)}</text>`);
+  if(layout.kind==='riser')for(const box of boxes.values())if(box.offBand)parts.push(`<text data-riser-floor-tag="" pointer-events="none" x="${box.x+box.w}" y="${box.kind==='node'?box.y-8:box.y+box.h+F}" text-anchor="end" font-weight="700" fill="#8a4a0c"${halo}>${esc(box.band)}</text>`);
   // 調整版面：線路各轉折段的拖曳控點畫在最上層（點選控點即選取該線路，拖曳則移動該段）。
   if(editing)for(const e of edges)for(const h of e.handles||[]){
     const [x1,y1]=h.a,[x2,y2]=h.b,cx=(x1+x2)/2,cy=(y1+y2)/2;
     parts.push(`<g class="riser-route-handle riser-route-${h.axis}" data-riser-edge="${esc(e.id)}" data-riser-route="${esc(e.id)}" data-axis="${h.axis}" data-seg="${h.index}" data-segs="${e.segs}"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="14"/><circle cx="${cx}" cy="${cy}" r="6" fill="#fff" stroke="${e.id===selectedEdge?'#c76b12':e.color}" stroke-width="2.5"/></g>`);
   }
-  const ly=height-92-legendExtra;parts.push(`<g transform="translate(24 ${ly})" data-riser-legend=""><text font-weight="700" fill="#303b34">圖例${byNode?'（線路顏色＝連接的交換器，交換器方框左側為同色色條）':''}</text>`);
-  legendRows.forEach((row,r)=>{let lx=0;const y=20+r*22;
-    for(const item of row){parts.push(`<line x1="${lx}" x2="${lx+34}" y1="${y}" y2="${y}" stroke="${item.color}" stroke-width="${item.dash?2.5:3}" ${item.dash?'stroke-dasharray="7 5"':''}/><text x="${lx+40}" y="${y+4}" font-size="12" fill="#303b34">${esc(item.text)}</text>`);lx+=itemWidth(item);}});
-  const by=36+legendExtra;
-  parts.push(`<rect x="0" y="${by}" width="30" height="20" rx="4" fill="#eef0e8" stroke="#5b6b74"/><text x="36" y="${by+15}" font-size="12">配線節點（機房／機櫃／交換器）</text><rect x="260" y="${by}" width="30" height="20" rx="4" fill="#eaf2fd" stroke="#2f6fd6"/><text x="296" y="${by+15}" font-size="12">終端設備群組</text><rect x="420" y="${by}" width="30" height="20" rx="4" fill="#fff6e6" stroke="#c76b12" stroke-dasharray="5 4"/><text x="456" y="${by+15}" font-size="12">尚未指定配線目的地</text></g>`);
-  if(used.size)parts.splice(1,0,`<defs>${[...used].map(([url,id])=>`<image id="${id}" href="${esc(icons[url])}" xlink:href="${esc(icons[url])}" width="30" height="30"/>`).join('')}</defs>`);
+  parts.push(`<g transform="translate(24 ${height-G.foot+40-legendExtra})" data-riser-legend="">`);
+  legendRows.forEach((row,r)=>{let lx=0;const y=ROW*r;
+    for(const item of row){
+      parts.push(item.title?`<text x="0" y="${y}" font-weight="700" fill="#303b34">${item.text}</text>`
+        :(item.look?`<rect x="${lx}" y="${y-20}" width="34" height="23" rx="4" ${item.look}/>`:`<line x1="${lx}" x2="${lx+34}" y1="${y-9}" y2="${y-9}" stroke="${item.color}" stroke-width="${item.dash?2.5:3}" ${item.dash?'stroke-dasharray="7 5"':''}/>`)+`<text x="${lx+42}" y="${y}" fill="#303b34">${esc(item.text)}</text>`);
+      lx+=itemWidth(item);
+    }});
+  parts.push('</g>');
+  if(used.size)parts.splice(1,0,`<defs>${[...used].map(([url,id])=>`<image id="${id}" href="${esc(icons[url])}" xlink:href="${esc(icons[url])}" width="${G.icon}" height="${G.icon}"/>`).join('')}</defs>`);
   parts.push('</svg>');return parts.join('');
 }
 
@@ -1056,7 +1210,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
       apiRequest({method:'GET',scope:'construction_equipment_history',projectId}).catch(()=>({history:[]}))]);
     if(!dialog.open)return;mergeConstructionContext(data);codeHistory=codes?.history||[];
     plans=(data.construction_plans||[]).filter(p=>p.project_id===projectId);devices=riserDevices(plans);links=riserEffectiveLinks(riser.links,plans,devices,codeHistory);
-    specs=new Map((riser.specs||[]).map(s=>[s.equipment_id,s]));layoutState={overrides:riser.layout?.overrides||{},row_version:riser.layout?.row_version??null};
+    specs=new Map((riser.specs||[]).map(s=>[s.equipment_id,s]));layoutState={overrides:riserLoadOverrides(devices,links,riser.layout?.overrides),row_version:riser.layout?.row_version??null};
     versions=riser.versions||[];canManage=Boolean(riser.can_manage);refreshLinkImport();render();
   }
   // Excel 匯入線路清冊：保留讀到的工作表列，每次重新讀取資料後依最新的線路與清冊重新比對，預覽一律反映目前資料。
@@ -1168,7 +1322,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
   function previewDiagram(){
     if(previewFrame)return;
     previewFrame=requestAnimationFrame(()=>{previewFrame=0;const d=boxDrag;if(!viewer.stage||!(d||handleDrag))return;const base=editLayout?pending:layoutState.overrides;
-      viewer.stage.innerHTML=diagramSvg(buildLayout(viewKey(),d?.value?{...base,[d.key]:d.value}:base),handleDrag?.id||selectedEdge);if(d)markGrabbed(d.id);});
+      viewer.stage.innerHTML=diagramSvg(buildLayout(viewKey(),d?.value?riserSetBox(devices,links,base,d.key,d.value):base),handleDrag?.id||selectedEdge);if(d)markGrabbed(d.id);});
   }
   // 拉線：圖塊（或展開群組中的一台設備）為線路的一端。ids 為圖塊內的設備，多台時於表單選擇其中一台或整組。
   function linkEnd(el){
@@ -1216,11 +1370,11 @@ async function openConstructionRiser(projectId,{onClose}={}){
   // 直接拖曳或復原後套用位移並自動儲存（沿用調整版面的整份儲存與版本檢查）。連續移動時依序儲存最後的結果；
   // 儲存失敗（例如其他人同時調整）時重新讀取，畫面回到已儲存的版面。
   function applyMove(key,value,message){
-    const overrides={...layoutState.overrides};if(value)overrides[key]=value;else delete overrides[key];
+    const overrides=riserSetBox(devices,links,layoutState.overrides,key,value);
     layoutState={...layoutState,overrides};moveMessage=message;moveNote=status.textContent='儲存版面中…';render();layoutDirty=true;
     layoutSaving??=(async()=>{
       try{
-        while(layoutDirty){layoutDirty=false;const saved=(await apiRequest({operation:'save_construction_riser_layout',payload:{project_id:projectId,overrides:riserCleanOverrides(layoutState.overrides),row_version:layoutState.row_version}})).result;layoutState.row_version=saved.row_version;}
+        while(layoutDirty){layoutDirty=false;const saved=(await apiRequest({operation:'save_construction_riser_layout',payload:{project_id:projectId,overrides:riserPackOverrides(layoutState.overrides,devices),row_version:layoutState.row_version}})).result;layoutState.row_version=saved.row_version;}
         setMoveNote(moveMessage);
       }catch(error){
         layoutDirty=false;moves=[];const text=`移動沒有儲存：${error.message}`;moveNote=text;try{await load();}catch{}setMoveNote(text);
@@ -1228,8 +1382,8 @@ async function openConstructionRiser(projectId,{onClose}={}){
     })();
   }
   function moveBox(id,key,value){
-    const before=layoutState.overrides[key];
-    if(!before&&Object.keys(riserCleanOverrides(layoutState.overrides)).length>=2000){render();setMoveNote('手動調整的元件過多（上限 2000 個）。');return;}
+    const held=riserBoxKey(key)?riserHoldBoxes(devices,links,layoutState.overrides):layoutState.overrides,before=held[key];
+    if(!before&&Object.keys(riserPackOverrides(held,devices)).length>=2000){render();setMoveNote('手動調整的元件過多（上限 2000 個）。');return;}
     moves=[...moves.slice(-49),{id,key,before}];applyMove(key,value,`已移動 ${boxName(viewer.layout,id)||'尚未指定配線目的地的設備'}，已自動儲存。`);
   }
   function undoMove(){
@@ -1562,7 +1716,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
         if(d.kind==='resize'){
           // 放開大小控點不當作點選方框（群組不會因此展開或收合）；沒有拖曳時不重畫（保留雙擊還原）。
           suppressClickAt=Date.now();if(!d.moved)return;if(event.type==='pointercancel'){render();return;}
-          const key=prefix()+d.id,o=pending[key]||{dx:0,dy:0};pending[key]={...o,dx:Number(o.dx)||0,dy:Number(o.dy)||0,w:d.w,h:d.h};render();return;
+          const key=prefix()+d.id;if(riserBoxKey(key))pending=riserHoldBoxes(devices,links,pending);const o=pending[key]||{dx:0,dy:0};pending[key]={...o,dx:Number(o.dx)||0,dy:Number(o.dy)||0,w:d.w,h:d.h};render();return;
         }
         stopPreview();
         if(event.type==='pointercancel'){if(d.base)pending[d.key]=d.base;else delete pending[d.key];render();return;}
@@ -1585,7 +1739,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
         suppressClickAt=Date.now();
         if(event.type==='pointercancel'||!d.value)render();
         else if(d.direct)moveBox(d.id,d.key,d.value);
-        else{pending[d.key]=d.value;render();}
+        else{pending=riserSetBox(devices,links,pending,d.key,d.value);render();}
         return;
       }
       release();if(!pointers.has(event.pointerId))return;
@@ -1803,7 +1957,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
       if(action==='edit'){if(layoutSaving)await layoutSaving;moveNote='';editLayout=true;pending=JSON.parse(JSON.stringify(layoutState.overrides||{}));selected=null;selectedEdge=null;nodeLinkEdit=null;status.textContent='調整版面：拖曳設備或群組移動位置、拖曳方框右下角調整大小；點選線路可指定接點邊，拖曳線路上的圓點移動該段轉折。';render();return;}
       if(action==='cancel'){cancelLayoutEdit();status.textContent='';render();return;}
       if(action==='reset'){for(const key of Object.keys(pending))if(tab==='topology'?key.startsWith('topo:'):!key.startsWith('topo:'))delete pending[key];status.textContent='已還原自動排列，按「儲存版面」後生效。';render();return;}
-      if(action==='save'){const overrides=riserCleanOverrides(pending);if(Object.keys(overrides).length>2000){status.textContent='手動調整的元件過多（上限 2000 個）。';return;}
+      if(action==='save'){const overrides=riserPackOverrides(pending,devices);if(Object.keys(overrides).length>2000){status.textContent='手動調整的元件過多（上限 2000 個）。';return;}
         void run(async()=>{await apiRequest({operation:'save_construction_riser_layout',payload:{project_id:projectId,overrides,row_version:layoutState.row_version}});editLayout=false;pending={};moves=[];},'已儲存版面。');return;}
     }
     if(target.hasAttribute('data-riser-device')){selected=selected===target.dataset.riserDevice?null:target.dataset.riserDevice;selectedEdge=null;nodeLinkEdit=null;render();return;}
