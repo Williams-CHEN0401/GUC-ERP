@@ -59,3 +59,20 @@ test('category table header stays on one line on tablets',()=>{
   assert.ok(start>0);
   assert.match(css.slice(start,css.indexOf('\n}',start)),/#inventory \[data-pane="categories"\] th > \.table-sort-button \{ padding: 12px 6px; gap: 3px; white-space: nowrap; \}/);
 });
+test('home to-do cards keep the status inside the half-width card on 1101-1439px desktops',()=>{
+  const start=css.indexOf('@media (pointer: fine) and (min-width: 1101px) and (max-width: 1439px) {');
+  assert.ok(start>0,'half-width card media block present');
+  const block=css.slice(start,css.indexOf('\n}',start));
+  // 欄寬合計不可再有固定的下限（原本 90＋150＋120＋90 放不進半寬卡片）；負責人移到客戶名稱下方，不隱藏。
+  assert.match(block,/\.dashboard-pair \.project-row \{ grid-template-columns: 90px minmax\(0, 1fr\) 90px; row-gap: 4px; \}/);
+  assert.match(block,/\.project-row > :nth-child\(3\) \{ grid-area: 2 \/ 2; \}/);
+  assert.match(block,/\.project-row > \[data-empty\] \{ display: none; \}/);
+  // 只有「沒有負責人」的「—」會標示 data-empty。
+  const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
+  assert.ok(app.includes('<span${p.assigned_to?"":" data-empty"}>${esc(p.assigned_to||"—")}</span>'));
+});
+test('item alias filters wrap instead of pushing the reload button off narrow screens with a sidebar',()=>{
+  const alias=readFileSync(new URL('../item-aliases.css',import.meta.url),'utf8'),start=alias.indexOf('@media(min-width:781px) and (max-width:1023px){');
+  assert.ok(start>alias.indexOf('.alias-filters{display:grid'),'the narrow rule comes after the base rule');
+  assert.match(alias.slice(start,alias.indexOf('}}',start)+2),/\.alias-filters\{grid-template-columns:minmax\(0,1fr\) minmax\(0,1fr\) auto\}\.alias-filters>label:first-child\{grid-column:1\/-1\}\.alias-filters>button\{white-space:nowrap\}\}/);
+});
