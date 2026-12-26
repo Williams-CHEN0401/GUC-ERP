@@ -850,9 +850,10 @@ test('riser line forms: fiber cores only for fiber, actual length kept, estimate
   for(const name of ['estimated_length','via','status','construction_item_ids'])assert(!new RegExp(`name="${name}"`).test(ui),`no ${name} field`);
   assert(!/預估長度（公尺）<input/.test(ui));assert(!/經過節點（選填）/.test(ui));
   assert.match(ui,/<label data-fiber-only \$\{cableType==='光纖'\?'':'hidden'\}>光纖芯數<input name="fiber_cores"/);
-  assert.equal(ui.match(/\$\{fiberCoresField\(/g).length,3,'batch, single and switch connection forms');
-  assert.equal(ui.match(/\$\{actualLengthField\(l\)\}/g).length,2,'single and switch connection forms');
-  assert.equal(ui.match(/fiber_cores:fiberCores\(form\)/g).length,3,'non-fiber lines save no cores');
+  // 單筆新增與在圖面上拉線共用同一組欄位（linkFields）。
+  assert.equal(ui.match(/\$\{fiberCoresField\(/g).length,3,'batch, single/drawn and switch connection forms');
+  assert.equal(ui.match(/actualLengthField\(l\)\}/g).length,2,'single/drawn and switch connection forms');
+  assert.equal(ui.match(/fiber_cores:fiberCores\(form\)/g).length,4,'non-fiber lines save no cores (batch, single, drawn, switch connection)');
   assert.match(ui,/const cableType=event\.target\.closest\('\[name="cable_type"\]'\);if\(cableType\?\.form\)syncFiberFields\(cableType\.form\);/);
   assert.match(ui,/施工子項目與施工狀態依施工規劃清冊與設備施工進度自動同步，不需在此填寫/);
   // 修改線路：子項目與狀態依清冊與進度（riserLinkPayload 保留儲存的值再重新計算），經過節點與預估長度沿用原值。
