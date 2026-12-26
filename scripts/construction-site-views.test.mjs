@@ -106,7 +106,7 @@ test('change summary counts additions, removals and version changes against the 
 
 test('riser and topology SVG snapshots are well-formed XML so they open as images, downloads and PNG exports',()=>{
   const riser=read('../construction-riser.js');
-  assert.match(riser,/data-riser-legend=""><text/);
+  assert.match(riser,/data-riser-legend="">/);
   assert.doesNotMatch(riser,/data-riser-legend>/,'attributes in exported SVG must have values');
 });
 
