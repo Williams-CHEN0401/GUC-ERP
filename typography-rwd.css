@@ -72,6 +72,23 @@ input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], 
   :is(.dashboard-focus .table-card, .riser-spec-table) thead :is(th, th > button) { word-break: keep-all; overflow-wrap: normal; }
   .dashboard-focus .table-card thead th > button { padding-right: 4px; gap: .25rem; }
 }
+/* 電腦寬度 1101～1439px：首頁的待辦工作與維修品並排、卡片只有半個畫面寬，負責人改放在客戶名稱下方，讓狀態留在卡片內。 */
+@media (pointer: fine) and (min-width: 1101px) and (max-width: 1439px) {
+  .dashboard-pair .project-row { grid-template-columns: 90px minmax(0, 1fr) 90px; row-gap: 4px; }
+  .dashboard-pair .project-row > * { grid-row: 1 / span 2; overflow-wrap: anywhere; }
+  .dashboard-pair .project-row > div { grid-area: 1 / 2; }
+  .dashboard-pair .project-row > :nth-child(3) { grid-area: 2 / 2; }
+  .dashboard-pair .project-row > [data-empty] { display: none; }
+  .dashboard-pair .project-row > :last-child { grid-column: 3; }
+}
+/* 電腦寬度 1101～1535px：首頁維修品的狀態（例如「供應商已返件」）放不下時在標籤內折成兩行，不再被清單框切掉；其他欄寬不變。 */
+@media (pointer: fine) and (min-width: 1101px) and (max-width: 1535px) {
+  .dashboard-pair .table-card td:last-child { padding-right: 4px; }
+  .dashboard-pair .table-card td .status { max-width: 100%; white-space: normal; text-align: center; text-wrap: balance; border-radius: 17px; }
+}
+@media (pointer: fine) and (min-width: 1101px) and (max-width: 1199px) {
+  .dashboard-pair .table-card td .status { padding-inline: 5px; }
+}
 /* 手機（寬度 699px 以下）：一般清單比照平板，依內容決定欄寬（每欄最寬約 11 個字，超過才換行），表頭不換行，在清單框內左右捲動。
    施工規劃清冊等卡片式清單、分類表與權限表維持原樣。 */
 @media (max-width: 699px) {
