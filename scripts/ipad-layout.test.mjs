@@ -76,3 +76,11 @@ test('item alias filters wrap instead of pushing the reload button off narrow sc
   assert.ok(start>alias.indexOf('.alias-filters{display:grid'),'the narrow rule comes after the base rule');
   assert.match(alias.slice(start,alias.indexOf('}}',start)+2),/\.alias-filters\{grid-template-columns:minmax\(0,1fr\) minmax\(0,1fr\) auto\}\.alias-filters>label:first-child\{grid-column:1\/-1\}\.alias-filters>button\{white-space:nowrap\}\}/);
 });
+test('home repair statuses wrap inside their column instead of being cut off on 1101-1535px desktops',()=>{
+  const start=css.indexOf('@media (pointer: fine) and (min-width: 1101px) and (max-width: 1535px) {');
+  assert.ok(start>0,'repair status media block present');
+  const block=css.slice(start,css.indexOf('\n}',start));
+  assert.match(block,/\.dashboard-pair \.table-card td \.status \{ max-width: 100%; white-space: normal; text-align: center; text-wrap: balance; border-radius: 17px; \}/);
+  // 只處理狀態標籤，不動其他欄寬。
+  assert.doesNotMatch(block,/(?<!max-)width: (?!1101px|1535px)|table-layout/);
+});
