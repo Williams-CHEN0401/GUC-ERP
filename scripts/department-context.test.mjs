@@ -65,3 +65,13 @@ test('scoped dropdown keeps an allowed selection when refreshed and removes cros
 test('editing a pickup preserves its completed project while new pickups cannot select it',()=>{
  const {ctx,form,modal}=fixture();form.elements.projectId={value:'p3'};modal.dataset={type:'pickupModal',id:'pickup1'};ctx.syncModalProjectOptions();assert.match(form.elements.projectId.innerHTML,/已完成/);assert.equal(form.elements.projectId.value,'p3');modal.dataset.id='';ctx.syncModalProjectOptions();assert.doesNotMatch(form.elements.projectId.innerHTML,/已完成/);
 });
+test('attachment window keeps the completed project of its work log; new pickups still cannot select it',()=>{
+ const {ctx,form,modal}=fixture();
+ // 和瀏覽器的 select 相同：重建選項會清掉已選的值。
+ const select=()=>({value:'p3',html:'',get innerHTML(){return this.html;},set innerHTML(html){this.html=html;this.value='';}});
+ modal.dataset={type:'attachmentModal',workLogId:'log1'};form.elements.projectId=select();ctx.syncModalProjectOptions();
+ assert.equal(form.elements.projectId.value,'p3');assert.match(form.elements.projectId.innerHTML,/已完成/);assert.doesNotMatch(form.elements.projectId.innerHTML,/其他科室查修/);
+ form.elements.projectId.value='p3';ctx.syncModalProjectOptions(true);assert.equal(form.elements.projectId.value,'','changing the customer still clears the choice');
+ modal.dataset={type:'pickupModal'};form.elements.projectId=select();ctx.syncModalProjectOptions();
+ assert.equal(form.elements.projectId.value,'');assert.doesNotMatch(form.elements.projectId.innerHTML,/已完成/);
+});
