@@ -586,7 +586,7 @@ async function openConstructionRoster(projectId){
       apiRequest({method:'GET',scope:'construction_riser',projectId}).catch(error=>({error:error.message||'無法讀取線路。'}))]);
     codeHistory=history.history||[];
     if(!dialog.open)return;
-    mergeConstructionContext(data);
+    mergeConstructionContext(data,projectId);
     plans=(data.construction_plans||[]).filter(p=>p.project_id===projectId);
     const devices=riserDevices(plans);
     wiring={devices,links:riser.error?[]:riserEffectiveLinks(riser.links||[],plans,devices,codeHistory),canManage:!riser.error&&Boolean(riser.can_manage),error:riser.error||''};

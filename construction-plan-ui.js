@@ -191,10 +191,17 @@ async function applyConstructionViewLink(params){
 function constructionPlanButton(project){return constructionEligible(project)&&canConstructionPermission('construction_plans')?`<button type="button" class="outline" data-construction-project="${esc(project.id)}">施工規劃</button>`:"";}
 function constructionPlanById(id){return (state.constructionPlans||[]).find(p=>p.id===id);}
 function constructionLogDefaults(){const plan=constructionPlanById(activeConstructionLogPlanId);return plan?{projectId:plan.project_id,log_date:workLogToday(),work_type:"工程施工",status:"in_progress",pending_content:"",completed_content:"",summary:"",workerIds:[],subcontractor_count:plan.subcontractor_count||0}:{};}
-function mergeConstructionContext(data){
+// 按鈕所屬的施工規劃；列表是較早讀取的內容、規劃已不存在時（例如已在別處刪除），重新讀取列表並說明原因。
+async function listedConstructionPlan(id){
+ const plan=constructionPlanById(id);if(plan)return plan;
+ await refreshConstructionPane();throw new Error("此施工規劃已刪除或權限已變更，已重新讀取。");
+}
+// projectId：只讀取單一工作內容時傳入，其他工作內容的施工規劃保留，施工規劃列表上的按鈕才找得到對應的規劃。
+function mergeConstructionContext(data,projectId=""){
  if(invalidatePrivateCache(data)===false)throw new Error("權限已變更，請重新載入。");
  const merged={...data},projectIds=new Set((data.projects||[]).map(p=>p.id));
  const replacedLogs=new Set((lastSnapshot?.site_work_logs||[]).filter(l=>l.construction_plan_id&&projectIds.has(l.project_id)).map(l=>l.id));
+ if(projectId&&data.construction_plans)merged.construction_plans=[...(lastSnapshot?.construction_plans||[]).filter(p=>p.project_id!==projectId),...data.construction_plans];
  for(const key of ["projects","customers","customer_departments","site_workers","project_workers","site_work_logs","site_work_log_workers"]){
   const keyOf=r=>r.id||`${r.project_id||r.work_log_id}:${r.user_id}`;
   let previous=lastSnapshot?.[key]||[];
@@ -208,7 +215,7 @@ function mergeConstructionContext(data){
 async function openConstructionPlans(projectId){
  const data=await apiRequest({method:"GET",scope:"construction_plans",projectId});
  const expanded=constructionViewProjectId===projectId?[...document.querySelectorAll('#simpleModal [data-planning-plan][open]')].map(row=>row.dataset.planningPlan):[];
- constructionViewProjectId=projectId;mergeConstructionContext(data);
+ constructionViewProjectId=projectId;mergeConstructionContext(data,projectId);
  openModal("constructionPlanListModal",projectId);
  for(const row of document.querySelectorAll('#simpleModal [data-planning-plan]'))row.open=expanded.includes(row.dataset.planningPlan);
 }
@@ -297,9 +304,9 @@ document.addEventListener("click",async event=>{
   if(target.hasAttribute("data-new-construction-plan-for")){await openConstructionPlans(target.dataset.newConstructionPlanFor);openModal("constructionPlanEditModal");}
   if(target.hasAttribute("data-quick-construction-plan"))await quickCreateConstructionPlan(target.dataset.quickConstructionPlan);
   if(target.hasAttribute("data-construction-edit-project"))await openProjectModal(target.dataset.constructionEditProject);
-  if(target.hasAttribute("data-edit-construction-plan")){const plan=constructionPlanById(target.dataset.editConstructionPlan);if(!plan?.can_manage)throw new Error("沒有管理施工規劃的權限。");constructionViewProjectId=plan.project_id;openModal("constructionPlanEditModal",plan.id);}
+  if(target.hasAttribute("data-edit-construction-plan")){const plan=await listedConstructionPlan(target.dataset.editConstructionPlan);if(!plan.can_manage)throw new Error("沒有管理施工規劃的權限。");constructionViewProjectId=plan.project_id;openModal("constructionPlanEditModal",plan.id);}
   if(target.hasAttribute("data-delete-construction-plan")&&confirm("刪除此施工規劃？已有工作日誌時會保留並拒絕刪除，可改為取消。")){
-   const plan=constructionPlanById(target.dataset.deleteConstructionPlan);await apiRequest({operation:"delete_construction_plan",payload:{id:plan.id,row_version:plan.row_version}});await refreshConstructionProgressViews();await openConstructionPlans(plan.project_id);showToast("施工規劃已刪除");
+   const plan=await listedConstructionPlan(target.dataset.deleteConstructionPlan);await apiRequest({operation:"delete_construction_plan",payload:{id:plan.id,row_version:plan.row_version}});await refreshConstructionProgressViews();await openConstructionPlans(plan.project_id);showToast("施工規劃已刪除");
   }
   if(target.hasAttribute("data-construction-log")){
    const planId=target.dataset.constructionLog;await loadScope("worklogs",{force:true,silent:true});
