@@ -1208,7 +1208,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
     // 設備編號異動紀錄：線路編號依清冊時，修改過編號的設備沿用新編號（讀取失敗時只比對目前編號）。
     const [data,riser,codes]=await Promise.all([apiRequest({method:'GET',scope:'construction_plans',projectId}),apiRequest({method:'GET',scope:'construction_riser',projectId}),
       apiRequest({method:'GET',scope:'construction_equipment_history',projectId}).catch(()=>({history:[]}))]);
-    if(!dialog.open)return;mergeConstructionContext(data);codeHistory=codes?.history||[];
+    if(!dialog.open)return;mergeConstructionContext(data,projectId);codeHistory=codes?.history||[];
     plans=(data.construction_plans||[]).filter(p=>p.project_id===projectId);devices=riserDevices(plans);links=riserEffectiveLinks(riser.links,plans,devices,codeHistory);
     specs=new Map((riser.specs||[]).map(s=>[s.equipment_id,s]));layoutState={overrides:riserLoadOverrides(devices,links,riser.layout?.overrides),row_version:riser.layout?.row_version??null};
     versions=riser.versions||[];canManage=Boolean(riser.can_manage);refreshLinkImport();render();

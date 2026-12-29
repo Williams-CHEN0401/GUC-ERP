@@ -193,3 +193,33 @@ test('施工規劃列表預設依建立日期與編號由新到舊，並可改�
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  assert.match(html,/排序依據<select id="planningSort"><option value="created:desc" selected>建立日期、編號（新到舊）/);assert.doesNotMatch(html,/planningDateOrder/);
 });
+// 施工規劃列表同時列出多個工作內容；開啟其中一個（施工規劃、清冊、昇位圖）只重新讀取那一個，其他規劃的按鈕仍要能用。
+function listFixture(){
+ const plans={A:{id:'plan-a',project_id:'A',content:'甲案',construction_date:'2026-12-24',row_version:7,can_manage:true},B:{id:'plan-b',project_id:'B',content:'乙案',construction_date:'2026-12-25',row_version:4,can_manage:true}};
+ const calls=[],toasts=[],opened=[];let click;
+ const c=vm.createContext({document:{addEventListener:(type,fn)=>{if(type==='click')click=fn;},querySelector:()=>({dataset:{},classList:{contains:()=>false}}),querySelectorAll:()=>[]},state:{constructionPlans:[],siteData:{logs:[]}},byId:(rows,id)=>rows.find(r=>r.id===id),esc:String,invalidatePrivateCache:()=>true,lastSnapshot:{}});vm.runInContext(source,c);
+ Object.assign(c,{confirm:()=>true,showToast:(...a)=>toasts.push(a),openModal:(...a)=>opened.push(a),refreshConstructionProgressViews:async()=>{},
+  hydrateSnapshot:value=>{c.lastSnapshot={...c.lastSnapshot,...value};if(value.construction_plans)c.state.constructionPlans=value.construction_plans;},
+  refreshConstructionPane:async()=>{calls.push('reload');c.mergeConstructionContext({projects:[],construction_plans:Object.values(plans)});},
+  apiRequest:async r=>{if(r.operation){calls.push(JSON.parse(JSON.stringify(r)));for(const k of Object.keys(plans))if(plans[k].id===r.payload.id)delete plans[k];return {};}return {projects:r.projectId?[{id:r.projectId}]:[{id:'A'},{id:'B'}],construction_plans:Object.values(plans).filter(p=>!r.projectId||p.project_id===r.projectId)};}});
+ c.mergeConstructionContext({projects:[{id:'A'},{id:'B'}],construction_plans:Object.values(plans)});
+ const press=async(name,id)=>{const target={disabled:false,dataset:{[name]:id},hasAttribute:a=>a==='data-'+name.replace(/[A-Z]/g,m=>'-'+m.toLowerCase())};await click({target:{closest:()=>target},preventDefault(){}});};
+ return {c,plans,calls,toasts,opened,press,ids:()=>Array.from(c.state.constructionPlans,p=>p.id).sort()};
+}
+test('開啟一個工作內容的施工規劃後，列表上其他工作內容仍可刪除與修改規劃',async()=>{
+ const f=listFixture();await f.c.openConstructionPlans('B');assert.deepEqual(f.ids(),['plan-a','plan-b']);
+ await f.press('editConstructionPlan','plan-a');assert.deepEqual(f.toasts,[]);assert.deepEqual(f.opened.at(-1),['constructionPlanEditModal','plan-a']);
+ await f.c.openConstructionPlans('B');await f.press('deleteConstructionPlan','plan-a');
+ assert.deepEqual(f.calls,[{operation:'delete_construction_plan',payload:{id:'plan-a',row_version:7}}]);assert.deepEqual(f.toasts,[['施工規劃已刪除']]);
+ // 刪除後重新讀取這個工作內容：刪掉的規劃不留在畫面資料裡，其他工作內容的仍在。
+ assert.deepEqual(f.ids(),['plan-b']);
+});
+test('讀取全部工作內容時整份更新；清冊與昇位圖只更新自己的工作內容',()=>{
+ const f=listFixture();f.c.mergeConstructionContext({projects:[{id:'A'}],construction_plans:[{id:'plan-a2',project_id:'A'}]},'A');assert.deepEqual(f.ids(),['plan-a2','plan-b']);
+ f.c.mergeConstructionContext({projects:[{id:'B'}],construction_plans:[{id:'plan-b',project_id:'B'}]});assert.deepEqual(f.ids(),['plan-b'],'a full read replaces every plan');
+ for(const file of ['construction-roster.js','construction-riser.js'])assert.match(readFileSync(new URL('../'+file,import.meta.url),'utf8'),/mergeConstructionContext\(data,projectId\)/,file);
+});
+test('列表是舊內容、規劃已在別處刪除時，重新讀取並說明原因，不送出刪除',async()=>{
+ const f=listFixture();f.c.mergeConstructionContext({projects:[{id:'B'}],construction_plans:[f.plans.B]});
+ for(const name of ['deleteConstructionPlan','editConstructionPlan']){f.calls.length=f.toasts.length=0;f.c.state.constructionPlans=[f.plans.B];await f.press(name,'plan-a');assert.deepEqual(f.calls,['reload'],name);assert.match(f.toasts[0][0],/施工規劃已刪除或權限已變更，已重新讀取/);assert.equal(f.toasts[0][1],'操作未完成');}
+});
