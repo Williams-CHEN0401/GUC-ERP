@@ -5,8 +5,8 @@ import vm from 'node:vm';
 
 const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-function load(pickups=[]){
-  const context=vm.createContext({esc,state:{pickups},canModule:()=>true,statusLabel:s=>s==='completed'?'<span class="status complete">已完成</span>':'<span class="status active">進行中</span>',workLogActionMenu:log=>`<menu data-log="${log.id}"></menu>`});
+function load(pickups=[],hidden=[]){
+  const context=vm.createContext({esc,state:{pickups},canModule:()=>true,statusLabel:s=>s==='completed'?'<span class="status complete">已完成</span>':'<span class="status active">進行中</span>',workLogActionMenu:log=>`<menu data-log="${log.id}"></menu>`,workLogHiddenBadge:id=>hidden.includes(id)?' <span class="worklog-hidden-badge">已隱藏</span>':''});
   for(const name of ['workLogOpenGroups','workLogDayGroups','workLogRow','workLogGroupRow','toggleWorkLogGroup'])vm.runInContext(app.match(new RegExp('function '+name+'\\([^\\n]+'))[0],context);
   return context;
 }
@@ -28,7 +28,7 @@ test('合併列預設收合：顯示筆數與展開按鈕，各筆日誌保留�
   const [group]=c.workLogDayGroups([log('a','2026-12-06','p',{workerLabels:'Williams、小明'}),log('b','2026-12-06','p',{workerLabels:'未指定',status:'completed'})]);
   const html=c.workLogGroupRow(group);
   assert.match(html,/class="worklog-day-group" data-work-log-group="2026-12-06\|p"/);
-  assert.match(html,/當日共 2 筆工作日誌/);
+  assert.match(html,/當日共 2 筆工作日誌<\/small>/);
   assert.match(html,/data-work-log-group-toggle data-count="2" aria-expanded="false">展開 2 筆</);
   assert.match(html,/<td>Williams、小明<\/td>/,'merges workers and drops 未指定 when someone is named');
   assert.match(html,/<td>2 筆／5 件<\/td>/,'pickups only count this group');

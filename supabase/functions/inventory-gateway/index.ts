@@ -359,7 +359,7 @@ const OPERATION_MODULES:Record<string,string[]>={
  monitoring:["upsert_monitoring_device","batch_update_monitoring_devices","delete_monitoring_device","check_monitoring_ip_conflicts"],
  monitoring_import:["import_monitoring_devices"],
  history:["save_equipment_history","void_maintenance_event"],
- worklogs:["upsert_customer_project_work_log","delete_standalone_work_log","create_site_work_log"],
+ worklogs:["upsert_customer_project_work_log","delete_standalone_work_log","create_site_work_log","set_work_log_hidden"],
  staff_reports:["create_staff_report","read_staff_report","comment_staff_report","set_staff_report_status","link_staff_report_assignment"],
  equipment:["import_access_devices","create_site","update_site","delete_site","upsert_contract_site_entry","delete_contract_site_entry","batch_update_site_devices","batch_delete_site_devices","upsert_project_site_entry","delete_project_site_entry","delete_site_entry","create_site_floor","create_site_route","create_site_device","create_site_note","create_site_asset","create_site_attachment_batch","create_contract_site_attachment_batch","delete_work_log_attachment"],
  backup:["restore_database_backup"]
@@ -746,7 +746,7 @@ function authorizeRead(user:AppUser,params:URLSearchParams,siteRequest:boolean) 
  if(scope==="site_returns"){if(params.has("entity"))throw Error("案場餘料入庫不支援其他資料查詢。");if(siteRequest)requirePermission(user,"site");requirePermission(user,"purchases");return;}
  if(scope==="tool_checkouts"){if(params.has("entity")||siteRequest)throw Error("工具領用單不支援其他資料查詢。");requirePermission(user,"pickups");return;}
  if(scope==="staff_reports"){if(params.has("entity")||siteRequest)throw Error("員工回報不支援其他資料查詢。");requirePermission(user,"staff_reports");return;}
- // 工作日誌附件原檔：日誌查看權限、私人資料範圍與「上傳者或管理員」由 SQL 判斷。
+ // 工作日誌附件原檔：看得到日誌的人都能檢視；日誌查看權限、私人資料範圍與隱藏狀態由 SQL 判斷。
  if(scope==="work_log_attachment_file"){if(params.has("entity")||siteRequest)throw Error("工作日誌附件不支援其他資料查詢。");if(!hasPermission(user,"worklogs")&&!hasConstructionPermission(user,"construction_logs"))throw new Error("沒有工作日誌附件的查看權限。");return;}
  if(scope==="system_backup_authorization"){
   const action=text(params.get("action"));
@@ -903,7 +903,7 @@ const datasets: Record<string, DatasetDefinition> = {
   site_work_log_workers: { path: "site_work_log_workers?select=work_log_id,user_id,created_at&order=created_at.asc,work_log_id.asc,user_id.asc", paged: true },
   site_workers: { path: "app_users?select=id,display_name,is_active,can_work_on_site&order=display_name.asc,id.asc", paged: true },
   site_notes: { path: "site_notes?select=*&order=importance.desc,created_at.desc" },
-  site_assets: { path: "site_assets?select=*&order=created_at.desc" },
+  site_assets: { path: "site_assets?select=*&order=created_at.desc,id.desc", paged: true },
   phone_systems: { path: "phone_systems?select=id,customer_id,contract_service_type_id,system_name,ip_address,installation_location,device_brand,device_model,notes,credential_configured,source,updated_by,row_version,created_at,updated_at&order=system_name.asc" },
   phone_extensions: { path: "phone_extensions?select=id,customer_id,contract_service_type_id,phone_system_id,line_type,extension_number,extension_name,building_name,floor,installation_location,device_brand,device_model,notes,source_reference,source,updated_by,row_version,created_at,updated_at&order=building_name.asc.nullslast,floor.asc.nullslast,extension_number.asc.nullslast" },
   phone_terminal_points: { path: "phone_terminal_points?select=id,customer_id,contract_service_type_id,phone_extension_id,endpoint_side,frame_name,frame_block,frame_position,terminal_code,slot_identifier,floor,installation_location,notes,source,source_reference,building_name,source_extension_number,source_phone_type,resolved_phone_type,field_match_status,field_match_message,row_version,created_at,updated_at&order=phone_extension_id.asc,endpoint_side.asc" },
@@ -971,6 +971,16 @@ const FORM_REFERENCE_DATASETS = new Set(["item_aliases","customers","customer_ca
 function referenceSnapshot(snapshot: Row): Row {
   return Object.fromEntries(Object.entries(snapshot).filter(([name])=>FORM_REFERENCE_DATASETS.has(name)||["scope","current_user","refreshed_at","errors","work_content_types"].includes(name)));
 }
+// 附件清單顯示上傳者姓名；帳號仍用於判斷是否為本人上傳。查不到姓名時畫面顯示帳號，不影響日誌載入。
+async function withUploaderNames(snapshot:Row){
+  const assets=(Array.isArray(snapshot.site_assets)?snapshot.site_assets:[]) as Row[];
+  if(!assets.some(asset=>asset.work_log_id&&asset.uploaded_by))return snapshot;
+  try{
+    const names=new Map((await getAll("app_users?select=id,username,display_name&order=id.asc") as Row[]).map(row=>[row.username,row.display_name]));
+    snapshot.site_assets=assets.map(asset=>names.get(asset.uploaded_by)?{...asset,uploaded_by_name:names.get(asset.uploaded_by)}:asset);
+  }catch(error){console.error("attachment uploader names unavailable",error instanceof Error?error.message:"");}
+  return snapshot;
+}
 async function withMaintenanceRepairState(snapshot: Row) {
   // Plan drawings are available only through their plan-authorized endpoints;
   // keep legacy attachment screens and project-scoped snapshot RPCs isolated.
@@ -1029,7 +1039,8 @@ async function scopedSnapshot(user: AppUser, scopeName: string, optionsOnly = fa
     else errors.push({ dataset: name, message: entry.reason instanceof Error ? entry.reason.message : "資料載入失敗。" });
   });
   result.errors = errors;
-  return withMaintenanceRepairState(result);
+  const snapshot=await withMaintenanceRepairState(result);
+  return scopeName==="worklogs"?withUploaderNames(snapshot):snapshot;
 }
 
 async function exportErpData(payload:Row,user:AppUser){
@@ -2427,6 +2438,12 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     }
     return rpc("register_contract_site_attachments_v2",{p_customer_id:customer_id,p_service_type_id:service_type_id,p_project_id:project_id,p_rows:rows,p_actor:actor});
   }
+  if (operation === "set_work_log_hidden") {
+    requireRole(user,["admin"]);
+    const id=uuid(payload.id);
+    if(!id||typeof payload.hidden!=="boolean")throw new Error("請重新整理工作日誌後再設定。");
+    return rpc("set_work_log_hidden_v1",{p_actor_user_id:user!.id,p_id:id,p_hidden:payload.hidden});
+  }
   if (operation === "delete_work_log_attachment") {
     requireOperation(user,operation,payload,["admin","operator"]);
     const id=uuid(payload.id),rowVersion=payload.row_version;
@@ -2475,11 +2492,11 @@ type AuditContext = { actor: string; actorId: string; requestId: string; sourceI
 async function privateReadRpc(name: string, args: Row, user: AppUser) {
  return rpc(`private_${name}`, {...args,p_private_actor:user.id});
 }
-type PrivateScope={canViewReceiptPrices?:boolean;actorId?:string;visibility_version?:number;configured?:boolean;direct?:boolean;filters?:Record<string,Record<string,string[]|boolean>>;blocked_ids?:string[];protected_user_ids?:string[];mutation_project_ids?:string[];restricted_logs?:Row[];requests?:Row[];configuration?:Row|null;configuration_users?:Row[];can_configure?:boolean;sharedResult?:boolean};
+type PrivateScope={canViewReceiptPrices?:boolean;actorId?:string;visibility_version?:number;configured?:boolean;direct?:boolean;filters?:Record<string,Record<string,string[]|boolean>>;blocked_ids?:string[];protected_user_ids?:string[];mutation_project_ids?:string[];hidden_ids?:string[];hidden_logs?:Row[];restricted_logs?:Row[];requests?:Row[];configuration?:Row|null;configuration_users?:Row[];can_configure?:boolean;sharedResult?:boolean};
 const privateContext=new AsyncLocalStorage<PrivateScope>();
 async function initializePrivateAccess(user:AppUser){
  const result=await rpc("erp_private_scope_v1",{p_user_id:user.id}) as PrivateScope;
- if(typeof result?.configured!=="boolean"||!result.filters||!Array.isArray(result.blocked_ids))throw new Error("私人資料權限檢查失敗，請聯絡管理員。");
+ if(typeof result?.configured!=="boolean"||!result.filters||!Array.isArray(result.blocked_ids)||!Array.isArray(result.hidden_ids))throw new Error("私人資料權限檢查失敗，請聯絡管理員。");
  Object.assign(privateContext.getStore()!,result,{actorId:user.id,canViewReceiptPrices:hasPermission(user,"purchase_prices")});
 }
 
@@ -2492,11 +2509,12 @@ async function privateOperation(operation:string,payload:Row,user:AppUser){
 }
 function privatePublicState(){
  const scope=privateContext.getStore();
- return scope?{visibility_version:scope.visibility_version,configured:scope.configured===true,direct:scope.direct===true,configuration:scope.configuration||null,configuration_users:scope.configuration_users||[],can_configure:scope.can_configure===true,restricted_logs:scope.restricted_logs||[],requests:scope.requests||[]}:null;
+ return scope?{visibility_version:scope.visibility_version,configured:scope.configured===true,direct:scope.direct===true,configuration:scope.configuration||null,configuration_users:scope.configuration_users||[],can_configure:scope.can_configure===true,restricted_logs:scope.restricted_logs||[],requests:scope.requests||[],hidden_logs:scope.hidden_logs||[]}:null;
 }
 function privateReadPath(path:string){
- const scope=privateContext.getStore();if(!scope?.configured||scope.direct)return path;
- const [table,query=""]=path.split("?"),filters=scope.filters?.[table];
+ // filters 已依帳號計算：私人資料（未設定或為查看人時為空），再加上管理員隱藏的日誌。
+ const scope=privateContext.getStore();if(!scope?.filters)return path;
+ const [table,query=""]=path.split("?"),filters=scope.filters[table];
  if(!filters)return path;
  if(filters._deny_all)return table+"?select=id&limit=0";
  const params=new URLSearchParams(query),predicates:string[]=[];
@@ -2522,12 +2540,25 @@ function privateContainsId(value:unknown,blocked:Set<string>):boolean{
  if(Array.isArray(value))return value.some(v=>privateContainsId(v,blocked));
  return !!value&&typeof value==="object"&&Object.values(value).some(v=>privateContainsId(v,blocked));
 }
+// 管理員隱藏的日誌（含維修紀錄與附件）：一般使用者不能直接指定。
+// 取貨單保留原本的日誌關聯；結清來源與維修品來源只是既有關聯，由資料庫判斷。
+const HIDDEN_LOG_REFERENCES=new Set(["source_log_id","source_event_id","source_maintenance_event_id"]);
+function containsHiddenLog(value:unknown,hidden:Set<string>,skipLogLink:boolean,key=""):boolean{
+ if(typeof value==="string")return !HIDDEN_LOG_REFERENCES.has(key)&&!(skipLogLink&&key==="work_log_id")&&hidden.has(value.trim().toLowerCase());
+ if(Array.isArray(value))return value.some(item=>containsHiddenLog(item,hidden,skipLogLink,key));
+ return !!value&&typeof value==="object"&&Object.entries(value).some(([name,item])=>containsHiddenLog(item,hidden,skipLogLink,name));
+}
+function assertHiddenLogs(payload:unknown,skipLogLink=false){
+ const hidden=privateContext.getStore()?.hidden_ids;
+ if(hidden?.length&&containsHiddenLog(payload,new Set(hidden),skipLogLink))throw new Error("此工作日誌已由管理員隱藏，沒有查看或修改的權限。");
+}
 function assertPrivatePayload(payload:unknown){
  const scope=privateContext.getStore();
  if(scope?.configured&&!scope.direct&&privateContainsId(payload,new Set(scope.blocked_ids)))throw new Error("沒有此私人資料的操作權限。");
 }
 async function assertPrivateMutation(operation:string,payload:Row){
  assertPrivatePayload(payload);
+ assertHiddenLogs(payload,operationPermission(operation,payload)?.module==="pickups");
  const scope=privateContext.getStore();if(!scope?.configured||scope.direct)return;
  // A password reset or identity change could otherwise impersonate an allowed viewer.
  if(["update_account","delete_account"].includes(operation)&&scope.protected_user_ids?.includes(String(payload.id)))throw new Error("沒有管理此私人資料授權帳號的權限。");
@@ -2547,7 +2578,25 @@ function receiptPriceResponse(body:unknown):unknown{
  if(!body||typeof body!=="object")return body;
  return Object.fromEntries(Object.entries(body as Row).filter(([key])=>!["unit_price","receipt_financials","receipt_tax_mode","receipt_tax_rate_basis_points","receipt_discount_amount","discount_amount","financials","tax_mode","tax_rate_basis_points"].includes(key)).map(([key,value])=>[key,receiptPriceResponse(value)]));
 }
+// 管理員隱藏的日誌、維修紀錄、附件與施工人員關聯不回傳給一般使用者。
+// 取貨單、計薪來源等只引用日誌編號的資料照常回傳；進度歷程中已遮蔽標題的項目（can_open=false）也保留。
+function hiddenLogResponse(body:unknown):unknown{
+ const scope=privateContext.getStore();
+ if(!scope?.hidden_ids?.length||scope.sharedResult)return body;
+ const hidden=new Set(scope.hidden_ids),has=(value:unknown)=>typeof value==="string"&&hidden.has(value);
+ function visit(value:unknown):unknown{
+  if(Array.isArray(value))return value.map(visit).filter(v=>v!==undefined);
+  if(!value||typeof value!=="object")return value;
+  const row=value as Row,masked=row.can_open===false||(row.log as Row|undefined)?.can_open===false;
+  if(!masked&&(has(row.id)||has(row.event_id)||row.user_id&&has(row.work_log_id)))return undefined;
+  return Object.fromEntries(Object.entries(row).map(([key,v])=>[key,key==="private_access"?v:visit(v)]));
+ }
+ return visit(body);
+}
 function privateResponse(body:unknown):unknown{
+ return privateDataResponse(hiddenLogResponse(body));
+}
+function privateDataResponse(body:unknown):unknown{
  const scope=privateContext.getStore();
  if(!scope?.configured||scope.direct||scope.sharedResult)return body;
  const blocked=new Set(scope.blocked_ids);
@@ -2577,7 +2626,7 @@ function redactAuditValue(value: unknown, depth=0): unknown {
   if(typeof value==="string")return value.replace(/Bearer\s+\S+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:password|token|secret|密碼)\s*[:=]\s*[^\s,;]+/gi,"[已遮蔽]");
   return value;
 }
-const AUDIT_ENTITIES:Record<string,string[]>={"customers":["customer_departments","customer_categories","customers","customer_contacts","customer_contract_services","contract_service_types"],"projects":["project_material_estimates","project","projects","project_workers","construction_plans","construction_plan_items","construction_plan_assignees","construction_details","maintenance_details","project_costs"],"assignments":["work_assignment","work_assignments","staff_reports","staff_report_items","staff_report_messages"],"worklogs":["site_work_logs","site_work_log_workers","site_assets","attachments","work_log_access_requests"],"repairs":["repair_items","repair_item","maintenance_events","maintenance_event_equipment","maintenance_event_workers","maintenance_event_result"],"phone":["phone_systems","phone_extensions","phone_terminal_points","phone_terminal_import_logs","phone_system_credentials","phone_terminal_versions"],"monitoring":["sites","site_devices","site_device_credentials","monitoring_device_imports","access_device_imports","site_spreadsheet_imports","site_spreadsheet_templates"],"inventory":["supplier_item_aliases","inventory_item","inventory_items","product_categories","stock_adjustment","stock_adjustments","suppliers","bulk_update_batches","bulk_update_batch_items","inventory_storage_locations","inventory_storage_location_categories","inventory_storage_assignments","inventory_storage_remnant_placements","inventory_storage_shelf_types","inventory_storage_floor_plans","inventory_storage_floor_blocks","inventory_item_photos"],"transactions":["stock_receipt","stock_receipts","stock_receipt_customers","stock_transaction_documents","pickup_record","pickup_records","supplier_return_documents","supplier_return_lines","supplier_return_customers","site_return_documents","site_return_lines","company_tools","company_vehicles","tool_checkout_documents","tool_checkout_borrowers","tool_checkout_lines"],"accounts":["app_user","app_users","session","app_roles","role_permissions","project_access","erp_private_access"],"accounting":["accounting_material_prices","accounting_worker_wages","supplier_payment_terms","accounting_payroll","accounting_payables"],"performance":["performance_access","performance_reviews","performance_periods","performance_templates","performance_shared_tasks"],"system":["system_operation","system_backup"]};
+const AUDIT_ENTITIES:Record<string,string[]>={"customers":["customer_departments","customer_categories","customers","customer_contacts","customer_contract_services","contract_service_types"],"projects":["project_material_estimates","project","projects","project_workers","construction_plans","construction_plan_items","construction_plan_assignees","construction_details","maintenance_details","project_costs"],"assignments":["work_assignment","work_assignments","staff_reports","staff_report_items","staff_report_messages"],"worklogs":["site_work_logs","hidden_work_logs","site_work_log_workers","site_assets","attachments","work_log_access_requests"],"repairs":["repair_items","repair_item","maintenance_events","maintenance_event_equipment","maintenance_event_workers","maintenance_event_result"],"phone":["phone_systems","phone_extensions","phone_terminal_points","phone_terminal_import_logs","phone_system_credentials","phone_terminal_versions"],"monitoring":["sites","site_devices","site_device_credentials","monitoring_device_imports","access_device_imports","site_spreadsheet_imports","site_spreadsheet_templates"],"inventory":["supplier_item_aliases","inventory_item","inventory_items","product_categories","stock_adjustment","stock_adjustments","suppliers","bulk_update_batches","bulk_update_batch_items","inventory_storage_locations","inventory_storage_location_categories","inventory_storage_assignments","inventory_storage_remnant_placements","inventory_storage_shelf_types","inventory_storage_floor_plans","inventory_storage_floor_blocks","inventory_item_photos"],"transactions":["stock_receipt","stock_receipts","stock_receipt_customers","stock_transaction_documents","pickup_record","pickup_records","supplier_return_documents","supplier_return_lines","supplier_return_customers","site_return_documents","site_return_lines","company_tools","company_vehicles","tool_checkout_documents","tool_checkout_borrowers","tool_checkout_lines"],"accounts":["app_user","app_users","session","app_roles","role_permissions","project_access","erp_private_access"],"accounting":["accounting_material_prices","accounting_worker_wages","supplier_payment_terms","accounting_payroll","accounting_payables"],"performance":["performance_access","performance_reviews","performance_periods","performance_templates","performance_shared_tasks"],"system":["system_operation","system_backup"]};
 // Metadata only: never persist submitted passwords, salary values or request bodies.
 function auditOperation(operation:string,payload:Row){
  const needed=operationPermission(operation,payload),module=needed?.module||"";
@@ -2862,7 +2911,7 @@ async function handleRequest(request: Request) {
       if(params.get("scope")==="item_photos")return json({item_photos:await readItemPhotos(params,user.id),current_user:publicUser(user)});
       if(params.get("scope")==="item_aliases")return json(await rpc("item_aliases_read_v1",{p_actor:user.id,p_filters:{q:params.get("q")||"",supplier_id:params.get("supplier_id")||"",status:params.get("status")||"",history_id:params.get("history_id")||null,export:params.get("export")==="1"}}));
       if(params.get("scope")==="system_backup_authorization")return json({current_user:publicUser(user),authorized:true,action:params.get("action"),capabilities:{view:hasPermission(user,"system_backups","VIEW"),create:hasPermission(user,"system_backups","CREATE"),restore:hasPermission(user,"system_backups","UPDATE")}});
-      if(params.get("entity")!=="shared_work_log")params.forEach(value=>assertPrivatePayload(value));
+      if(params.get("entity")!=="shared_work_log")params.forEach((value,key)=>{assertPrivatePayload(value);assertHiddenLogs({[key]:value});});
       if(params.get("entity")==="shared_work_log"){requirePermission(user,"worklogs");const result=await rpc("read_shared_work_log_v1",{p_actor_user_id:user.id,p_work_log_id:uuid(params.get("id"))});privateContext.getStore()!.sharedResult=true;return json({record:result,current_user:publicUser(user)});}
       const entity = text(params.get("entity"));
       if(entity === "phone_security_audit")return json(await phoneSecurityAudit(params,user));

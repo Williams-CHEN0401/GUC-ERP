@@ -1,4 +1,4 @@
--- 工作日誌附件檢視／刪除的資料庫驗證：上傳者、管理員、其他人、停用、權限、版本衝突、工程圖與案場圖面隔離、私人資料、日誌改歸、同名覆蓋、稽核與 ACL。
+-- 工作日誌附件檢視／刪除的資料庫驗證：看得到日誌的人都能檢視、只有上傳者與管理員能刪除、停用、權限、版本衝突、工程圖與案場圖面隔離、私人資料、日誌改歸、同名覆蓋、稽核與 ACL。
 -- 由 verify-work-log-attachment-review-db.mjs 在隔離測試庫同一交易執行，結束一律 ROLLBACK；驗證用角色、帳號、日誌與附件都不會留下。
 create function pg_temp.expect_error(p_sql text, p_pattern text) returns void language plpgsql as $$
 begin
@@ -43,12 +43,12 @@ begin
  perform pg_temp.check(v_log.id is not null,'需要一筆可用的一般日誌');
  a1:=pg_temp.asset(v_log.id,'甲.jpg','zz-file-uploader');a2:=pg_temp.asset(v_log.id,'乙.jpg','zz-file-other');a3:=pg_temp.asset(v_log.id,'丙.jpg','zz-file-reader');
 
- -- 1. 檢視：上傳者與管理員可以，回傳 NAS 路徑與雜湊值；其他人、無權限、停用與不存在的檔案都被拒。
+ -- 1. 檢視：看得到日誌的人都可以，回傳 NAS 路徑與雜湊值；沒有日誌權限、停用與不存在的檔案都被拒。
  res:=public.work_log_attachment_file_v1(u,a1);
  perform pg_temp.check(res->>'id'=a1::text and res->>'work_log_id'=v_log.id::text and res->>'nas_path' like '/GUC-ERP/%甲.jpg' and res->>'sha256'=repeat('a',64) and (res->>'file_size')::int=1234 and res->>'storage_provider'='nas','上傳者檢視');
  perform pg_temp.check(public.work_log_attachment_file_v1(a,a1)->>'id'=a1::text and public.work_log_attachment_file_v1(a,a2)->>'id'=a2::text,'管理員檢視');
  perform pg_temp.check(public.work_log_attachment_file_v1(r,a3)->>'id'=a3::text,'沒有設備權限的上傳者仍可檢視自己的附件');
- perform pg_temp.expect_error(format('select public.work_log_attachment_file_v1(%L,%L)',o,a1),'只有上傳者或管理員');
+ perform pg_temp.check(public.work_log_attachment_file_v1(o,a1)->>'id'=a1::text and public.work_log_attachment_file_v1(r,a2)->>'id'=a2::text,'不是上傳者也可以檢視');
  perform pg_temp.expect_error(format('select public.work_log_attachment_file_v1(%L,%L)',n,a1),'權限');
  perform pg_temp.expect_error(format('select public.work_log_attachment_file_v1(%L,%L)',x,a1),'沒有資料存取權限');
  perform pg_temp.expect_error(format('select public.work_log_attachment_file_v1(%L,%L)',u,gen_random_uuid()),'^找不到');

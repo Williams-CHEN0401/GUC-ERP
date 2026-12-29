@@ -16,7 +16,9 @@ test('large private exclusions use bounded table RPC with trusted actor and pres
  assert.equal(result.init.method,'POST');assert.equal(result.init.headers.Range,'60-89');
  assert.deepEqual(JSON.parse(result.init.body),{p_private_actor:actorId});assert.ok(result.path.length<6000);
  assert.equal(context.privateReadRequest(path,{method:'PATCH',body:'{}'}).path,path);
- scope.direct=true;assert.equal(context.privateReadRequest(path).path,path);
+ // 可直接查看私人資料的人仍要套用隱藏日誌的排除條件；沒有任何排除條件時才沿用原查詢。
+ scope.direct=true;assert.equal(context.privateReadRequest(path).path,'rpc/private_select_audit_logs_v1?'+path.split('?')[1]);
+ const filters=scope.filters;scope.filters={};assert.equal(context.privateReadRequest(path).path,path);scope.filters=filters;
  scope.direct=false;scope.actorId='invalid';assert.throws(()=>context.privateReadRequest(path),/範圍/);
 });
 test('appointments use Taiwan day, exact reminder boundary and only open statuses',()=>{
@@ -42,12 +44,14 @@ test('private cache drops stale responses and clears cross-page records when ACL
  assert.equal(state.customers.length,0);assert.equal(state.siteData.logs.length,0);assert.equal(context.loadedScopes.size,0);
 });
 test('custom role controls pages, worklog actions and readonly appointment form',()=>{
- const context=vm.createContext({state:{currentUser:{role:'qa_role',permissions:[{module:'worklogs',can_view:true,can_create:true},{module:'appointments',can_view:true}]}},document:{addEventListener(){}},byId:()=>null});
+ const context=vm.createContext({state:{currentUser:{role:'qa_role',permissions:[{module:'worklogs',can_view:true,can_create:true},{module:'appointments',can_view:true}]}},document:{addEventListener(){}},byId:()=>null,canAdmin:()=>false,files:[],workLogAttachments:()=>context.files});
  vm.runInContext(read('permissions-ui.js'),context);
- assert.equal(context.canPage('worklogs'),true);assert.equal(context.canPage('transactions'),false);
+ assert.equal(context.canPage('worklogs'),true);assert.equal(context.canPage('worklogfiles'),true);assert.equal(context.canPage('transactions'),false);
  assert.equal(context.canModule('appointments','UPDATE'),false);
  const source=read('app.js');vm.runInContext(source.slice(source.indexOf('function workLogActionMenu'),source.indexOf('function renderWorkLogs')),context);
  assert.equal(context.workLogActionMenu({id:'log'}),'—');
+ // 沒有上傳權限的人只能瀏覽既有附件；隱藏日誌只有管理員有按鈕。
+ context.files=[{},{}];assert.match(context.workLogActionMenu({id:'log'}),/data-work-log-files="log">瀏覽附件（2）/);assert.doesNotMatch(context.workLogActionMenu({id:'log'}),/data-work-log-hide|data-work-log-attachment/);context.files=[];
  context.state.currentUser.permissions.push({module:'pickups',can_view:true,can_create:true});
  assert.match(context.workLogActionMenu({id:'log'}),/data-work-log-pickup/);
  assert.doesNotMatch(context.workLogActionMenu({id:'log'}),/data-work-log-attachment|data-delete-work-log/);

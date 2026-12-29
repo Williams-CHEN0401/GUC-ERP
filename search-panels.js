@@ -6,7 +6,7 @@
     repairStatusFilter: "維修狀態", categoryFilter: "貨品種類", productCategoryStatus: "種類狀態",
     customerCategoryFilter: "客戶分類", worklogCustomerCategoryFilter: "客戶分類",
     worklogCustomerFilter: "客戶", worklogDepartmentFilter: "科室",
-    worklogProjectFilter: "工作內容", worklogTypeFilter: "工作類型"
+    worklogProjectFilter: "工作內容", worklogTypeFilter: "工作類型", worklogHiddenFilter: "隱藏狀態"
   };
   function defaultValue(control) {
     if (control.tagName === "SELECT") {

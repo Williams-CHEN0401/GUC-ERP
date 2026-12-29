@@ -181,6 +181,15 @@ html{font-size:17px;line-height:1.55}.brand strong{font-size:18px}.brand small,.
 .work-log-attachment-actions{display:flex;flex:0 0 auto;gap:8px}
 .work-log-attachments .work-log-attachment-delete{color:#b13b42}
 .work-log-attachment-buttons{margin-top:14px}
+.work-log-attachment-picker{display:grid;gap:6px;margin:0 0 12px;font-size:14px}
+.work-log-attachment-picker[hidden]{display:none}
+.work-log-attachment-picker select{width:100%}
+.worklog-hidden-badge{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:4px;background:#fbeff0;color:#97313a;font-size:12px;font-weight:600;white-space:nowrap}
+.worklog-file-table{min-width:980px}
+.worklog-file-table td:is(:nth-child(1),:nth-child(5),:nth-child(7)),.worklog-file-table td.actions{white-space:nowrap}
+.worklog-file-table td:nth-child(5) strong{display:block}
+.table-card:has(.worklog-action-menu[open]){padding-bottom:var(--worklog-menu-space,0)}
+.worklog-file-table tbody tr{cursor:pointer}
 @media(max-width:640px){.work-log-attachments li{align-items:stretch;flex-direction:column}.work-log-attachment-actions>button{flex:1 1 0}}
 /* Only the assignment completion prompt; no changes to existing form layouts. */
 .assignment-completion-dialog{box-sizing:border-box;width:min(460px,calc(100vw - 32px));max-height:calc(100dvh - 32px);margin:auto;padding:24px;border:1px solid var(--line);border-radius:16px;overflow:auto;color:var(--text);background:#fff;box-shadow:0 20px 60px #0003;overflow-wrap:anywhere}

@@ -132,7 +132,7 @@ test('front end: 工作管理 tab, dashboard entry, assignment reply button, per
  assert.match(tabs,/data-page="staffreports" href="\/\?page=staffreports" aria-controls="staffreports">員工回報<span class="staff-report-tab-badge" data-staff-report-badge hidden><\/span>/);
  for(const marker of ['id="staffreports" data-page="staffreports"','id="staffReportDialog"','id="staffReportDetailDialog"','id="staffReportDashboard"','href="/staff-reports.css"','src="/staff-reports.js"'])assert.ok(html.includes(marker),marker);
  assert.doesNotMatch(html.slice(html.indexOf('id="staffreports"'),html.indexOf('id="materials"')),/style="/);
- assert.match(app,/staffreports:"session"/);assert.match(app,/WORK_MANAGEMENT_PAGES = \["worklogs", "projects", "materials", "staffreports"\]/);
+ assert.match(app,/staffreports:"session"/);assert.match(app,/WORK_MANAGEMENT_PAGES = \["worklogs", "worklogfiles", "projects", "materials", "staffreports"\]/);
  assert.match(app,/renderStaffReportDashboard\(data\.staff_reports\)/);
  assert.match(permissionsUi,/staffreports:\['staff_reports'\]/);assert.match(permissionsUi,/'worklogs','staff_reports',/);
  assert.match(frontend,/scope:'staff_reports'/);

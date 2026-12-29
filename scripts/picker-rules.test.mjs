@@ -60,7 +60,7 @@ test('每個客戶挑選或篩選畫面都有客戶分類與科室',()=>{
  // 清單篩選與報表篩選：以客戶欄位所在的容器為單位檢查。
  const blocks=[...html.matchAll(/<(?:div class="filterbar|article class="gr-filter-fields|dialog )[\s\S]*?<\/(?:div|article|dialog)>/g)].map(m=>m[0]);
  const withCustomer=blocks.filter(block=>/<select (?:id="\w*Customer(?:Filter)?"|name="customer(?:Id)?")/.test(block));
- assert.equal(withCustomer.length,12,'客戶挑選畫面數量有變動，請確認新畫面也有客戶分類與科室');
+ assert.equal(withCustomer.length,13,'客戶挑選畫面數量有變動，請確認新畫面也有客戶分類與科室');
  for(const block of withCustomer){
   const id=block.match(/<select (?:id|name)="(\w*[cC]ustomer\w*)"/)[1];
   assert.match(block,/<select (?:id="\w*Category(?:Filter)?"|name="category")/,`${id} 缺少客戶分類`);
