@@ -180,3 +180,14 @@ test('migration keeps one attachment index, guards site drawings and grants only
   assert.match(sql, /to service_role;/);
   assert.match(sql, /when v_service\.code='surveillance' then 'monitoring' else 'equipment'/);
 });
+
+test('phone contracts share the same drawing flow under the phone permission', () => {
+  const sql = readFileSync(new URL('../supabase/migrations/20261229130000_site_phone_drawings.sql', import.meta.url), 'utf8');
+  assert.match(sql, /'public\.site_drawing_access_v1\(uuid,uuid,uuid\)'::regprocedure/);
+  assert.match(sql, /case v_service\.code when 'surveillance' then 'monitoring' when 'phone_system' then 'phone' else 'equipment' end/);
+  assert.match(sql, /baseline changed; review before replacing/, '找不到原本內容時必須中止');
+  assert.doesNotMatch(sql, /\b(?:insert into|update public|delete from|grant|alter table|create table)\b/i, '只調整共用權限函式，不變更資料或授權');
+  // 批次作業只接受 equipment，電話系統仍使用自己的批次流程。
+  const batch = readFileSync(new URL('../supabase/migrations/20261224180000_site_device_location.sql', import.meta.url), 'utf8');
+  assert.match(batch, /if v_access->>'module'<>'equipment' then raise exception/);
+});
