@@ -30,21 +30,43 @@ function collectConstructionWarning(form){
  return {warning_work_days:Number(days),warning_min_progress:Number(minimum)};
 }
 let planningGeneration=0;
-function planningControls(){return tableState.planning ||= {page:1,perPage:10,direction:'asc',search:''};}
+function planningControls(){return tableState.planning ||= {page:1,perPage:10,search:''};}
+// 施工規劃列表的排序：預設依工作內容的建立日期（台北時區的日期）與工作內容編號，新的在前；同值時一律再依編號排列。
+const PLANNING_SORT_DEFAULT='created:desc';
+function planningSort(){
+ const [key,direction]=String(document.querySelector('#planningSort')?.value||PLANNING_SORT_DEFAULT).split(':');
+ return {key,sign:direction==='desc'?-1:1};
+}
+function sortPlanningPlans(plans,{key,sign}){
+ const compare=key==='created'?(a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')):(a,b)=>a.construction_date.localeCompare(b.construction_date);
+ const direction=['created','construction'].includes(key)?sign:1;
+ return [...plans].sort((a,b)=>(compare(a,b)||a.id.localeCompare(b.id))*direction);
+}
+function sortPlanningProjects(rows,plans,{key,sign}){
+ const byCode=(a,b)=>String(a.code||'').localeCompare(String(b.code||''),'zh-Hant',{numeric:true});
+ const values=new Map(),valueOf={
+  created:project=>taipeiDate(project.createdAt),
+  construction:project=>plans.find(plan=>plan.project_id===project.id)?.construction_date||'',
+  name:project=>project.name,customer:project=>project.customer,status:project=>project.statusText,
+ }[key];
+ if(valueOf)for(const row of rows)values.set(row.id,String(valueOf(row)||''));
+ return [...rows].sort((a,b)=>{
+  const left=values.get(a.id)||'',right=values.get(b.id)||'';
+  // 沒有資料的（例如還沒有施工規劃的工作內容，沒有施工日期）不論方向都排在最後。
+  if(!left!==!right)return left?-1:1;
+  return (left.localeCompare(right,'zh-Hant',{numeric:true})||byCode(a,b))*sign;
+ });
+}
 function renderPlanningProjects(){
  syncCustomerFilterGroup('planningFilter');
  refreshFilterOptions('#planningFilterType',PROJECT_WORK_TYPES.filter(([code])=>['construction','repair'].includes(code)),'所有類型');
  const control=planningControls(),plans=state.constructionPlans||[];
- const direction=document.querySelector('#planningDateOrder')?.value||'asc';
- const orderedPlans=[...plans].sort((a,b)=>(a.construction_date.localeCompare(b.construction_date)||a.id.localeCompare(b.id))*(direction==='desc'?-1:1));
- const firstDate=project=>orderedPlans.find(plan=>plan.project_id===project.id)?.construction_date;
- const rows=state.projects.filter(p=>['construction','repair'].includes(p.rawType)).map(p=>({...p,customer:byId(state.customers,p.customerId)?.name||'',statusText:workLogStatusText(p.status).replace('已完成','已結案')})).filter(p=>projectFilterMatches(p,'planningFilter')&&matches([p.code,p.name,p.customer,p.type,p.status,p.statusText,p.owner],control.search)).sort((a,b)=>{
-  const left=firstDate(a),right=firstDate(b);
-  if(!left||!right)return left?-1:right?1:a.code.localeCompare(b.code);
-  return left.localeCompare(right)*(direction==='desc'?-1:1)||a.code.localeCompare(b.code);
- });
+ const order=planningSort(),orderedPlans=sortPlanningPlans(plans,order);
+ const rows=sortPlanningProjects(state.projects.filter(p=>['construction','repair'].includes(p.rawType)).map(p=>({...p,customer:byId(state.customers,p.customerId)?.name||'',statusText:workLogStatusText(p.status).replace('已完成','已結案')})).filter(p=>projectFilterMatches(p,'planningFilter')&&matches([p.code,p.name,p.customer,p.type,p.status,p.statusText,p.owner],control.search)),orderedPlans,order);
+ const hint=document.querySelector('#planningSortHint'),option=document.querySelector('#planningSort')?.selectedOptions?.[0];
+ if(hint)hint.textContent=`目前依「${option?.textContent||'建立日期、編號（新到舊）'}」排列；可在「搜尋／篩選」的「排序依據」更改。`;
  const page=tablePage('planning',rows);
- document.querySelector('#constructionPlanningList').innerHTML=page.rows.map(project=>`<article class="panel"><h3>${esc(project.code)}｜${esc(project.name)}</h3><p>${esc(project.customer)} · ${esc(project.type)} · ${esc(project.owner||'未指派')}</p>${constructionPlanButton(project)}${projectDrawingsButton(project.id,orderedPlans)}${projectRosterButton(project.id,orderedPlans)}${orderedPlans.filter(p=>p.project_id===project.id).map(constructionPlanningCard).join('')||constructionPlanEntry(project)}</article>`).join('')||'<p class="dashboard-empty">沒有符合篩選的施工規劃。</p>';
+ document.querySelector('#constructionPlanningList').innerHTML=page.rows.map(project=>`<article class="panel"><h3>${esc(project.code)}｜${esc(project.name)}</h3><p>${esc(project.customer)} · ${esc(project.type)} · ${esc(project.owner||'未指派')}${project.createdAt?` · 建立日期 ${esc(taipeiDate(project.createdAt))}`:''}</p>${constructionPlanButton(project)}${projectDrawingsButton(project.id,orderedPlans)}${projectRosterButton(project.id,orderedPlans)}${orderedPlans.filter(p=>p.project_id===project.id).map(constructionPlanningCard).join('')||constructionPlanEntry(project)}</article>`).join('')||'<p class="dashboard-empty">沒有符合篩選的施工規劃。</p>';
  renderPagination('planning','planningPagination',page.total);
 }
 function constructionPlanningCard(plan){
@@ -59,7 +81,7 @@ async function refreshConstructionPane(){
  catch(error){if(generation===planningGeneration)host.innerHTML=`<p role="alert">${esc(error.message)}</p>`;}
 }
 document.addEventListener('input',event=>{if(event.target.id==='planningSearch'){const control=planningControls();control.search=event.target.value;control.page=1;renderPlanningProjects();}});
-document.addEventListener('change',event=>{if(event.target.id.startsWith('planningFilter')||event.target.id==='planningDateOrder'){planningControls().page=1;renderPlanningProjects();}});
+document.addEventListener('change',event=>{if(event.target.id.startsWith('planningFilter')||event.target.id==='planningSort'){planningControls().page=1;renderPlanningProjects();}});
 function renderConstructionDashboard(){
  let host=document.querySelector('#constructionProgressDashboard');if(!host){host=document.createElement('article');host.id='constructionProgressDashboard';host.className='panel';document.querySelector('#dashboard')?.append(host);}
  const expanded=new Set([...host.querySelectorAll('[data-dashboard-plan][open]')].map(row=>row.dataset.dashboardPlan));
