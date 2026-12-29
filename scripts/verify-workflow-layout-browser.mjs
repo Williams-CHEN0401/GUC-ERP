@@ -24,7 +24,7 @@ try{
  const filter=async(selector,value)=>{if(!await page.locator(selector).isVisible())await page.locator('#constructionPlanningPane .search-panel-trigger').click();await page.locator(selector).selectOption(value);};
  assert.deepEqual(await page.locator('#planningFilterType option').evaluateAll(es=>es.map(e=>e.value)),['','construction','repair']);
  const titles=()=>page.locator('[data-planning-plan]>summary>span').allTextContents();
- assert.match((await titles())[0],/前期配線/);await filter('#planningDateOrder','desc');assert.match((await titles())[0],/後期設備安裝/);
+ await filter('#planningSort','construction:asc');assert.match((await titles())[0],/前期配線/);await filter('#planningSort','construction:desc');assert.match((await titles())[0],/後期設備安裝/);
  await page.locator('#constructionPlanningPane .search-panel-dismiss').click();
  assert.equal(await page.locator('[data-planning-plan][open]').count(),0);await page.locator('[data-planning-plan]>summary').first().click();assert.equal(await page.locator('[data-planning-plan][open]').count(),1);
  await filter('#planningFilterType','repair');assert.equal(await page.locator('[data-planning-plan]').count(),0);assert.match(await page.locator('#constructionPlanningList').innerText(),/攝影機、電話查修/);

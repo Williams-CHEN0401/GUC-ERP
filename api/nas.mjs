@@ -431,16 +431,19 @@ export function drawingMimeType(name) {
   return ({ pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", heic: "image/heic", heif: "image/heif" })[extension] || "application/octet-stream";
 }
 
-export function validateDrawingBytes(name, bytes) {
-  const ext = String(name || "").split(".").pop().toLowerCase(), header = bytes.subarray(0, 4096), ascii = header.toString("latin1");
-  const valid = ext === "pdf" ? ascii.startsWith("%PDF-")
+function matchesFileContent(ext, bytes) {
+  const header = bytes.subarray(0, 4096), ascii = header.toString("latin1");
+  return ext === "pdf" ? ascii.startsWith("%PDF-")
     : ext === "png" ? header.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
     : ["jpg", "jpeg"].includes(ext) ? header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff
     : ext === "webp" ? ascii.startsWith("RIFF") && ascii.slice(8, 12) === "WEBP"
     : ["heic", "heif"].includes(ext) ? ascii.slice(4, 8) === "ftyp" && /heic|heix|hevc|hevx|mif1|msf1/.test(ascii.slice(8, 40))
     : ext === "dwg" ? /^AC10\d{2}/.test(ascii)
     : ext === "dxf" ? ascii.startsWith("AutoCAD Binary DXF\r\n\x1a\0") || /^\s*0\s*\r?\n\s*SECTION\s*\r?\n/i.test(ascii.replace(/^\xef\xbb\xbf/, "")) : false;
-  if (!valid) throw new HttpError(415, "工程圖內容與副檔名不符，請確認原始檔案格式。", "DRAWING_CONTENT_INVALID");
+}
+
+export function validateDrawingBytes(name, bytes) {
+  if (!matchesFileContent(String(name || "").split(".").pop().toLowerCase(), bytes)) throw new HttpError(415, "工程圖內容與副檔名不符，請確認原始檔案格式。", "DRAWING_CONTENT_INVALID");
 }
 
 async function uploadFile(config, targetFolder, file, conflictAction = "new", request = davRequest, drawing = false) {
@@ -598,37 +601,74 @@ async function readDrawing(request, config, authorization, site = false) {
   return sendDrawingFile(url, config, asset, pathname, name, MAX_FILE_BYTES, validNewPath ? DRAWING_ROOT : "/GUC-ERP");
 }
 
-// 由 NAS 讀出圖檔，核對大小、雜湊值與檔案內容後回傳（施工規劃工程圖與案場圖面共用）。
-async function sendDrawingFile(url, config, asset, pathname, name, maxBytes, root) {
+// 由 NAS 讀出原檔並核對大小與雜湊值（工程圖、案場圖面與工作日誌附件共用）。
+async function readNasOriginal(config, asset, pathname, maxBytes, root, label = "工程圖") {
   const remote = await davRequest(config, "GET", pathname);
-  if (remote.status === 404) throw new HttpError(404, "NAS 上找不到這份工程圖。", "DRAWING_FILE_MISSING");
-  if (!remote.ok) throw statusError(remote.status, "工程圖讀取", root);
+  if (remote.status === 404) throw new HttpError(404, `NAS 上找不到這份${label}。`, "DRAWING_FILE_MISSING");
+  if (!remote.ok) throw statusError(remote.status, `${label}讀取`, root);
   const reader = remote.body?.getReader(), parts = [];
   let size = 0;
-  if (Number(remote.headers.get("content-length")) > maxBytes) { await remote.body?.cancel(); throw new HttpError(413, "工程圖超過可下載的大小。", "FILE_SIZE_EXCEEDED"); }
+  if (Number(remote.headers.get("content-length")) > maxBytes) { await remote.body?.cancel(); throw new HttpError(413, `${label}超過可下載的大小。`, "FILE_SIZE_EXCEEDED"); }
   if (reader) {
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; reader.cancel().catch(() => {}); }, REQUEST_TIMEOUT_MS);
     try {
       while (true) {
         const { done, value } = await reader.read();
-        if (timedOut) throw new HttpError(504, "NAS 工程圖讀取逾時，請稍後再試。", "NAS_TIMEOUT");
+        if (timedOut) throw new HttpError(504, `NAS ${label}讀取逾時，請稍後再試。`, "NAS_TIMEOUT");
         if (done) break;
         size += value.length;
-        if (size > maxBytes) { await reader.cancel(); throw new HttpError(413, "工程圖超過可下載的大小。", "FILE_SIZE_EXCEEDED"); }
+        if (size > maxBytes) { await reader.cancel(); throw new HttpError(413, `${label}超過可下載的大小。`, "FILE_SIZE_EXCEEDED"); }
         parts.push(Buffer.from(value));
       }
     } finally { clearTimeout(timer); reader.releaseLock(); }
   }
   const bytes = Buffer.concat(parts);
-  if (!size || (Number.isFinite(Number(asset.file_size)) && size !== Number(asset.file_size)) || (asset.sha256 && createHash("sha256").update(bytes).digest("hex") !== asset.sha256)) throw new HttpError(409, "NAS 原檔與工程圖紀錄不符，請聯絡管理員確認。", "DRAWING_INTEGRITY_MISMATCH");
+  if (!size || (Number.isFinite(Number(asset.file_size)) && size !== Number(asset.file_size)) || (asset.sha256 && createHash("sha256").update(bytes).digest("hex") !== asset.sha256)) throw new HttpError(409, `NAS 原檔與${label}紀錄不符，請聯絡管理員確認。`, "DRAWING_INTEGRITY_MISMATCH");
+  return bytes;
+}
+
+async function sendDrawingFile(url, config, asset, pathname, name, maxBytes, root) {
+  const bytes = await readNasOriginal(config, asset, pathname, maxBytes, root);
   validateDrawingBytes(name, bytes);
-  const mime = drawingMimeType(name), inline = url.searchParams.get("download") !== "1" && ["application/pdf", "image/png", "image/jpeg", "image/webp"].includes(mime);
-  const filename = encodeURIComponent(drawingFileName(asset.original_name || name)).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  return originalFileResponse(url, bytes, drawingMimeType(name), drawingFileName(asset.original_name || name), "drawing");
+}
+
+// 只有 PDF 與瀏覽器能安全顯示的圖片會以 inline 回傳，其他格式一律下載；回應不快取，也不允許在本站執行內容。
+function originalFileResponse(url, bytes, mime, downloadName, fallbackName) {
+  const inline = url.searchParams.get("download") !== "1" && ["application/pdf", "image/png", "image/jpeg", "image/webp"].includes(mime);
+  const filename = encodeURIComponent(downloadName).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   return new Response(bytes, { headers: {
-    "Content-Type": mime, "Content-Length": String(size), "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="drawing"; filename*=UTF-8''${filename}`,
+    "Content-Type": mime, "Content-Length": String(bytes.length), "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${fallbackName}"; filename*=UTF-8''${filename}`,
     "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'", "Referrer-Policy": "no-referrer"
   } });
+}
+
+// 工作日誌附件：上傳者與管理員檢視或下載原檔。權限與 NAS 路徑由閘道（資料庫）決定，這裡再核對路徑、大小與雜湊值。
+// 附件上傳時只檢查副檔名，因此格式依實際內容判斷；認不出來的（例如 Word、Excel）一律以下載方式提供。
+export function attachmentMimeType(bytes) {
+  const ext = ["pdf", "png", "jpg", "webp", "heic"].find(type => matchesFileContent(type, bytes));
+  return ext ? drawingMimeType(`file.${ext}`) : "application/octet-stream";
+}
+
+export function validAttachmentPath(pathname, root = "/GUC-ERP") {
+  const value = String(pathname || "");
+  if (!value.startsWith(`${root}/`) || /[\\\u0000-\u001f\u007f]/.test(value)) return false;
+  const segments = value.slice(root.length + 1).split("/");
+  return segments.length >= 2 && segments.every(part => part && part !== "." && part !== "..") && supportedFile({ name: segments.at(-1) });
+}
+
+async function readWorkLogAttachment(request, config, authorization) {
+  const url = new URL(request.url), requestedId = firstText(url.searchParams.get("asset_id"));
+  if (!UUID_PATTERN.test(requestedId)) throw new HttpError(400, "請選擇已上傳的附件。", "ATTACHMENT_ASSET_REQUIRED");
+  const response = await gatewayRequest(`?${new URLSearchParams({ scope: "work_log_attachment_file", asset_id: requestedId })}`, authorization, "ERP 附件服務");
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new HttpError([400, 401, 403, 404, 409].includes(response.status) ? response.status : 502, data.error || "無法讀取附件。", "ATTACHMENT_ACCESS_DENIED");
+  const asset = data.asset;
+  if (!asset || asset.id !== requestedId || !UUID_PATTERN.test(String(asset.work_log_id || "")) || asset.storage_provider !== "nas") throw new HttpError(404, "找不到附件。", "ATTACHMENT_NOT_FOUND");
+  if (!validAttachmentPath(asset.nas_path, config.root)) throw new HttpError(409, "附件儲存路徑不正確，請聯絡管理員。", "ATTACHMENT_PATH_INVALID");
+  const bytes = await readNasOriginal(config, asset, asset.nas_path, MAX_FILE_BYTES, config.root, "附件");
+  return originalFileResponse(url, bytes, attachmentMimeType(bytes), safePart(asset.original_name || asset.nas_path.split("/").pop(), "attachment"), "attachment");
 }
 
 // ── 案場圖面：案場承攬系統上傳的歷史工程圖、昇位圖與系統拓樸 ─────────────────────────────
@@ -780,14 +820,16 @@ export default {
       const form = request.method === "POST" ? await request.formData() : null;
       const formMs = elapsedMs(formStartedAt);
       const constructionPlanId = firstText(form?.get("construction_plan_id"));
-      const drawingRead = readMode === "drawing" || siteDrawingRead;
+      const drawingRead = readMode === "drawing" || siteDrawingRead, attachmentRead = readMode === "work_log_attachment";
       // Drawings use the persisted plan ACL below; ordinary attachments retain their existing gate.
       // 案場承攬系統讀取已同步的工程圖：權限由閘道依同步紀錄與案場承攬權限判斷。
-      if (!constructionPlanId && !drawingRead) requireLegacyAttachmentPermission(user);
+      // 工作日誌附件的檢視權限（上傳者或管理員）由閘道與資料庫判斷。
+      if (!constructionPlanId && !drawingRead && !attachmentRead) requireLegacyAttachmentPermission(user);
       const config = nasConfig(Boolean(constructionPlanId) || drawingRead);
 
       if (request.method === "GET") {
         if (drawingRead) return await readDrawing(request, config, authorization, siteDrawingRead);
+        if (attachmentRead) return await readWorkLogAttachment(request, config, authorization);
         const rootStartedAt = Date.now();
         await requireRoot(config);
         const timing = { auth_ms: authMs, root_ms: elapsedMs(rootStartedAt), total_ms: elapsedMs(requestStartedAt) };

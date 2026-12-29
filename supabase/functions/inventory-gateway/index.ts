@@ -361,7 +361,7 @@ const OPERATION_MODULES:Record<string,string[]>={
  history:["save_equipment_history","void_maintenance_event"],
  worklogs:["upsert_customer_project_work_log","delete_standalone_work_log","create_site_work_log"],
  staff_reports:["create_staff_report","read_staff_report","comment_staff_report","set_staff_report_status","link_staff_report_assignment"],
- equipment:["import_access_devices","create_site","update_site","delete_site","upsert_contract_site_entry","delete_contract_site_entry","batch_update_site_devices","batch_delete_site_devices","upsert_project_site_entry","delete_project_site_entry","delete_site_entry","create_site_floor","create_site_route","create_site_device","create_site_note","create_site_asset","create_site_attachment_batch","create_contract_site_attachment_batch"],
+ equipment:["import_access_devices","create_site","update_site","delete_site","upsert_contract_site_entry","delete_contract_site_entry","batch_update_site_devices","batch_delete_site_devices","upsert_project_site_entry","delete_project_site_entry","delete_site_entry","create_site_floor","create_site_route","create_site_device","create_site_note","create_site_asset","create_site_attachment_batch","create_contract_site_attachment_batch","delete_work_log_attachment"],
  backup:["restore_database_backup"]
 };
 function operationPermission(operation:string,payload:Row):{module:string;action:PermissionAction}|null {
@@ -379,6 +379,8 @@ function operationPermission(operation:string,payload:Row):{module:string;action
   // 員工回報：開啟與留言只需查看權限（回報人另需新增權限、處理人員需修改權限，由 SQL 依回報人判斷）。
   if(operation==="read_staff_report"||operation==="comment_staff_report")action="VIEW";
   if(operation==="link_staff_report_assignment")action="UPDATE";
+  // 刪除工作日誌附件：沿用上傳附件的權限（設備新增），由 SQL 限定只能刪除自己上傳的檔案（管理員不限）。
+  if(operation==="delete_work_log_attachment")action="CREATE";
  return {module,action};
 }
 // 員工回報：權限沿用 role_permissions 的 staff_reports 模組；SQL 端再次檢查權限、回報人、版本與內容。
@@ -744,6 +746,8 @@ function authorizeRead(user:AppUser,params:URLSearchParams,siteRequest:boolean) 
  if(scope==="site_returns"){if(params.has("entity"))throw Error("案場餘料入庫不支援其他資料查詢。");if(siteRequest)requirePermission(user,"site");requirePermission(user,"purchases");return;}
  if(scope==="tool_checkouts"){if(params.has("entity")||siteRequest)throw Error("工具領用單不支援其他資料查詢。");requirePermission(user,"pickups");return;}
  if(scope==="staff_reports"){if(params.has("entity")||siteRequest)throw Error("員工回報不支援其他資料查詢。");requirePermission(user,"staff_reports");return;}
+ // 工作日誌附件原檔：日誌查看權限、私人資料範圍與「上傳者或管理員」由 SQL 判斷。
+ if(scope==="work_log_attachment_file"){if(params.has("entity")||siteRequest)throw Error("工作日誌附件不支援其他資料查詢。");if(!hasPermission(user,"worklogs")&&!hasConstructionPermission(user,"construction_logs"))throw new Error("沒有工作日誌附件的查看權限。");return;}
  if(scope==="system_backup_authorization"){
   const action=text(params.get("action"));
   if(!["VIEW","CREATE","UPDATE","DELETE"].includes(action))throw new Error("備份操作不正確。");
@@ -970,8 +974,8 @@ function referenceSnapshot(snapshot: Row): Row {
 async function withMaintenanceRepairState(snapshot: Row) {
   // Plan drawings are available only through their plan-authorized endpoints;
   // keep legacy attachment screens and project-scoped snapshot RPCs isolated.
-  // 施工規劃工程圖與案場圖面各有專屬的讀取與權限流程，不放入一般附件快照。
-  if(Array.isArray(snapshot.site_assets))snapshot.site_assets=(snapshot.site_assets as Row[]).filter(asset=>!asset.construction_plan_id&&!asset.drawing_kind);
+  // 施工規劃工程圖與案場圖面各有專屬的讀取與權限流程，不放入一般附件快照；已刪除的附件也不再列出。
+  if(Array.isArray(snapshot.site_assets))snapshot.site_assets=(snapshot.site_assets as Row[]).filter(asset=>!asset.construction_plan_id&&!asset.drawing_kind).filter(asset=>asset.upload_status!=="archived");
   const events=Array.isArray(snapshot.maintenance_events)?snapshot.maintenance_events as Row[]:[];
   const ids=events.map(event=>uuid(event.id)).filter((id):id is string=>!!id);
   if(!ids.length)return snapshot;
@@ -2423,6 +2427,12 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     }
     return rpc("register_contract_site_attachments_v2",{p_customer_id:customer_id,p_service_type_id:service_type_id,p_project_id:project_id,p_rows:rows,p_actor:actor});
   }
+  if (operation === "delete_work_log_attachment") {
+    requireOperation(user,operation,payload,["admin","operator"]);
+    const id=uuid(payload.id),rowVersion=payload.row_version;
+    if(!id||!Number.isInteger(rowVersion)||Number(rowVersion)<1)throw new Error("請重新整理附件清單後再刪除。");
+    return rpc("delete_work_log_attachment_v1",{p_actor_user_id:user.id,p_asset_id:id,p_row_version:rowVersion});
+  }
   if (operation === "create_site_attachment_batch") {
     requireOperation(user,operation,payload,["admin","operator"]);
     const project_id=uuid(payload.project_id),values=Array.isArray(payload.rows)?payload.rows:[];
@@ -2578,13 +2588,14 @@ function auditOperation(operation:string,payload:Row){
   if(ITEM_PHOTO_OPERATIONS.has(operation))entityType="inventory_item_photos";
   if(TOOL_OPERATIONS.has(operation))entityType=operation.endsWith("company_tool")?"company_tools":operation.endsWith("company_vehicle")?"company_vehicles":"tool_checkout_documents";
   if(STAFF_REPORT_OPERATIONS.has(operation))entityType="staff_reports";
+  if(operation==="delete_work_log_attachment")entityType="site_assets";
  if(/supplier_return/.test(operation))entityType="supplier_return_documents";
  else if(/site_return/.test(operation))entityType="site_return_documents";
  else if(/construction/.test(operation))entityType="construction_plans";
  else if(/work_assignment/.test(operation))entityType="work_assignments";
  else if(operation.startsWith("finance."))entityType=operation.includes("terms")?"supplier_payment_terms":"accounting_payroll";
  else if(operation.startsWith("performance."))entityType="performance_reviews";
- const action=/import/.test(operation)?"import":/export/.test(operation)?"export":needed?({CREATE:"insert",UPDATE:"update",DELETE:"delete",VIEW:"update"}[needed.action]):/delete|cancel|void/.test(operation)?"delete":/create/.test(operation)?"insert":"update";
+ const action=/import/.test(operation)?"import":/export/.test(operation)?"export":operation==="delete_work_log_attachment"?"delete":needed?({CREATE:"insert",UPDATE:"update",DELETE:"delete",VIEW:"update"}[needed.action]):/delete|cancel|void/.test(operation)?"delete":/create/.test(operation)?"insert":"update";
  const references:string[]=[];
  const collect=(value:unknown,depth=0)=>{if(depth>8||references.length>5000)return;if(Array.isArray(value)){for(const item of value)collect(item,depth+1);}else if(value&&typeof value==="object")for(const [key,v]of Object.entries(value)){if(/^(id|.*_ids?)$/.test(key)){for(const item of Array.isArray(v)?v:[v]){const id=uuid(item);if(id)references.push(id);}}else if(v&&typeof v==="object")collect(v,depth+1);}};
  collect(payload);
@@ -2950,6 +2961,10 @@ async function handleRequest(request: Request) {
         const customerId=uuid(params.get("customer_id")),serviceId=uuid(params.get("contract_service_type_id")),action=text(params.get("action"));
         if(!customerId||!serviceId||!["create","update"].includes(action))throw new Error("圖面缺少有效的客戶或承攬內容。");
         return json({...await rpc("site_drawing_upload_context_v1",{p_actor_user_id:user.id,p_customer_id:customerId,p_service_id:serviceId,p_action:action}) as Row,scope:scopeName,current_user:publicUser(user),errors:[]});
+      }
+      if(scopeName==="work_log_attachment_file"){
+        const assetId=uuid(params.get("asset_id"));if(!assetId)throw new Error("附件編號不正確。");
+        return json({asset:await rpc("work_log_attachment_file_v1",{p_actor_user_id:user.id,p_asset_id:assetId}),scope:scopeName,current_user:publicUser(user),errors:[]});
       }
       if(scopeName==="construction_drawing_file"){
         const assetId=uuid(params.get("asset_id"));if(!assetId)throw new Error("工程圖編號不正確。");

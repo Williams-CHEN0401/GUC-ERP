@@ -8,7 +8,7 @@ import nasApi from '../api/nas.mjs';
 export async function createAttachmentProgressServer(){
  const {server,db}=await createWorklogTestServer({contractCatalog:true});
  const work=sample();work.project_name='附件進度隔離測試';const saved=await saveLog(db,work);
- const fixture=createNasMemoryFixture();Object.assign(fixture.context,{customer_id:ids.customer,contract_service_type_id:ids.service,project_id:saved.work_log.project_id});
+ const fixture=createNasMemoryFixture();Object.assign(fixture.context,{customer_id:ids.customer,contract_service_type_id:ids.service,project_id:saved.work_log.project_id,work_log_id:saved.work_log.id});
  Object.assign(process.env,{VERCEL_ENV:'production',NAS_WEBDAV_URL:'https://nas.fixture.test',NAS_WEBDAV_USERNAME:'fixture',NAS_WEBDAV_PASSWORD:'fixture-only',NAS_WEBDAV_ROOT:'/GUC-ERP'});
  globalThis.fetch=fixture.fetch;
  const fallback=server.listeners('request')[0],indexed=[];server.removeAllListeners('request');
@@ -17,7 +17,7 @@ export async function createAttachmentProgressServer(){
   try{
    const pathname=new URL(req.url,'http://127.0.0.1').pathname;
    if(pathname==='/api/nas'){
-    const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>4500000)throw Error('Local test request exceeds hosting limit');chunks.push(chunk);await delay(12);}
+    const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>82*1024*1024)throw Error('Local test request exceeds server limit');chunks.push(chunk);await delay(12);}
     const request=new Request('http://127.0.0.1/api/nas',{method:req.method,headers:req.headers,...(req.method==='POST'?{body:Buffer.concat(chunks)}:{})});
     const response=await nasApi.fetch(request);await delay(650);res.writeHead(response.status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(await response.text());return;
    }

@@ -168,3 +168,28 @@ test('reread removes archived/unauthorized logs and obsolete owners from cached 
  assert.deepEqual(Array.from(c.merged.project_workers,r=>r.user_id),['B','owner']);
  c.invalidatePrivateCache=()=>false;assert.throws(()=>c.mergeConstructionContext({}),/權限已變更/);
 });
+test('施工規劃列表預設依建立日期與編號由新到舊，並可改用其他排序依據',()=>{
+ const c=fixture();vm.runInContext(readFileSync(new URL('../construction-v2.js',import.meta.url),'utf8').match(/function taipeiDate[^\n]*\n(?: [^\n]*\n|\}\n)*/)[0],c);
+ const rows=[
+  {id:'a',code:'P-2',createdAt:'2026-12-20T01:00:00Z',name:'乙',customer:'丙校',statusText:'進行中'},
+  {id:'b',code:'P-10',createdAt:'2026-12-20T09:00:00Z',name:'甲',customer:'乙校',statusText:'已結案'},
+  // 台北時間已是 12/21，要排在 12/20 的前面。
+  {id:'c',code:'P-1',createdAt:'2026-12-20T17:00:00Z',name:'丁',customer:'甲校',statusText:'進行中'},
+  {id:'d',code:'P-3',createdAt:'2026-12-01T00:00:00Z',name:'丙',customer:'丁校',statusText:'未開始'},
+ ];
+ const plans=[{id:'1',project_id:'a',construction_date:'2026-12-30',created_at:'2026-12-20T02:00:00Z'},{id:'2',project_id:'a',construction_date:'2026-12-10',created_at:'2026-12-21T02:00:00Z'},{id:'3',project_id:'d',construction_date:'2026-12-20',created_at:'2026-12-02T00:00:00Z'}];
+ const order=value=>{
+  c.document.querySelector=selector=>selector==='#planningSort'&&value?{value}:null;
+  const sort=c.planningSort(),sorted=c.sortPlanningPlans(plans,sort);
+  return {rows:c.sortPlanningProjects(rows,sorted,sort).map(row=>row.id).join(''),plans:sorted.filter(plan=>plan.project_id==='a').map(plan=>plan.id).join('')};
+ };
+ assert.deepEqual(order(''),{rows:'cbad',plans:'21'},'預設：建立日期新到舊，同一天再依編號大到小');
+ assert.deepEqual(order('created:desc'),order(''));
+ assert.deepEqual(order('created:asc'),{rows:'dabc',plans:'12'});
+ assert.equal(order('code:asc').rows,'cadb','編號依數字大小，P-10 在 P-3 之後');assert.equal(order('code:desc').rows,'bdac');
+ // 沒有施工規劃的工作內容（b、c）不論方向都排最後。
+ assert.deepEqual(order('construction:asc'),{rows:'adcb',plans:'21'});assert.deepEqual(order('construction:desc'),{rows:'adbc',plans:'12'});
+ assert.equal(order('status:asc').rows.length,4);assert.equal(rows.map(row=>row.id).join(''),'abcd','不改動原本的資料順序');
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ assert.match(html,/排序依據<select id="planningSort"><option value="created:desc" selected>建立日期、編號（新到舊）/);assert.doesNotMatch(html,/planningDateOrder/);
+});

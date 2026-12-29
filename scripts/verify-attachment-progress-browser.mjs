@@ -8,6 +8,8 @@ const browser=await chromium.launch({channel:'chrome',headless:true});
 try{
  const context=await browser.newContext({viewport:{width:1280,height:950}}),page=await context.newPage(),errors=[];
  await context.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
+ // 隔離頁以正式模式執行，才會走真正的上傳流程（預覽模式只模擬，不會送出檔案）。
+ await context.route('**/api/public-config',route=>route.fulfill({contentType:'application/javascript',body:`globalThis.GUC_PUBLIC_CONFIG={localProduction:true,productionOrigin:${JSON.stringify(base)}};sessionStorage.setItem("GUC_ERP_ACCESS_TOKEN","isolated-fixture-only");`}));
  page.on('pageerror',e=>errors.push(e.message));page.on('dialog',dialog=>dialog.type()==='prompt'?dialog.accept('2'):dialog.dismiss());page.setDefaultTimeout(25000);
  const initial=(await(await context.request.get(base+'/__attachment_test')).json()).indexed.length;
  await page.goto(base+'/?page=worklogs');
@@ -25,7 +27,10 @@ try{
  assert.equal(await page.locator('#simpleModal').evaluate(el=>el.classList.contains('open')),true);
  await page.waitForFunction(()=>document.querySelector('#attachmentUploadProgress')?._uploadSnapshot?.files.some(f=>f.state==='registering'));
  assert.notEqual(await host.getAttribute('data-stage'),'complete');
- await page.locator('#simpleModal').waitFor({state:'hidden'});
+ // 工作日誌附件上傳完成後視窗留著，讓上傳者檢視或刪除；關閉後才進行下一批。
+ await page.waitForFunction(()=>!document.querySelector('#modalForm').classList.contains('busy')&&document.querySelector('#modalForm [name="files"]').files.length===0);
+ assert.equal(await page.locator('#simpleModal.open #workLogAttachments').count(),1);
+ await page.evaluate(()=>closeModal(true));await page.locator('#simpleModal').waitFor({state:'hidden'});
  const result=await(await context.request.get(base+'/__attachment_test')).json();assert.equal(result.indexed.length-initial,2);
  // A second batch shows partial success and a persistent index error on mobile.
  await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
