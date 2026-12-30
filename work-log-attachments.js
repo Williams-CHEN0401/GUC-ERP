@@ -1,4 +1,4 @@
-// 工作日誌附件：在「附件」視窗列出此日誌已上傳的檔案；上傳者與管理員可以檢視、下載原檔，也可以刪除誤上傳的檔案。
+// 工作日誌附件：在「附件」視窗列出此日誌已上傳的檔案；看得到日誌的人都可以檢視、下載原檔，上傳者與管理員可以刪除誤上傳的檔案。
 // 這裡只決定要不要顯示按鈕，檢視與刪除的權限一律由 Gateway 與資料庫檢查。
 // 刪除後 ERP 與案場承攬系統不再顯示，紀錄與 NAS 原檔保留（與工程圖的刪除相同）。
 const WORK_LOG_ATTACHMENT_TIMEOUT_MS=90000,WORK_LOG_ATTACHMENT_CACHE=5;
@@ -9,18 +9,17 @@ function workLogAttachments(logId){
  return (state.siteData.assets||[]).filter(row=>row.work_log_id===logId&&row.upload_status==='uploaded'&&!(Number(row.row_version)<=removedWorkLogAttachments.get(row.id)))
   .sort((a,b)=>String(b.uploaded_at||'').localeCompare(String(a.uploaded_at||''))||String(a.original_name||'').localeCompare(String(b.original_name||''),'zh-Hant',{numeric:true}));
 }
-function canReviewWorkLogAttachment(row){return canAdmin()||(!!row.uploaded_by&&row.uploaded_by===state.currentUser?.username);}
-function canDeleteWorkLogAttachment(row){return canReviewWorkLogAttachment(row)&&canModule('site')&&canModule('equipment','CREATE');}
+function canDeleteWorkLogAttachment(row){return (canAdmin()||(!!row.uploaded_by&&row.uploaded_by===state.currentUser?.username))&&canModule('site')&&canModule('equipment','CREATE');}
 function workLogAttachmentName(row){return row.original_name||row.title||'附件';}
 function workLogAttachmentMeta(row){
- const uploader=row.uploaded_by===state.currentUser?.username?'您上傳':row.uploaded_by||'上傳者不明';
+ const uploader=row.uploaded_by===state.currentUser?.username?'您上傳':row.uploaded_by_name||row.uploaded_by||'上傳者不明';
  return [formatBytes(row.file_size),uploader,formatDateTime(row.uploaded_at),row.description].filter(Boolean).join(' · ');
 }
 function workLogAttachmentSection(logId){
- const rows=workLogAttachments(logId),fresh=rows.filter(row=>freshWorkLogAttachments.has(row.id)).length,limited=rows.some(row=>!canReviewWorkLogAttachment(row));
- const hint=!rows.length?'還沒有附件。上傳後會列在這裡，可以檢視內容，也可以刪除誤上傳的檔案。'
-  :fresh?`剛上傳 ${fresh} 個檔案，請檢視內容；傳錯了可以直接刪除，確認無誤後關閉視窗即可。`:'可以檢視內容，也可以刪除誤上傳的檔案。';
- return `<section class="work-log-attachments span-2" id="workLogAttachments" data-attachment-log="${esc(logId)}" aria-label="已上傳的附件"><h3>已上傳的附件（${rows.length}）</h3><p>${hint}${limited?'其他人上傳的檔案，只有上傳者或管理員可以檢視與刪除。':''}</p>${rows.length?`<ul>${rows.map(row=>`<li${freshWorkLogAttachments.has(row.id)?' class="is-new"':''}><div><strong>${esc(workLogAttachmentName(row))}</strong>${freshWorkLogAttachments.has(row.id)?'<em>剛上傳</em>':''}<small>${esc(workLogAttachmentMeta(row))}</small></div>${canReviewWorkLogAttachment(row)?`<div class="work-log-attachment-actions"><button type="button" class="outline" data-attachment-view="${esc(row.id)}" aria-label="檢視「${esc(workLogAttachmentName(row))}」">檢視</button>${canDeleteWorkLogAttachment(row)?`<button type="button" class="outline work-log-attachment-delete" data-attachment-remove="${esc(row.id)}" aria-label="刪除「${esc(workLogAttachmentName(row))}」">刪除</button>`:''}</div>`:''}</li>`).join('')}</ul>`:''}</section>`;
+ const rows=workLogAttachments(logId),fresh=rows.filter(row=>freshWorkLogAttachments.has(row.id)).length,limited=rows.some(row=>!canDeleteWorkLogAttachment(row));
+ const hint=!rows.length?'還沒有附件。上傳後會列在這裡，可以檢視內容，也可以刪除自己誤上傳的檔案。'
+  :fresh?`剛上傳 ${fresh} 個檔案，請檢視內容；傳錯了可以直接刪除，確認無誤後關閉視窗即可。`:'可以檢視內容，也可以刪除自己誤上傳的檔案。';
+ return `<section class="work-log-attachments span-2" id="workLogAttachments" data-attachment-log="${esc(logId)}" aria-label="已上傳的附件"><h3>已上傳的附件（${rows.length}）</h3><p>${hint}${limited?'其他人上傳的檔案，只有上傳者或管理員可以刪除。':''}</p>${rows.length?`<ul>${rows.map(row=>`<li${freshWorkLogAttachments.has(row.id)?' class="is-new"':''}><div><strong>${esc(workLogAttachmentName(row))}</strong>${freshWorkLogAttachments.has(row.id)?'<em>剛上傳</em>':''}<small>${esc(workLogAttachmentMeta(row))}</small></div><div class="work-log-attachment-actions"><button type="button" class="outline" data-attachment-view="${esc(row.id)}" aria-label="檢視「${esc(workLogAttachmentName(row))}」">檢視</button>${canDeleteWorkLogAttachment(row)?`<button type="button" class="outline work-log-attachment-delete" data-attachment-remove="${esc(row.id)}" aria-label="刪除「${esc(workLogAttachmentName(row))}」">刪除</button>`:''}</div></li>`).join('')}</ul>`:''}</section>`;
 }
 function renderWorkLogAttachments(){
  const host=document.querySelector('#workLogAttachments');if(!host)return;
@@ -28,6 +27,7 @@ function renderWorkLogAttachments(){
  host.outerHTML=workLogAttachmentSection(host.dataset.attachmentLog);
  const next=document.querySelector('#workLogAttachments ul');if(next)next.scrollTop=scroll;
 }
+function refreshWorkLogAttachmentLists(){renderWorkLogAttachments();renderWorkLogs();if(typeof renderWorkLogFiles==='function')renderWorkLogFiles();}
 // 資料庫已登記的附件直接放進目前的清單，不必等整份工作日誌重新載入。
 function rememberWorkLogAttachments(saved){
  const rows=(Array.isArray(saved)?saved:[]).filter(row=>row?.id&&row.work_log_id);if(!rows.length)return;
@@ -41,7 +41,7 @@ function finishWorkLogAttachmentUpload(form){
  delete form._nasBatch;
  const summary=form.querySelector('#attachmentFileSummary'),submit=form.querySelector('button[type="submit"]');
  if(summary)summary.textContent='尚未選擇檔案';if(submit)submit.textContent='檢查並上傳';
- renderWorkLogAttachments();renderWorkLogs();
+ refreshWorkLogAttachmentLists();
  document.querySelector('#workLogAttachments')?.scrollIntoView?.({behavior:'smooth',block:'start'});
 }
 async function fetchWorkLogAttachment(id,signal){
@@ -62,7 +62,7 @@ async function removeWorkLogAttachment(row){
  const saved=response?.result||response;
  removedWorkLogAttachments.set(row.id,Number(saved?.row_version)||Number(row.row_version));freshWorkLogAttachments.delete(row.id);
  state.siteData.assets=(state.siteData.assets||[]).filter(asset=>asset.id!==row.id);
- renderWorkLogAttachments();renderWorkLogs();
+ refreshWorkLogAttachmentLists();
  showToast(`附件「${name}」已刪除。`);
  return true;
 }
@@ -74,14 +74,17 @@ async function removeWorkLogAttachment(row){
   const d=document.createElement('dialog'),cache=new Map(),urls=new Set(),opener=document.activeElement;
   let current='',controller=null,deleting=false;
   d.className='storage-dialog item-photo-dialog';d.setAttribute('aria-label','檢視附件');
-  d.innerHTML='<header class="modal-head"><h2>檢視附件</h2><button type="button" class="item-photo-close" data-attachment-close aria-label="關閉" title="關閉">×</button></header><div class="storage-dialog-body"><p class="item-photo-title"><b></b><small></small></p><div data-attachment-stage aria-live="polite"></div><div class="item-photo-buttons work-log-attachment-buttons"><button type="button" class="outline" data-attachment-step="-1">上一個</button><button type="button" class="outline" data-attachment-step="1">下一個</button><button type="button" class="outline" data-attachment-download>下載原檔</button><button type="button" class="outline storage-danger" data-attachment-delete>刪除</button></div></div>';
+  d.innerHTML='<header class="modal-head"><h2>檢視附件</h2><button type="button" class="item-photo-close" data-attachment-close aria-label="關閉" title="關閉">×</button></header><div class="storage-dialog-body"><p class="item-photo-title"><b></b><small></small></p><label class="work-log-attachment-picker" hidden>選擇檔案<select data-attachment-pick></select></label><div data-attachment-stage aria-live="polite"></div><div class="item-photo-buttons work-log-attachment-buttons"><button type="button" class="outline" data-attachment-step="-1">上一個</button><button type="button" class="outline" data-attachment-step="1">下一個</button><button type="button" class="outline" data-attachment-download>下載原檔</button><button type="button" class="outline storage-danger" data-attachment-delete>刪除</button></div></div>';
   document.body.append(d);dialogs.add(d);
   const $=selector=>d.querySelector(selector),stage=$('[data-attachment-stage]');
-  const rows=()=>workLogAttachments(logId).filter(canReviewWorkLogAttachment);
+  const rows=()=>workLogAttachments(logId);
   const message=(text,extra='')=>{stage.innerHTML=`<p class="item-photo-none">${esc(text)}</p>${extra}`;};
   const objectUrl=blob=>{const url=URL.createObjectURL(blob);urls.add(url);return url;};
   function controls(){
    const list=rows(),index=list.findIndex(row=>row.id===current),row=list[index];
+   const picker=$('[data-attachment-pick]'),options=list.map((item,i)=>`<option value="${esc(item.id)}">${i+1}. ${esc(workLogAttachmentName(item))}</option>`).join('');
+   if(picker.innerHTML!==options)picker.innerHTML=options;
+   picker.value=current;picker.disabled=deleting;picker.closest('label').hidden=list.length<2;
    $('[data-attachment-step="-1"]').disabled=deleting||index<=0;$('[data-attachment-step="1"]').disabled=deleting||index<0||index>=list.length-1;
    $('[data-attachment-download]').disabled=deleting||!cache.has(current);
    $('[data-attachment-delete]').hidden=!row||!canDeleteWorkLogAttachment(row);$('[data-attachment-delete]').disabled=deleting;
@@ -143,6 +146,7 @@ async function removeWorkLogAttachment(row){
     finally{deleting=false;if(d.open)controls();}
    }
   });
+  d.addEventListener('change',event=>{if(event.target.matches('[data-attachment-pick]'))show(event.target.value);});
   d.addEventListener('cancel',event=>{if(deleting)event.preventDefault();});
   d.addEventListener('close',()=>{
    controller?.abort();dialogs.delete(d);d.remove();
@@ -152,6 +156,14 @@ async function removeWorkLogAttachment(row){
   });
   d.showModal();show(firstId);
  }
+ // 日誌附件分頁與工作日誌的操作選單共用同一個檢視視窗。
+ globalThis.openWorkLogAttachments=(logId,firstId='')=>{
+  const first=firstId||workLogAttachments(logId)[0]?.id;
+  if(first)openViewer(logId,first);else showToast('這筆工作日誌目前沒有附件，請重新整理。','沒有附件');
+ };
+ document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-work-log-files]');if(button)openWorkLogAttachments(button.dataset.workLogFiles,button.dataset.firstFile);
+ });
  document.addEventListener('click',async event=>{
   const button=event.target.closest('#workLogAttachments [data-attachment-view],#workLogAttachments [data-attachment-remove]');if(!button)return;
   const logId=button.closest('#workLogAttachments').dataset.attachmentLog,id=button.dataset.attachmentView||button.dataset.attachmentRemove,row=workLogAttachments(logId).find(item=>item.id===id);

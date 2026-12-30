@@ -24,7 +24,7 @@ test("工作日誌雙擊整列開啟內容，操作選單不再包含內容入�
   assert.match(js, /addEventListener\("dblclick"/);
   assert.match(js, /openWorkLogModal\(row\.dataset\.workLogRow\)/);
   assert.doesNotMatch(menu, /log\.summary/);
-  assert.match(js, /<td><strong>\$\{esc\(log\.project\)\}<\/strong><\/td>/);
+  assert.match(js, /<td><strong>\$\{esc\(log\.project\)\}<\/strong>\$\{workLogHiddenBadge\(log\.id\)\}<\/td>/);
 });
 
 test("Preview NAS 檢查不讀取正式帳密或呼叫 NAS API", () => {

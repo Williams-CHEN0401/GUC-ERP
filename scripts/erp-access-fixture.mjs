@@ -62,7 +62,8 @@ export async function accessAppointmentsServer(){
  const originalUser=context.currentUser;
  context.currentUser=withWebsiteAccess(async request=>{const identity=await originalUser(request),user=(await db.query('select * from app_users where id=$1',[identity.id])).rows[0];if(!user?.is_active)return null;user.project_scoped=(await db.query('select project_scoped from app_roles where code=$1',[user.role])).rows[0]?.project_scoped||false;user.permissions=(await db.query('select * from role_permissions where role_code=$1',[user.role])).rows;await context.initializePrivateAccess(user);return user;});
  const originalRpc=context.rpc;
- context.rpc=(name,args)=>originalRpc(name,Object.fromEntries(Object.entries(args).map(([key,value])=>[key,key==='p_payload'||['p_permissions','p_grants'].includes(key)&&Array.isArray(value)?JSON.stringify(value):value])));
+ // 這個環境的 migration 早於 hidden_work_logs，沒有隱藏任何日誌；目前的 Gateway 必須收到隱藏清單，缺少時會拒絕存取。
+ context.rpc=async(name,args)=>{const result=await originalRpc(name,Object.fromEntries(Object.entries(args).map(([key,value])=>[key,key==='p_payload'||['p_permissions','p_grants'].includes(key)&&Array.isArray(value)?JSON.stringify(value):value])));return name==='erp_private_scope_v1'?{hidden_ids:[],hidden_logs:[],...result}:result;};
  context.db=async(path,init={})=>{
   if(init.method==='POST'&&path==='audit_logs'){
    const record=JSON.parse(init.body),keys=Object.keys(record);if(keys.some(key=>!/^[a-z_]+$/.test(key)))throw Error('Invalid audit field');

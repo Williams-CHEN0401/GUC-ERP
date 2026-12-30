@@ -40,7 +40,7 @@ test('刪除沿用上傳附件的權限（設備新增），不需要設備刪�
 });
 
 test('資料庫的拒絕原因轉成對應的狀態碼，版本衝突不會當成系統錯誤',async()=>{
- for(const [message,status] of [['沒有此附件的權限，只有上傳者或管理員可以檢視與刪除。',403],['此附件已被其他使用者更新，請重新整理後再試。',409],['找不到工作日誌附件，或已刪除。',404]]){
+ for(const [message,status] of [['沒有刪除此附件的權限，只有上傳者或管理員可以刪除。',403],['此附件已被其他使用者更新，請重新整理後再試。',409],['找不到工作日誌附件，或已刪除。',404]]){
   const g=gateway(uploader,{rpc:name=>{if(name==='delete_work_log_attachment_v1')throw Error(message);}});
   const result=await g.write({id:id(2),row_version:3});assert.equal(result.status,status,message);assert.equal(result.body.error,message);
  }
@@ -95,8 +95,8 @@ test('NAS 讀取附件：核對大小與雜湊值，圖片與 PDF 可顯示，�
   put(jpg);asset.nas_path='/GUC-ERP/../secret/a.jpg';assert.equal((await load()).status,409);
   put(jpg);asset.id=id(8);assert.equal((await load()).status,404);
   assert.equal((await load('','not-a-uuid')).status,400);
-  const reads=nas.calls.filter(call=>call.method==='GET').length;denied={status:403,error:'沒有此附件的權限，只有上傳者或管理員可以檢視與刪除。'};
-  response=await load();assert.equal(response.status,403);assert.match(JSON.stringify(await response.json()),/只有上傳者或管理員/);
+  const reads=nas.calls.filter(call=>call.method==='GET').length;denied={status:403,error:'此工作日誌已由管理員隱藏，沒有查看或修改的權限。'};
+  response=await load();assert.equal(response.status,403);assert.match(JSON.stringify(await response.json()),/已由管理員隱藏/);
   assert.equal(nas.calls.filter(call=>call.method==='GET').length,reads,'沒有權限時不讀取 NAS');
  }finally{globalThis.fetch=previousFetch;for(const key of Object.keys(process.env))if(!(key in savedEnv))delete process.env[key];Object.assign(process.env,savedEnv);}
 });
@@ -108,12 +108,12 @@ function ui({username='worker',admin=false,create=true}={}){
  vm.runInContext(read('../work-log-attachments.js'),c);c.listeners=listeners;return c;
 }
 const row=(n,extra={})=>({id:id(n),work_log_id:id(3),upload_status:'uploaded',original_name:`檔案${n}.jpg`,uploaded_by:'worker',uploaded_at:`2026-12-29T0${n%10}:00:00Z`,file_size:10,row_version:1,...extra});
-test('清單只列出此日誌目前的附件；只有上傳者或管理員有檢視與刪除按鈕',()=>{
+test('清單只列出此日誌目前的附件；看得到日誌的人都能檢視，只有上傳者或管理員有刪除按鈕',()=>{
  const c=ui();c.state.siteData.assets=[row(1),row(2,{uploaded_by:'other'}),row(4,{work_log_id:id(9)}),row(5,{upload_status:'archived'}),row(6,{original_name:'<b>.jpg'})];
  const html=c.workLogAttachmentSection(id(3));
  assert.match(html,/已上傳的附件（3）/);assert.ok(html.indexOf(id(6))<html.indexOf(id(1)),'新的在前');assert.doesNotMatch(html,/<b>\.jpg/);
- assert.deepEqual([...html.matchAll(/data-attachment-view="([^"]+)"/g)].map(m=>m[1]),[id(6),id(1)]);assert.equal([...html.matchAll(/data-attachment-remove=/g)].length,2);
- assert.match(html,/只有上傳者或管理員可以檢視與刪除/);assert.match(html,/您上傳/);assert.match(html,/other/);
+ assert.deepEqual([...html.matchAll(/data-attachment-view="([^"]+)"/g)].map(m=>m[1]),[id(6),id(2),id(1)]);assert.equal([...html.matchAll(/data-attachment-remove=/g)].length,2);
+ assert.match(html,/只有上傳者或管理員可以刪除/);assert.match(html,/您上傳/);assert.match(html,/other/);
  const manager=ui({username:'boss',admin:true});manager.state.siteData.assets=c.state.siteData.assets;assert.equal([...manager.workLogAttachmentSection(id(3)).matchAll(/data-attachment-remove=/g)].length,3);
  const readOnly=ui({create:false});readOnly.state.siteData.assets=c.state.siteData.assets;const limited=readOnly.workLogAttachmentSection(id(3));assert.match(limited,/data-attachment-view/);assert.doesNotMatch(limited,/data-attachment-remove/);
  assert.match(ui().workLogAttachmentSection(id(3)),/還沒有附件/);
