@@ -608,7 +608,8 @@ function riserFitBands(boxes,bands,bottomOf,m=RISER_GEOMETRY,rowsOf=()=>1){
 function riserBuildingTitles(buildings,boxes,xOf,y,m=RISER_GEOMETRY){
   const all=[...boxes.values()],placed=[],titles=buildings.map((text,i)=>{
     const own=all.filter(b=>b.building===text),left=pick=>Math.min(...own.map(pick));
-    return {text,x:xOf(i)+(own.length?left(b=>b.x)-left(b=>b.auto?.[0]??b.x):0),y,w:m.measure(text,...m.font.title)};});
+    // at 為對應方框的位置；只有終端設備的建築物，標題在方框左邊，方框移到左緣時標題不超出圖面。
+    const at=xOf(i)+(own.length?left(b=>b.x)-left(b=>b.auto?.[0]??b.x):0);return {text,at,x:Math.max(0,at),y,w:m.measure(text,...m.font.title)};});
   for(const t of [...titles].sort((a,b)=>a.x-b.x)){
     for(let again=true;again;){again=false;
       for(const b of all)if(b.y<y+m.title.down&&b.y+b.h>y-m.title.up&&t.x<b.x+b.w&&t.x+t.w>b.x){t.x=b.x+b.w+8;again=true;}
@@ -635,6 +636,14 @@ function riserMoveOverride(box,current,mx,my){
   const x=Math.max(0,box.x+riserSnap(mx)),y=Math.max(RISER_GEOMETRY.topLimit,box.y+riserSnap(my));if(x===box.x&&y===box.y)return null;
   const [ax,ay]=box.auto||[box.x,box.y];return {...current,dx:x-ax,dy:y-ay};
 }
+// 建築物由左到右的順序：使用者調整過時記在版面的「building:建築物名稱」（dx 為第幾個，由 1 起）；
+// 沒有記錄的（沒有調整過，或調整後才新增的建築物）排在後面並依名稱排列，未指定建築物在最後。
+const RISER_BUILDING='building:';
+function riserSortBuildings(names,overrides){
+  const at=name=>Number(overrides?.[RISER_BUILDING+name]?.dx)||0;
+  return [...names].sort((a,b)=>at(a)&&at(b)?at(a)-at(b):at(a)?-1:at(b)?1:(a===UNKNOWN_BUILDING)-(b===UNKNOWN_BUILDING)||naturalCompare(a,b));
+}
+const riserBuildingKeys=overrides=>Object.fromEntries(Object.entries(overrides||{}).filter(([key])=>key.startsWith(RISER_BUILDING)));
 // 儲存前整理版面：只保留位移（dx、dy）、大小（w、h，40～4000）、線路接點邊（from、to）與轉折段位移（s，最多 RISER_SHIFTS 段，±50000）；
 // 移除沒有調整與過長（資料庫上限 600 字）的鍵。
 function riserCleanOverrides(overrides){
@@ -671,7 +680,7 @@ function riserLoadOverrides(devices,links,saved){
   const now=riserGeometry(devices),views=[['',o=>riserLayout(devices,links,o),now],['topo:',o=>riserTopology(devices,links,o),RISER_GEOMETRY]];
   let out=overrides;
   for(const [prefix,make,m] of views){
-    const keys=Object.keys(overrides).filter(k=>k.startsWith('topo:')===Boolean(prefix));if(!keys.length)continue;
+    const keys=Object.keys(overrides).filter(k=>k.startsWith('topo:')===Boolean(prefix)&&!k.startsWith(RISER_BUILDING));if(!keys.length)continue;
     // 尺寸相同：昇位圖的欄寬與存檔時不同（例如原本只有交換器，後來加上攝影機）才需要換算，方框留在原位。
     if(version===m.version&&(prefix||!col||col===m.col))continue;
     const was=version===1?RISER_GEOMETRY_OLD:[RISER_GEOMETRY,RISER_GEOMETRY_NODES].find(g=>g.col===col);if(!was)continue;
@@ -679,34 +688,45 @@ function riserLoadOverrides(devices,links,saved){
   }
   return out===overrides?overrides:riserCleanOverrides(out);
 }
+// 方框之間的空隙最少要留多少（換算版面或調整大小時，變大的方框可以吸收多出來的空隙）：放得下經過的線路（每條 14）；
+// 上下兩個方框之間另放一行線路標籤，跨樓層時再加樓層帶的留白。
+function riserGaps(layout,prefix,m){
+  const boxes=[...layout.boxes.values()],bends=layout.edges.flatMap(e=>e.segAt||[]),passing=(axis,lo,hi)=>bends.filter(g=>g.axis===axis&&g.at>lo&&g.at<hi).length;
+  const between=(lo,hi)=>{const above=new Set(boxes.filter(b=>b.y+b.h===lo).map(b=>b.band)),same=boxes.some(b=>b.y===hi&&above.has(b.band)),lanes=passing('y',lo,hi);return m.room+(same?0:m.padEnd+m.pad)+(lanes?(lanes+1)*14:0);};
+  return {x:(gap,lo,hi)=>Math.min(gap,Math.max(48,(passing('x',lo,hi)+1)*14)),y:(gap,lo,hi)=>Math.min(gap,between(lo,hi))};
+}
+// 方框移動後的手動走線：先以原本的走線方式（轉折段數）走線，再把各轉折段移到 mapX、mapY（座標、線路）換算後的位置，結果寫入 out（方框已換算的版面）。
+// 走線方式因此不同（轉折段數改變）時只保留接點邊。auto：自動走線的線路，若方框位置相同但走線方式不同，也維持原本的走線方式。
+function riserCarryEdges(make,prefix,overrides,before,out,mapX,mapY,{auto=false}={}){
+  const edges=o=>new Map(make({overrides:o}).edges.map(e=>[e.id,e])),keyOf=e=>prefix+'edge:'+e.id,sides=e=>{const o=overrides[keyOf(e)]||{};return {dx:0,dy:0,...(RISER_DIR[o.from]?{from:o.from}:{}),...(RISER_DIR[o.to]?{to:o.to}:{})};};
+  const list=before.edges.filter(e=>auto||overrides[keyOf(e)]);if(!list.length)return out;
+  const plain=auto?edges({...out,...Object.fromEntries(list.map(e=>[keyOf(e),sides(e)]))}):null,kept=edges({...out,...Object.fromEntries(list.map(e=>[keyOf(e),{...sides(e),s:Array(e.segs||0).fill(0)}]))});
+  for(const e of list){
+    const key=keyOf(e),base=kept.get(e.id);if(!overrides[key]&&plain.get(e.id)?.segs===e.segs)continue;
+    const value=sides(e);if(base&&e.segs&&base.segs===e.segs)value.s=e.segAt.map((g,i)=>Math.round(((g.axis==='x'?mapX:mapY)(g.at,e)-base.segAt[i].at)*10)/10);
+    out[key]=value;
+  }
+  return out;
+}
 function riserConvertOverrides(make,prefix,overrides,was,m){
-  const before=make({geometry:was,overrides}),auto=make({}),same=was.version===m.version,out={},boxes=[...before.boxes.values()];if(!boxes.length)return out;
+  const order=riserBuildingKeys(overrides),before=make({geometry:was,overrides}),auto=make({overrides:order}),same=was.version===m.version,out={...order},boxes=[...before.boxes.values()];if(!boxes.length)return out;
   // 使用者設定過的大小依方框寬度與高度的比例放大。
   const sizes=new Map(boxes.map(b=>{
     const o=overrides[prefix+b.id]||{},k=same?1:b.kind==='node'?m.nodeW/was.nodeW:m.groupW/was.groupW,size={};
     if(Number(o.w)>0)size.w=Math.round(o.w*k);if(Number(o.h)>0)size.h=Math.round(o.h*(same?1:m.nodeH/was.nodeH));
     const {w,h}=riserBoxContent({...auto.boxes.get(b.id)},size,m);return [b.id,{size,w,h}];}));
   const xs=boxes.map(b=>({lo:b.x,hi:b.x+b.w,need:sizes.get(b.id).w})),ys=boxes.map(b=>({lo:b.y,hi:b.y+b.h,need:sizes.get(b.id).h}));
-  // 空隙最少要放得下經過的線路（每條 14）；上下兩個方框之間另放一行線路標籤，跨樓層時再加樓層帶的留白。
-  const bends=before.edges.flatMap(e=>e.segAt||[]),passing=(axis,lo,hi)=>bends.filter(g=>g.axis===axis&&g.at>lo&&g.at<hi).length,apart=[];
-  const between=(lo,hi)=>{const above=new Set(boxes.filter(b=>b.y+b.h===lo).map(b=>b.band)),same=boxes.some(b=>b.y===hi&&above.has(b.band)),lanes=passing('y',lo,hi);return m.room+(same?0:m.padEnd+m.pad)+(lanes?(lanes+1)*14:0);};
+  const gaps=riserGaps(before,prefix,m),apart=[];
   const extra=(b,kind)=>b.kind===kind?Math.max(0,(auto.boxes.get(b.id).rows||1)-1)*m.line:0;
   if(!same)boxes.forEach((a,i)=>boxes.forEach((b,j)=>{if(a!==b&&a.y+a.h<=b.y&&a.x<b.x+b.w&&b.x<a.x+a.w)apart.push([ys[i],ys[j],m.room+extra(a,'node')+extra(b,'group')]);}));
-  const mapX=riserStretch(xs,prefix?m.left-was.left:0,(gap,lo,hi)=>same?gap:Math.min(gap,Math.max(48,(passing('x',lo,hi)+1)*14)));
-  const mapY=riserStretch(ys,auto.TOP+m.pad-before.TOP-was.pad,(gap,lo,hi)=>same?gap:Math.min(gap,between(lo,hi)),apart);
+  const mapX=riserStretch(xs,prefix?m.left-was.left:0,same?gap=>gap:gaps.x);
+  const mapY=riserStretch(ys,auto.TOP+m.pad-before.TOP-was.pad,same?gap=>gap:gaps.y,apart);
   for(const b of boxes){const [x,y]=auto.boxes.get(b.id).auto;out[prefix+b.id]={dx:Math.round(mapX(b.x))-x,dy:Math.round(mapY(b.y))-y,...sizes.get(b.id).size};}
-  // 線路：先以原本的走線方式（轉折段數）走線，再把各轉折段移到換算後的位置。只處理手動調整過的線路，以及方框位置相同但自動走線方式不同的線路。
-  const edges=o=>new Map(make({overrides:o}).edges.map(e=>[e.id,e])),keyOf=e=>prefix+'edge:'+e.id,sides=e=>{const o=overrides[keyOf(e)]||{};return {dx:0,dy:0,...(RISER_DIR[o.from]?{from:o.from}:{}),...(RISER_DIR[o.to]?{to:o.to}:{})};};
-  const plain=edges({...out,...Object.fromEntries(before.edges.map(e=>[keyOf(e),sides(e)]))}),kept=edges({...out,...Object.fromEntries(before.edges.map(e=>[keyOf(e),{...sides(e),s:Array(e.segs||0).fill(0)}]))});
-  for(const e of before.edges){
-    const key=keyOf(e),base=kept.get(e.id);if(!overrides[key]&&plain.get(e.id)?.segs===e.segs)continue;
-    const value=sides(e);if(base&&e.segs&&base.segs===e.segs)value.s=e.segAt.map((g,i)=>Math.round(((g.axis==='x'?mapX:mapY)(g.at)-base.segAt[i].at)*10)/10);
-    out[key]=value;
-  }
-  return out;
+  // 線路：手動調整過的線路，以及方框位置相同但自動走線方式不同的線路。
+  return riserCarryEdges(make,prefix,overrides,before,out,mapX,mapY,{auto:true});
 }
-// 昇位圖的方框是否手動調整過（不含系統拓樸、線路走線與尺寸標記）。
-const riserBoxKey=key=>!key.startsWith('topo:')&&!key.startsWith('edge:')&&key!==RISER_LAYOUT_MARK;
+// 昇位圖的方框是否手動調整過（不含系統拓樸、線路走線、建築物順序與尺寸標記）。
+const riserBoxKey=key=>!key.startsWith('topo:')&&!key.startsWith('edge:')&&!key.startsWith(RISER_BUILDING)&&key!==RISER_LAYOUT_MARK;
 function riserPlaced(overrides){return Object.keys(overrides||{}).some(riserBoxKey);}
 // 第一次手動調整昇位圖的方框：線路標籤佔兩行以上時，自動排列的位置與基準（box.auto）不同，先記下這些方框目前的位置，其他方框才不會在移動一個方框時跟著跳動。
 function riserHoldBoxes(devices,links,overrides){
@@ -718,6 +738,58 @@ function riserSetBox(devices,links,overrides,key,value){
   if(!riserBoxKey(key)){const {[key]:_,...rest}=overrides;return value?{...rest,[key]:value}:rest;}
   const {[key]:_,...rest}=riserHoldBoxes(devices,links,overrides),out=value?{...rest,[key]:value}:rest,others=Object.fromEntries(Object.entries(out).filter(([k])=>!riserBoxKey(k)));
   const plain=o=>JSON.stringify(Object.entries(o).sort(([a],[b])=>a<b?-1:1));return plain(riserHoldBoxes(devices,links,others))===plain(out)?others:out;
+}
+// 輸入寬、高調整方框（ids 為圖塊識別碼，可一次多個；view 為 riser 或 topology）。size 的 w、h 沒有填的不變更；size 為空值時還原為依文字的自動大小。
+// 變大的方框先用旁邊的空隙，放不下時右邊、下面的方框整排往外移，先後、對齊與手動走線維持原樣，不會互相蓋住；縮小時其他方框不動。
+function riserSizeBoxes(devices,links,overrides,view,ids,size){
+  const topology=view==='topology',prefix=topology?'topo:':'',m=topology?RISER_GEOMETRY:riserGeometry(devices),make=o=>topology?riserTopology(devices,links,o):riserLayout(devices,links,o);
+  const held=topology?overrides:riserHoldBoxes(devices,links,overrides),before=make({overrides:held}),out={...held},boxes=[...before.boxes.values()];
+  for(const id of ids){
+    if(!before.boxes.has(id))continue;const {w,h,...o}=held[prefix+id]||{},width=size?size.w||w:0,height=size?size.h||h:0;
+    out[prefix+id]={...o,dx:Number(o.dx)||0,dy:Number(o.dy)||0,...(width?{w:width}:{}),...(height?{h:height}:{})};
+  }
+  const sized=make({overrides:out}).boxes,gaps=riserGaps(before,prefix,m),extra=(b,kind)=>b.kind===kind?Math.max(0,(b.rows||1)-1)*m.line:0,apart=[];
+  const xs=boxes.map(b=>({lo:b.x,hi:b.x+b.w,need:sized.get(b.id).w})),ys=boxes.map(b=>({lo:b.y,hi:b.y+b.h,need:sized.get(b.id).h})),mapX=riserStretch(xs,0,gaps.x);
+  const left=boxes.map(b=>mapX(b.x)),over=(i,j)=>left[i]<left[j]+xs[j].need&&left[j]<left[i]+xs[i].need;
+  boxes.forEach((a,i)=>boxes.forEach((b,j)=>{if(a!==b&&a.y+a.h<=b.y&&over(i,j))apart.push([ys[i],ys[j],Math.min(b.y-a.y-a.h,m.room+extra(a,'node')+extra(b,'group'))]);}));
+  // 系統拓樸兩層之間的高度依線路與標籤的數量，不縮小。
+  const mapY=riserStretch(ys,0,topology?gap=>gap:gaps.y,apart);
+  for(const b of boxes){const x=Math.round(mapX(b.x)),y=Math.round(mapY(b.y));if(x!==b.x||y!==b.y)out[prefix+b.id]={...out[prefix+b.id],dx:x-b.auto[0],dy:y-b.auto[1]};}
+  return riserCarryEdges(make,prefix,overrides,before,out,mapX,mapY);
+}
+// 各建築物在圖面上由左到右的範圍（方框、線路標籤與棟別標題）；自動排列時即為建築物順序，手動移動過方框時為畫面上看到的順序。
+function riserBuildingSpans(layout,m=RISER_GEOMETRY){
+  const label=new Map();for(const e of layout.edges)if(e.labelAt)label.set(e.from,Math.max(label.get(e.from)||0,e.labelAt[0]+Math.max(...(e.labelLines||[e.label]).map(text=>m.measure(text,...m.font.sub)))));
+  return layout.buildings.map((name,i)=>{
+    const own=[...layout.boxes.values()].filter(b=>b.building===name),title=layout.titles[i],lo=Math.min(title.at,...own.map(b=>b.x));
+    return {name,i,lo,hi:Math.max(lo+title.w,...own.map(b=>Math.max(b.x+b.w,label.get(b.id)||0)))};
+  }).sort((a,b)=>a.lo-b.lo||a.i-b.i);
+}
+// 調整建築物由左到右的順序（names 為新的順序）：整棟的名稱、方框與線路一起換位置，棟內的排列、方框大小與高度不變。
+// 自動排列時依新的順序排；手動調整過的版面，換位置的建築物依各棟的寬度重新靠齊，沒有換位置的建築物留在原位（放不下時才往右移）。
+function riserReorderBuildings(devices,links,overrides,names){
+  const make=o=>riserLayout(devices,links,o),before=make({overrides}),old=riserBuildingSpans(before,riserGeometry(devices)),span=new Map(old.map(s=>[s.name,s]));
+  const order=[...new Set([...names.filter(n=>span.has(n)),...old.map(s=>s.name)])],usual=riserSortBuildings(order,{});
+  // 與依名稱的順序相同時不記錄順序。
+  const keys=order.every((n,i)=>n===usual[i])?{}:Object.fromEntries(order.map((n,i)=>[RISER_BUILDING+n,{dx:i+1,dy:0}]));
+  const out={...Object.fromEntries(Object.entries(overrides).filter(([key])=>!key.startsWith(RISER_BUILDING))),...keys},auto=make({overrides:keys}),shift=new Map();
+  if(riserPlaced(overrides)){
+    // edge：已排好的建築物的右緣；room：原本第 i 個位置左邊的空隙。相鄰關係不變且原本就左右重疊的兩棟維持相對位置。
+    const first=order.findIndex((n,i)=>n!==old[i].name),right=i=>Math.max(...old.slice(0,i).map(s=>s.hi));let edge=-Infinity;
+    order.forEach((name,i)=>{
+      const s=span.get(name),at=old.indexOf(s),prev=order[i-1];let x=s.lo;
+      if(first>=0&&i>=first){
+        if(!i)x=Math.max(60,old[0].lo);
+        else if(at>0&&old[at-1].name===prev&&s.lo<right(at))x=s.lo+shift.get(prev);
+        else x=edge+Math.max(40,old[i].lo-right(i));
+      }
+      shift.set(name,x-s.lo);edge=Math.max(edge,s.hi+x-s.lo);
+    });
+    for(const b of before.boxes.values()){const o=out[b.id],[x,y]=auto.boxes.get(b.id).auto,dx=b.x+shift.get(b.building)-x,dy=b.y-y;if(o||dx||dy)out[b.id]={...o,dx,dy};}
+  }else for(const s of old)shift.set(s.name,auto.titles.find(t=>t.text===s.name).at-before.titles.find(t=>t.text===s.name).at);
+  // 手動走線：直的轉折段跟著兩端中較近的那一棟移動，橫的轉折段高度不變。
+  const near=(x,e)=>{const [a,b]=[e.from,e.to].map(id=>span.get(before.boxes.get(id).building)),far=s=>Math.max(s.lo-x,x-s.hi,0);return shift.get((far(b)<far(a)?b:a).name);};
+  return riserCarryEdges(make,'',overrides,before,out,(x,e)=>x+near(x,e),y=>y);
 }
 // 送出儲存的版面：整理後加上尺寸標記；沒有手動調整時為空物件。
 function riserPackOverrides(overrides,devices){
@@ -757,7 +829,8 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
   // 選定所屬系統時，只畫有該系統線路的節點（例如選廣播系統時，不畫沒有廣播線路的交換器、機櫃）。
   const linkedIds=new Set(visibleLinks.flatMap(l=>[l.from_equipment_id,l.to_equipment_id])),wires=[...groups.values()].flatMap(riserGroupWires);
   const nodes=[...nodeIds].map(id=>devices.get(id)).filter(d=>d&&(!system||linkedIds.has(d.id))&&(inScope(d)||wires.some(w=>w.target===d.id)));
-  const buildings=[...new Set([...nodes.map(n=>n.buildingLabel),...[...groups.values()].map(g=>g.building),...[...unlinked.keys()].map(k=>k.split('\u0000')[0])])].sort((a,b)=>a===UNKNOWN_BUILDING?1:b===UNKNOWN_BUILDING?-1:naturalCompare(a,b));
+  const buildings=[...new Set([...nodes.map(n=>n.buildingLabel),...[...groups.values()].map(g=>g.building),...[...unlinked.keys()].map(k=>k.split('\u0000')[0])])];
+  buildings.splice(0,buildings.length,...riserSortBuildings(buildings,overrides));
   const floorsOf=b=>[...new Set([...nodes.filter(n=>n.buildingLabel===b).map(n=>n.floorLabel),...[...groups.values()].filter(g=>g.building===b).map(g=>g.floor),...[...unlinked.keys()].filter(k=>k.startsWith(b+'\u0000')).map(k=>k.split('\u0000')[1])])]
     .sort((x,y)=>floorRank(y)-floorRank(x)||naturalCompare(x,y));
   const allFloors=[...new Set(buildings.flatMap(floorsOf))].sort((x,y)=>floorRank(y)-floorRank(x)||naturalCompare(x,y));
@@ -803,11 +876,14 @@ function riserLayout(devices,links,{building='',floor='',system='',expanded=new 
     }
     return {boxes,bands,y};
   };
-  const base=place(()=>1),{boxes,bands,y}=riserPlaced(overrides)?base:place(rowsAt);
+  const placed=riserPlaced(overrides),base=place(()=>1),{boxes,bands,y}=placed?base:place(rowsAt);
+  // 只看部分建築物、樓層或系統時，手動版面的位移仍是相對整張圖：全部的方框都離左邊太遠（或超出左緣）時整體移回左側，相對位置不變。
+  const lowest=placed&&(building||floor||system)&&boxes.size?Math.min(...[...boxes.values()].map(b=>b.x+(Number(overrides[b.id]?.dx)||0))):60+NODE_X,away=lowest<0||lowest>60+NODE_X+COL/2?lowest-60-NODE_X:0;
+  if(away)for(const b of boxes.values())b.x-=away;
   riserApplyOverrides(boxes,overrides,'',m);for(const b of boxes.values()){const {x,y}=base.boxes.get(b.id);b.rows=rowsAt(b.id);if(boxes!==base.boxes)b.auto=[x,y];}
   riserMakeRoom(boxes,m);
   const bottom=riserFitBands(boxes,bands,b=>b.y+(b.kind==='node'?m.pitch(b.h,rowsAt(b.id)):m.after(b.h))+m.padEnd,m,b=>b.kind==='group'?rowsAt(b.id):1)||y;
-  const titles=riserBuildingTitles(buildings,boxes,i=>i*COL+60+NODE_X,Math.max(TOP,bands[0]?.y||0)-8,m);
+  const titles=riserBuildingTitles(buildings,boxes,i=>i*COL+60+NODE_X-away,Math.max(TOP,bands[0]?.y||0)-8,m);
   // 線路：終端群組 → 節點（接在節點右側，經節點與群組之間的通道）；節點 ↔ 節點（接在節點左側，經左側骨幹通道）；跨建築物的線路經上方通道。
   // 線路不重疊：每條線在方框邊上各有自己的接點、各佔一條垂直通道、跨建築物時各佔一層上方通道（交叉可以，不共用線段）。
   const edges=[],colOf=box=>Math.floor((box.x-60)/COL);let across=0;const channel=()=>TOP-m.channel-(across++)*CH;
@@ -1106,8 +1182,9 @@ function riserTextWidth(text,size,bold=false){
 // 圖面寬度至少容納標題、說明與圖例，設備少的系統拓樸不會把標題與圖例切掉。
 // editing：調整版面時加上方框右下角的大小控點（data-riser-resize）與線路中段的拖曳控點（data-riser-route，axis 為拖曳方向）；
 // selectedEdge：點選的線路加上醒目底色。輸出與儲存的圖面版本不含控點。
+// moveTitles：建築物名稱可拖曳調整左右順序（data-riser-title）。
 // 字級只設在最外層（RISER_FONT），所有文字大小一致；線路標籤與連接埠畫在所有線路之上並加上底色外框，線路經過時仍看得清楚。
-function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,related=null,icons={},selectedEdge=null,editing=false}={}){
+function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,related=null,icons={},selectedEdge=null,editing=false,moveTitles=false}={}){
   const {bands,boxes,edges}=layout,now=new Date().toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false});
   const F=RISER_FONT,G=RISER_GEOMETRY,bold=text=>riserTextWidth(text,F,true),plain=text=>riserTextWidth(text,F),halo=' stroke="#fbfaf5" stroke-width="6" stroke-linejoin="round" paint-order="stroke"';
   const headline=`${title}｜${heading}`,summary=`產生時間 ${now}｜設備 ${layout.nodes.length} 個節點、${[...layout.groups.values()].reduce((n,g)=>n+g.devices.length,0)} 台終端｜線路 ${layout.links.length} 條`,notice='系統產生之規劃輔助圖，非正式施工圖或竣工圖',intro=layout.headLines===2?[summary,notice]:[`${summary}｜${notice}`];
@@ -1138,7 +1215,7 @@ function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,relat
     ...intro.map((text,i)=>`<text x="24" y="${72+i*G.line}" fill="#66715b">${esc(text)}</text>`)];
   for(const band of bands)parts.push(`<rect x="0" y="${band.y}" width="${width}" height="${band.h}" fill="${bands.indexOf(band)%2?'#f7f6ef':'#fbfaf5'}"/><line x1="0" x2="${width}" y1="${band.y+band.h}" y2="${band.y+band.h}" stroke="#c8ccbc" stroke-dasharray="6 5"/>`);
   // 棟別標題畫在底色之上：方框移到標題以上的高度時，底色往上延伸也不會蓋住標題。
-  for(const t of layout.titles)parts.push(`<text x="${t.x}" y="${t.y}" font-weight="700" fill="#4b6047">${esc(t.text)}</text>`);
+  for(const t of layout.titles)parts.push(`<text x="${t.x}" y="${t.y}" font-weight="700" fill="#4b6047"${moveTitles&&layout.titles.length>1?` data-riser-title="${esc(t.text)}"`:''}>${esc(t.text)}</text>`);
   const texts=[];
   for(const e of edges){
     // 線材標籤放在各線路指定的空隙（labelAt：昇位圖在方框旁、系統拓樸在下游方框上方），沒有指定時放在線路中段。
@@ -1197,7 +1274,9 @@ async function openConstructionRiser(projectId,{onClose}={}){
   // nodeLinkEdit：圖面上正在設定的交換器連接 {node:選取的節點, link:線路識別碼（空白為新增）}。
   // 圖面檢視與工程圖相同（共用 drawingFit／drawingZoomAt／toggleDrawingFullscreen）：適應視窗置中、滾輪或雙指縮放、拖曳移動，
   // 全螢幕包含工具列與調整版面。檢視區在昇位圖／系統拓樸分頁內保留，重畫圖面時不中斷全螢幕，也保留縮放位置。
-  const viewer={host:null,viewport:null,stage:null,layout:null,zoom:{scale:1,x:0,y:0,fit:0,width:0,height:0,maxScale:4},autoFit:true,resize:null};let boxDrag=null,handleDrag=null;
+  const viewer={host:null,viewport:null,stage:null,layout:null,zoom:{scale:1,x:0,y:0,fit:0,width:0,height:0,maxScale:4},autoFit:true,resize:null};let boxDrag=null,handleDrag=null,titleDrag=null;
+  // 調整版面的方框大小：sizeBox 為點選的圖塊；sizeTarget 為套用對象（box 為點選的圖塊，或同類、全部的圖塊）；sizeNote 為套用結果的說明。
+  let sizeBox=null,sizeTarget='box',sizeNote='';
   // 直接拖曳（不需進入「調整版面」）：放開後自動儲存；moves 為可復原的移動（最近 50 次），moveNote 顯示在圖面標題旁，layoutSaving 為進行中的儲存。
   let moves=[],moveNote='',moveMessage='',layoutSaving=null,layoutDirty=false;
   // 在圖面上拉線：linkMode 為拉線模式；linkFrom 為已點選的第一個圖塊；linkDrag 為進行中的拖曳；
@@ -1279,25 +1358,46 @@ async function openConstructionRiser(projectId,{onClose}={}){
   const isFullscreen=()=>Boolean(viewer.host&&(document.fullscreenElement===viewer.host||viewer.host.classList.contains('is-pseudo-fullscreen')));
   function viewerTools(view){
     const moved=Object.keys(layoutState.overrides).some(k=>view==='topology'?k.startsWith('topo:'):!k.startsWith('topo:'));
-    const note=!editLayout&&moveNote||(moved?'已套用手動調整的版面。':'');
+    // 調整版面的結果寫在視窗下方的狀態列；全螢幕時看不到狀態列，改寫在標題旁。
+    const note=editLayout?isFullscreen()&&sizeNote||'':moveNote||(moved?'已套用手動調整的版面。':'');
     return `<h3>${esc(RISER_VIEWS[view])}<small data-riser-note>${esc(note)}</small></h3>
       <div class="drawing-zoom-controls" role="group" aria-label="${esc(RISER_VIEWS[view])}工具">${canManage&&!editLayout?linkMode?'<button type="button" class="outline" data-riser-link-mode="off">結束拉線</button>':`${lastMove()<0?'':'<button type="button" class="outline" data-riser-undo>復原移動</button>'}<button type="button" class="outline" data-riser-link-mode="on">新增線路</button><button type="button" class="outline" data-riser-layout="edit">調整版面</button>`:''}<button type="button" class="outline" data-riser-zoom="out" aria-label="縮小">－</button><output data-zoom-level>100%</output><button type="button" class="outline" data-riser-zoom="in" aria-label="放大">＋</button><button type="button" class="outline" data-riser-zoom="fit">適應視窗</button><button type="button" class="outline" data-riser-zoom="reset">重設視角</button><button type="button" class="outline" data-riser-full>${isFullscreen()?'離開全螢幕':'全螢幕'}</button></div>`;
   }
   // 方框名稱（線路工具顯示起點、終點）：設備編號或群組的編號範圍。
   const boxName=(layout,id)=>devices.get(id)?.code||(layout.groups.get(id)?riserGroupLabel(layout.groups.get(id).devices.map(d=>d.code)):'');
-  // 調整版面工具列；點選線路後另顯示該線路的接點邊（自動或上／右／下／左）與還原。
+  // 調整版面工具列：儲存與方框大小一列、建築物順序一列（操作說明在下方狀態列，全螢幕看不到狀態列時寫在工具列）；點選線路後，方框大小的位置改為該線路的接點邊（自動或上／右／下／左）與還原。
   function layoutBar(layout){
     if(canManage&&linkMode)return `<div class="construction-plan-actions riser-layout-tools"><span class="form-sync-hint">${linkFrom?`已選 <strong>${esc(endName(linkFrom))}</strong>，請點選要連接的另一個圖塊（可先拖曳空白處或縮放找到它）。`:'新增線路：在圖塊上按住並拖曳到另一個圖塊放開；也可依序點選兩個圖塊（手機、平板適用）。展開的群組可直接選其中一台設備。'}</span>${linkFrom?'<button type="button" class="outline" data-draw-link-clear>重新選擇</button>':''}</div>`;
     if(!canManage||!editLayout)return '';
     const edge=selectedEdge&&layout.edges.find(e=>e.id===selectedEdge&&e.route),o=edge?pending[prefix()+'edge:'+edge.id]||{}:{};
     const side=(end,auto)=>`<label>${end==='from'?'起點':'終點'}接在<select data-riser-side="${end}">${[['',`自動（${RISER_SIDE_LABELS[auto]}邊）`],...RISER_SIDES.map(s=>[s,RISER_SIDE_LABELS[s]+'邊'])].map(([v,t])=>`<option value="${v}" ${v===(o[end]||'')?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
-    return `<div class="construction-plan-actions riser-layout-tools"><span class="form-sync-hint">拖曳設備或群組移動位置、拖曳方框右下角調整大小（雙擊控點還原）；點選線路可指定接在方框哪一邊，拖曳線路上的圓點可移動該段轉折。對齊 ${RISER_SNAP} 單位格線，拖曳空白處可移動圖面。完成後按「儲存版面」。</span><button type="button" class="primary" data-riser-layout="save">儲存版面</button><button type="button" class="outline" data-riser-layout="reset">還原自動排列</button><button type="button" class="outline" data-riser-layout="cancel">取消</button></div>`
-      +(edge?`<div class="construction-plan-actions riser-route-tools" data-riser-route-tools><strong>線路 ${esc(boxName(layout,edge.from))} → ${esc(boxName(layout,edge.to))}</strong>${side('from',edge.route.sides[0])}${side('to',edge.route.sides[1])}<button type="button" class="outline" data-riser-route-reset>還原這條線路</button></div>`:'');
+    return `<div class="construction-plan-actions riser-layout-tools">${isFullscreen()?'<span class="form-sync-hint">拖曳方框移動，點選方框輸入寬高；點選線路改接點，拖曳圓點移動轉折；拖曳建築物名稱換順序。</span>':''}<button type="button" class="primary" data-riser-layout="save">儲存版面</button><button type="button" class="outline" data-riser-layout="reset">還原自動排列</button><button type="button" class="outline" data-riser-layout="cancel">取消</button>`
+      +(edge?`<div class="construction-plan-actions riser-route-tools" data-riser-route-tools><strong>線路 ${esc(boxName(layout,edge.from))} → ${esc(boxName(layout,edge.to))}</strong>${side('from',edge.route.sides[0])}${side('to',edge.route.sides[1])}<button type="button" class="outline" data-riser-route-reset>還原這條線路</button><button type="button" class="outline" data-riser-route-close>取消選取</button></div>`:sizeTool(layout))+'</div>'+buildingTool();
+  }
+  // 方框大小：點選圖上的方框後輸入寬、高，或一次套用到同類或全部的方框（空白為不變更）。數值與圖面的格線同單位；高度不足時依文字加高。
+  const sizeTargets=layout=>{
+    const all=[...layout.boxes.values()],of=kind=>all.filter(b=>b.kind===kind).map(b=>b.id),box=layout.boxes.get(sizeBox);
+    return [['box',box?`點選的方框 ${sizeName(layout,box.id)}`:'請點選圖上的方框',box?[box.id]:[]],...[['node','全部配線節點'],['group','全部終端設備群組'],['unlinked','全部未配線的方框']].map(([kind,label])=>[kind,label,of(kind)]).filter(([,,ids])=>ids.length),['all','圖上全部方框',all.map(b=>b.id)]]
+      .map(([key,label,ids])=>({key,label:key==='box'?label:`${label}（${ids.length} 個）`,ids}));
+  };
+  const sizeName=(layout,id)=>boxName(layout,id)||'尚未指定配線目的地的設備';
+  function sizeTool(layout){
+    const list=sizeTargets(layout);if(!list.some(t=>t.key===sizeTarget))sizeTarget='box';
+    const box=sizeTarget==='box'?layout.boxes.get(sizeBox):null,none=sizeTarget==='box'&&!box,field=(name,label,min,max,value)=>`<label>${label}<input name="${name}" type="number" min="${min}" max="${max}" step="1" inputmode="numeric" value="${value??''}" placeholder="${min}～${max}" ${none?'disabled':''}></label>`;
+    return `<form class="construction-plan-actions riser-route-tools" data-riser-size-form><strong>方框大小</strong><select name="target" data-riser-size-target aria-label="要調整大小的方框">${options(list.map(t=>[t.key,t.label]),sizeTarget)}</select>
+      ${field('width','寬',RISER_SIZE.minW,RISER_SIZE.maxW,box?.w)}${field('height','高',RISER_GEOMETRY.nodeH,RISER_SIZE.maxH,box?.h)}<button class="outline" ${none?'disabled':''}>套用大小</button><button type="button" class="outline" data-riser-size-auto ${none?'disabled':''}>還原自動大小</button></form>`;
+  }
+  // 建築物由左到右的順序（依整張圖目前看到的位置，不受篩選影響）。
+  const buildingOrder=()=>riserBuildingSpans(riserLayout(devices,links,{overrides:editLayout?pending:layoutState.overrides}),riserGeometry(devices)).map(s=>s.name);
+  function buildingTool(){
+    if(tab==='topology')return '';const names=buildingOrder();if(names.length<2)return '';
+    return `<div class="construction-plan-actions riser-route-tools" data-riser-building-tools><strong>建築物順序</strong><ol class="riser-building-order" aria-label="建築物由左到右的順序">${names.map((name,i)=>`<li><button type="button" class="outline" data-riser-building-move="-1" data-building="${esc(name)}" aria-label="${esc(name)} 往左移" ${i?'':'disabled'}>←</button><span>${esc(name)}</span><button type="button" class="outline" data-riser-building-move="1" data-building="${esc(name)}" aria-label="${esc(name)} 往右移" ${i<names.length-1?'':'disabled'}>→</button></li>`).join('')}</ol>
+      <button type="button" class="outline" data-riser-building-default ${riserSortBuildings(names,{}).every((n,i)=>n===names[i])?'disabled':''}>依名稱排列</button></div>`;
   }
   // 目前檢視（昇位圖或系統拓樸）最近一次直接拖曳的移動，沒有時為 -1。
   const lastMove=()=>moves.map(m=>m.key.startsWith('topo:')===(tab==='topology')).lastIndexOf(true);
   // 圖面內容：選取的設備與上下游高亮、選取的線路與調整版面的控點。
-  const diagramSvg=(layout,edgeId=selectedEdge)=>riserSvg(layout,{title:project?.name||'',heading:RISER_VIEWS[viewKey()],selected,related:selected?riserRelated(layout.links,selected):null,selectedEdge:edgeId,editing:editLayout});
+  const diagramSvg=(layout,edgeId=selectedEdge)=>riserSvg(layout,{title:project?.name||'',heading:RISER_VIEWS[viewKey()],selected,related:selected?riserRelated(layout.links,selected):null,selectedEdge:edgeId,editing:editLayout,moveTitles:canManage&&!linkMode});
   function renderDiagram(){
     // 重新讀取後沒有管理權限時離開拉線模式；已選的設備被移除時重新選擇。
     if(!canManage)exitLinkMode();if([linkFrom,drawLink?.a,drawLink?.b].some(e=>e?.ids.some(id=>!devices.has(id)))){linkFrom=null;drawLink=null;}
@@ -1315,14 +1415,20 @@ async function openConstructionRiser(projectId,{onClose}={}){
     viewer.stage.innerHTML=layout.boxes.size?diagramSvg(layout):'';
     // 設定交換器連接時資訊區加高（全螢幕時圖面相應縮小），表單不必在小區塊內捲動。
     const info=host.querySelector('[data-riser-info]');info.innerHTML=infoPanel(layout);info.classList.toggle('is-editing',Boolean(info.querySelector('[data-node-link-form],[data-draw-link-form]')));
-    markLinkEnds();applyView();
+    markLinkEnds();markSizeBox();fitEditor();applyView();
   }
+  // 調整版面時工具列較高：圖面縮到工具列下方剩餘的高度，工具與整張圖同時看得到（全螢幕由版面自動分配；畫面太矮時至少保留 340）。
+  function fitEditor(){
+    const {host,viewport}=viewer,room=host.closest('.roster-scroll')?.clientHeight;viewport.style.height='';if(!editLayout||isFullscreen()||!room)return;
+    const box=viewport.getBoundingClientRect(),rest=room-(box.top-host.getBoundingClientRect().top)-16;if(rest<box.height)viewport.style.height=Math.max(Math.min(340,box.height),Math.floor(rest))+'px';
+  }
+  const markSizeBox=()=>{if(editLayout&&sizeTarget==='box'&&sizeBox)boxElement(sizeBox)?.classList.add('is-grabbed');};
   // 拖曳方框或線路中段時即時重畫圖面，線路跟著移動（每個畫格最多一次，只換圖面內容，工具列與資訊區在放開後才更新）。
   let previewFrame=0;
   function previewDiagram(){
     if(previewFrame)return;
     previewFrame=requestAnimationFrame(()=>{previewFrame=0;const d=boxDrag;if(!viewer.stage||!(d||handleDrag))return;const base=editLayout?pending:layoutState.overrides;
-      viewer.stage.innerHTML=diagramSvg(buildLayout(viewKey(),d?.value?riserSetBox(devices,links,base,d.key,d.value):base),handleDrag?.id||selectedEdge);if(d)markGrabbed(d.id);});
+      viewer.stage.innerHTML=diagramSvg(buildLayout(viewKey(),d?.value?riserSetBox(devices,links,base,d.key,d.value):base),handleDrag?.id||selectedEdge);if(d)markGrabbed(d.id);else markSizeBox();});
   }
   // 拉線：圖塊（或展開群組中的一台設備）為線路的一端。ids 為圖塊內的設備，多台時於表單選擇其中一台或整組。
   function linkEnd(el){
@@ -1369,8 +1475,8 @@ async function openConstructionRiser(projectId,{onClose}={}){
   function setMoveNote(text){moveNote=text;status.textContent=text;const note=viewer.host?.querySelector('[data-riser-note]');if(note&&!editLayout)note.textContent=text;}
   // 直接拖曳或復原後套用位移並自動儲存（沿用調整版面的整份儲存與版本檢查）。連續移動時依序儲存最後的結果；
   // 儲存失敗（例如其他人同時調整）時重新讀取，畫面回到已儲存的版面。
-  function applyMove(key,value,message){
-    const overrides=riserSetBox(devices,links,layoutState.overrides,key,value);
+  function applyMove(key,value,message){applyOverrides(riserSetBox(devices,links,layoutState.overrides,key,value),message);}
+  function applyOverrides(overrides,message){
     layoutState={...layoutState,overrides};moveMessage=message;moveNote=status.textContent='儲存版面中…';render();layoutDirty=true;
     layoutSaving??=(async()=>{
       try{
@@ -1386,8 +1492,27 @@ async function openConstructionRiser(projectId,{onClose}={}){
     if(!before&&Object.keys(riserPackOverrides(held,devices)).length>=2000){render();setMoveNote('手動調整的元件過多（上限 2000 個）。');return;}
     moves=[...moves.slice(-49),{id,key,before}];applyMove(key,value,`已移動 ${boxName(viewer.layout,id)||'尚未指定配線目的地的設備'}，已自動儲存。`);
   }
+  // 調整建築物順序：調整版面時先套用在畫面，按「儲存版面」後生效；一般檢視放開後自動儲存，可按「復原移動」還原。
+  const riserPart=overrides=>Object.fromEntries(Object.entries(overrides).filter(([key])=>!key.startsWith('topo:'))),topologyPart=overrides=>Object.fromEntries(Object.entries(overrides).filter(([key])=>key.startsWith('topo:')));
+  function reorderBuildings(names,message){
+    const base=editLayout?pending:layoutState.overrides,next=riserReorderBuildings(devices,links,base,names);
+    if(Object.keys(riserPackOverrides(next,devices)).length>2000){render();setMoveNote('手動調整的元件過多（上限 2000 個）。');return;}
+    if(editLayout){pending=next;status.textContent=`${message}，按「儲存版面」後生效。`;render();return;}
+    moves=[...moves.slice(-49),{id:'',key:RISER_BUILDING,before:riserPart(base)}];applyOverrides(next,`${message}，已自動儲存。`);
+  }
+  // 套用輸入的寬、高（size 為空值時還原自動大小），並說明文字放不下而加高的方框。
+  function sizeBoxes(size){
+    const layout=viewer.layout,target=layout&&sizeTargets(layout).find(t=>t.key===sizeTarget);if(!editLayout||!target?.ids.length)return;
+    const next=riserSizeBoxes(devices,links,pending,viewKey(),target.ids,size);
+    if(Object.keys(riserPackOverrides(next,devices)).length>2000){sizeNote='手動調整的元件過多（上限 2000 個）。';render();return;}
+    pending=next;const boxes=buildLayout(viewKey(),pending).boxes,own=target.ids.map(id=>boxes.get(id)).filter(Boolean),tall=size?.h?own.filter(b=>b.h>size.h):[];
+    const name=target.key==='box'?sizeName(layout,sizeBox):`${own.length} 個方框`;
+    sizeNote=!size?`已還原 ${name} 的自動大小。`:`已調整 ${name}${target.key==='box'?`：寬 ${own[0].w}、高 ${own[0].h}`:''}。${tall.length?target.key==='box'?`文字需要高 ${own[0].h}，加寬後可以更矮。`:`其中 ${tall.length} 個的文字放不下，已自動加高。`:''}`;
+    status.textContent=sizeNote+'按「儲存版面」後生效。';render();
+  }
   function undoMove(){
     const at=lastMove();if(at<0)return;const {id,key,before}=moves[at];moves=moves.filter((_,i)=>i!==at);
+    if(key===RISER_BUILDING){applyOverrides({...topologyPart(layoutState.overrides),...before},'已復原建築物順序，已自動儲存。');return;}
     applyMove(key,before,`已復原 ${boxName(viewer.layout,id)||'尚未指定配線目的地的設備'} 的位置，已自動儲存。`);
   }
   function specText(id){
@@ -1396,17 +1521,20 @@ async function openConstructionRiser(projectId,{onClose}={}){
       s.rack_units!=null&&`機櫃容量 ${s.rack_units}U`,s.height_units!=null&&`高度 ${s.height_units}U`,s.rack_equipment_id&&`安裝於 ${code(s.rack_equipment_id)}`].filter(Boolean);
     return parts.length?`<p>設備規格：${esc(parts.join('｜'))}</p>`:'';
   }
+  // 設備所在的圖塊：節點為設備本身，終端設備為所屬的群組。
+  const boxOf=(layout,id)=>layout.boxes.has(id)?id:[...layout.boxes.values()].find(b=>(b.group?.devices||b.devices||[]).some(d=>d.id===id))?.id;
   function infoPanel(layout){
     if(linkMode&&drawLink)return drawLinkForm();
     if(selectedEdge){const e=layout.edges.find(x=>x.id===selectedEdge);if(!e)return '';
       return `<h3>線路資訊</h3><table class="roster-table roster-preview"><thead><tr><th>線路編號</th><th>起點</th><th>終點</th><th>線材／規格</th><th>數量</th><th>實際長度（公尺）</th><th>施工子項目</th><th>狀態</th></tr></thead><tbody>${e.links.map(l=>`<tr><th scope="row" data-label="線路編號">${linkNoText(l)}</th><td data-label="起點">${esc(code(l.from_equipment_id))}${l.from_port?' '+esc(l.from_port):''}</td><td data-label="終點">${esc(code(l.to_equipment_id))}${l.to_port?' '+esc(l.to_port):''}</td><td data-label="線材／規格">${esc(l.cable_type||'待設定')}／${esc(l.cable_spec||'待設定')}${l.fiber_cores?`／${l.fiber_cores} 芯`:''}</td><td data-label="數量">${l.quantity}</td><td data-label="實際長度（公尺）">${l.actual_length??'—'}</td><td data-label="施工子項目">${linkItemsText(l)}</td><td data-label="狀態">${linkStatusText(l)}</td></tr>`).join('')}</tbody></table>
         ${e.kind==='trunk'&&canManage?`<div class="construction-plan-actions"><button type="button" class="outline" data-node-link-open="${esc(e.links[0].id)}">修改這條連接</button></div>`:''}`;}
     if(!selected&&linkMode)return '';
-    if(!selected)return `<p class="form-sync-hint">點選設備可查看資料與上下游線路（會以高亮顯示）；點選線路可查看起點、終點與施工狀態；點選設備群組可展開個別設備。點選交換器等配線節點可${canManage?'設定':'查看'}它與其他交換器的連接（上聯、下聯與連接埠）。${canManage?'直接拖曳設備或設備群組即可調整位置（手機、平板先按住約半秒再拖曳），線路與樓層標示會跟著移動，放開後自動儲存並縮放到完整顯示圖面（已自行放大或移動圖面時保持不變，按「適應視窗」恢復），可按「復原移動」還原；要調整方框大小或線路走向請按「調整版面」。要連接兩個圖塊請按「新增線路」。':''}</p>`;
+    if(!selected)return `<p class="form-sync-hint">點選設備可查看資料與上下游線路（會以高亮顯示）；點選線路可查看起點、終點與施工狀態；點選設備群組可展開個別設備。點選交換器等配線節點可${canManage?'設定':'查看'}它與其他交換器的連接（上聯、下聯與連接埠）。${canManage?'直接拖曳設備或設備群組即可調整位置（手機、平板先按住約半秒再拖曳），線路與樓層標示會跟著移動，放開後自動儲存並縮放到完整顯示圖面（已自行放大或移動圖面時保持不變，按「適應視窗」恢復），可按「復原移動」還原。用滑鼠拖曳建築物名稱可調整左右順序；要輸入方框的寬高、調整建築物順序或線路走向請按「調整版面」。要連接兩個圖塊請按「新增線路」。':''}</p>`;
     const d=devices.get(selected);if(!d)return '';const rel=riserRelated(layout.links,selected),own=links.filter(l=>l.from_equipment_id===d.id||l.to_equipment_id===d.id);
     return `<h3>${esc(d.code)} ${esc(d.name&&d.name!==d.code?d.name:'')}</h3><p>${esc([d.type,d.model].filter(Boolean).join('／')||'未填類型')}｜${esc(d.buildingLabel)} ${esc(d.floorLabel)}${d.location&&d.location!==d.floorLabel?' '+esc(d.location):''}｜施工主項目：${esc([...new Set(d.plans)].join('、'))}</p>${specText(d.id)}
       <p>上游：${esc([...rel.up].map(code).join(' → ')||'無')}｜下游：${rel.down.size?esc([...rel.down].map(code).sort(naturalCompare).slice(0,20).join('、'))+(rel.down.size>20?` 等 ${rel.down.size} 台`:''):'無'}</p>
       <p>直接連接的線路 ${own.length} 條${own.length?'：'+own.map(l=>`${esc(l.cable_no||'未編號')}（${esc(l.cable_type||'線材待設定')}，${CABLE_STATUS[l.status]}）`).slice(0,8).join('、'):''}</p>
+      ${canManage&&!editLayout&&!linkMode&&boxOf(layout,d.id)?`<div class="construction-plan-actions"><button type="button" class="outline" data-riser-layout="edit" data-riser-size-open="${esc(boxOf(layout,d.id))}">調整方框大小</button></div>`:''}
       ${riserNodeIds(devices,links).has(d.id)?nodeLinksPanel(d):''}`;
   }
   // 交換器連接：選取交換器、機櫃等配線節點時，列出它與其他節點之間的線路（上聯、下聯、連接埠、線材），管理權限可新增、修改、刪除。
@@ -1630,7 +1758,22 @@ async function openConstructionRiser(projectId,{onClose}={}){
     const b=el.getBBox(),box=viewer.viewport.getBoundingClientRect();viewer.autoFit=false;z.scale=Math.max(z.scale,1);drawingZoomApply(viewer);
     z.x=box.width/2-(b.x+b.width/2)*z.scale;z.y=box.height/2-(b.y+b.height/2)*z.scale;drawingZoomApply(viewer);
   }
-  function closeViewer(){viewer.resize?.disconnect();Object.assign(viewer,{host:null,viewport:null,stage:null,layout:null,resize:null});boxDrag=null;handleDrag=null;linkDrag=null;stopPreview();}
+  function closeViewer(){viewer.resize?.disconnect();Object.assign(viewer,{host:null,viewport:null,stage:null,layout:null,resize:null});boxDrag=null;handleDrag=null;linkDrag=null;titleDrag=null;stopPreview();}
+  // 拖曳建築物名稱：指標越過另一棟的名稱就放到它的另一側，以直線標示；放開後整棟一起移動。
+  // names 為整張圖的新順序（篩選後只看得到部分建築物時，放在看得到的那一棟旁邊）。
+  function titleDrop(d,clientX){
+    const svg=viewer.stage?.querySelector('svg');if(!svg||!viewer.layout)return null;
+    const x=(clientX-svg.getBoundingClientRect().left)/viewer.zoom.scale,others=riserBuildingSpans(viewer.layout,riserGeometry(devices)).filter(s=>s.name!==d.name),middle=s=>{const t=viewer.layout.titles[s.i];return t.x+t.w/2;},at=others.filter(s=>middle(s)<x).length;if(!others.length)return null;
+    const names=buildingOrder().filter(n=>n!==d.name);names.splice(at<others.length?names.indexOf(others[at].name):names.indexOf(others.at(-1).name)+1,0,d.name);
+    return {x,names,line:Math.round(at===0?others[0].lo-20:at===others.length?others.at(-1).hi+20:(others[at-1].hi+others[at].lo)/2)};
+  }
+  function titlePreview(d,drop){
+    const svg=viewer.stage?.querySelector('svg');if(!svg)return;svg.querySelector('[data-riser-drop]')?.remove();if(!drop)return;
+    const make=(tag,values,parent)=>{const el=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(values))el.setAttribute(k,v);parent.append(el);return el;};
+    const g=make('g',{'data-riser-drop':'','pointer-events':'none'},svg),title=viewer.layout.titles.find(t=>t.text===d.name),y=title?.y||0,w=(title?.w||0)+24,left=Math.round(drop.x-w/2);
+    make('line',{x1:drop.line,x2:drop.line,y1:y-34,y2:viewer.layout.height-RISER_GEOMETRY.foot,stroke:'#c76b12','stroke-width':5,'stroke-dasharray':'14 8'},g);
+    make('rect',{x:left,y:y-32,width:w,height:44,rx:8,fill:'#fff8ee',stroke:'#c76b12','stroke-width':2.5},g);make('text',{x:left+12,y,'font-weight':700,fill:'#8a4a0c'},g).textContent=d.name;
+  }
   // 拖曳移動與雙指縮放與工程圖檢視相同；拖曳設備或群組為移動該元件（有管理權限時），依格線對齊並即時重畫線路。
   // 一般檢視：滑鼠直接拖曳；觸控先按住約 0.35 秒再拖曳（手指滑動仍為移動圖面），放開後自動儲存。只點一下仍為選取或展開。
   // 調整版面時另可拖曳：方框右下角的大小控點（放開後依新寬度重新換行）、線路中段的圓點（沿 axis 方向移動中段，圖面即時重畫）。
@@ -1645,9 +1788,12 @@ async function openConstructionRiser(projectId,{onClose}={}){
     const release=()=>{clearTimeout(holdTimer);holdTimer=0;};
     // 觸控長按拖曳時不出現瀏覽器的圖片或文字選單。
     viewport.addEventListener('contextmenu',event=>{if(boxDrag||linkDrag||holdTimer)event.preventDefault();});
-    viewport.addEventListener('wheel',event=>{event.preventDefault();if(!z.fit||boxDrag||linkDrag)return;viewer.autoFit=false;const r=viewport.getBoundingClientRect();drawingZoomAt(viewer,event.deltaY<0?1.2:1/1.2,event.clientX-r.left,event.clientY-r.top);},{passive:false});
+    viewport.addEventListener('wheel',event=>{event.preventDefault();if(!z.fit||boxDrag||linkDrag||titleDrag)return;viewer.autoFit=false;const r=viewport.getBoundingClientRect();drawingZoomAt(viewer,event.deltaY<0?1.2:1/1.2,event.clientX-r.left,event.clientY-r.top);},{passive:false});
     viewport.addEventListener('pointerdown',event=>{
-      release();if(event.pointerType==='mouse'&&event.button!==0||boxDrag||linkDrag||handleDrag)return;
+      release();if(event.pointerType==='mouse'&&event.button!==0||boxDrag||linkDrag||handleDrag||titleDrag)return;
+      // 建築物名稱：滑鼠直接拖曳；觸控在調整版面時拖曳（一般檢視的手指滑動仍為移動圖面）。
+      const title=canManage&&!busy&&!linkMode&&!pointers.size&&(editLayout||event.pointerType!=='touch')&&event.target.closest('[data-riser-title]');
+      if(title){event.preventDefault();titleDrag={name:title.dataset.riserTitle,pointer:event.pointerId,x:event.clientX,y:event.clientY,moved:false,drop:null};return;}
       if(editLayout&&!pointers.size){
         const resize=event.target.closest('[data-riser-resize]'),route=!resize&&event.target.closest('[data-riser-route]');
         if(resize){const g=resize.closest('[data-riser-box]'),rect=g?.querySelector('rect');if(!rect)return;event.preventDefault();
@@ -1667,6 +1813,11 @@ async function openConstructionRiser(projectId,{onClose}={}){
       start={x:z.x,y:z.y,scale:z.scale,points:new Map([...pointers].map(([k,v])=>[k,{...v}])),moved:false};
     });
     viewport.addEventListener('pointermove',event=>{
+      if(titleDrag){
+        const d=titleDrag;if(event.pointerId!==d.pointer)return;
+        if(!d.moved){if(Math.hypot(event.clientX-d.x,event.clientY-d.y)<6)return;d.moved=true;viewport.classList.add('is-dragging');try{viewport.setPointerCapture(event.pointerId);}catch{}}
+        d.drop=titleDrop(d,event.clientX);titlePreview(d,d.drop);return;
+      }
       if(handleDrag){
         const d=handleDrag;if(event.pointerId!==d.pointer)return;
         if(!d.moved){if(Math.hypot(event.clientX-d.x,event.clientY-d.y)<4)return;d.moved=true;try{viewport.setPointerCapture(event.pointerId);}catch{}}
@@ -1711,12 +1862,17 @@ async function openConstructionRiser(projectId,{onClose}={}){
       }
     });
     const end=event=>{
+      if(titleDrag&&event.pointerId===titleDrag.pointer){
+        const d=titleDrag;titleDrag=null;if(!d.moved)return;suppressClickAt=Date.now();viewport.classList.remove('is-dragging');titlePreview(d,null);
+        const names=d.drop?.names;if(event.type!=='pointercancel'&&names&&names.join('\u0000')!==buildingOrder().join('\u0000'))reorderBuildings(names,`已移動 ${d.name}`);
+        return;
+      }
       if(handleDrag&&event.pointerId===handleDrag.pointer){
         const d=handleDrag;handleDrag=null;
         if(d.kind==='resize'){
           // 放開大小控點不當作點選方框（群組不會因此展開或收合）；沒有拖曳時不重畫（保留雙擊還原）。
           suppressClickAt=Date.now();if(!d.moved)return;if(event.type==='pointercancel'){render();return;}
-          const key=prefix()+d.id;if(riserBoxKey(key))pending=riserHoldBoxes(devices,links,pending);const o=pending[key]||{dx:0,dy:0};pending[key]={...o,dx:Number(o.dx)||0,dy:Number(o.dy)||0,w:d.w,h:d.h};render();return;
+          const key=prefix()+d.id;if(riserBoxKey(key))pending=riserHoldBoxes(devices,links,pending);const o=pending[key]||{dx:0,dy:0};pending[key]={...o,dx:Number(o.dx)||0,dy:Number(o.dy)||0,w:d.w,h:d.h};sizeBox=d.id;sizeTarget='box';sizeNote='';render();return;
         }
         stopPreview();
         if(event.type==='pointercancel'){if(d.base)pending[d.key]=d.base;else delete pending[d.key];render();return;}
@@ -1734,8 +1890,8 @@ async function openConstructionRiser(projectId,{onClose}={}){
       }
       if(boxDrag&&event.pointerId===boxDrag.pointer){
         const d=boxDrag;boxDrag=null;stopPreview();viewport.classList.remove('is-dragging');
-        // 沒有移動就是點選；長按後放開不當作點選。
-        if(!d.moved){if(d.held){suppressClickAt=Date.now();render();}return;}
+        // 沒有移動就是點選；長按後放開不當作點選。調整版面時點選方框為選取要輸入大小的方框。
+        if(!d.moved){if(d.held||!d.direct)suppressClickAt=Date.now();if(!d.direct){sizeBox=d.id;sizeTarget='box';sizeNote='';selectedEdge=null;}if(d.held||!d.direct)render();return;}
         suppressClickAt=Date.now();
         if(event.type==='pointercancel'||!d.value)render();
         else if(d.direct)moveBox(d.id,d.key,d.value);
@@ -1751,7 +1907,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
     viewer.resize=new ResizeObserver(()=>{if(viewer.autoFit)riserFit();});viewer.resize.observe(viewport);
   }
   // 全螢幕切換（含 iOS 以覆蓋視窗代替）：重新適應視窗並更新按鈕文字。
-  const onFullscreen=()=>{if(!viewer.host)return;viewer.autoFit=true;requestAnimationFrame(()=>{if(viewer.host)riserFit();});const b=viewer.host.querySelector('[data-riser-full]');if(b)b.textContent=isFullscreen()?'離開全螢幕':'全螢幕';};
+  const onFullscreen=()=>{if(!viewer.host)return;viewer.autoFit=true;if(editLayout){render();if(!isFullscreen())viewer.host.scrollIntoView({block:'start'});}requestAnimationFrame(()=>{if(viewer.host)riserFit();});const b=viewer.host.querySelector('[data-riser-full]');if(b)b.textContent=isFullscreen()?'離開全螢幕':'全螢幕';};
   document.addEventListener('fullscreenchange',onFullscreen);
   function batchTargets(form){
     const v=k=>form.elements.namedItem(k).value;
@@ -1839,6 +1995,8 @@ async function openConstructionRiser(projectId,{onClose}={}){
     if(side){if(!editLayout||!selectedEdge)return;const key=prefix()+'edge:'+selectedEdge,{s,...rest}=pending[key]||{},o={...rest,dx:0,dy:0};
       if(RISER_DIR[side.value])o[side.dataset.riserSide]=side.value;else delete o[side.dataset.riserSide];
       if(o.from||o.to)pending[key]=o;else delete pending[key];render();return;}
+    // 方框大小：更換套用對象時，單一方框帶入目前的寬高，多個方框留空（空白為不變更）。
+    const sizeSelect=event.target.closest('[data-riser-size-target]');if(sizeSelect){sizeTarget=sizeSelect.value;sizeNote='';render();body.querySelector('[data-riser-size-target]')?.focus({preventScroll:true});return;}
     // 匯出欄位勾選：記住選擇（下次匯出沿用），並更新已選欄位數。
     if(event.target.closest('[data-export-column]')){riserExportKeys=[...body.querySelectorAll('[data-export-column]:checked')].map(i=>i.value);updateExportCount();return;}
     // 線路清冊排序選單（手機版沒有表頭時使用）：只重畫表格。
@@ -1870,6 +2028,12 @@ async function openConstructionRiser(projectId,{onClose}={}){
   });
   dialog.onsubmit=event=>{
     event.preventDefault();const form=event.target,v=k=>form.elements.namedItem(k)?.value.trim()??'';
+    if(form.hasAttribute('data-riser-size-form')){
+      // 單一方框沒有改動的欄位不送出（保留自動大小）；空白為不變更。
+      const box=sizeTarget==='box'?viewer.layout?.boxes.get(sizeBox):null,value=(name,now)=>{const n=Math.round(Number(v(name)));return n>0&&n!==now?n:0;},size={w:value('width',box?.w),h:value('height',box?.h)};
+      if(!size.w&&!size.h){sizeNote=status.textContent=v('width')||v('height')?'寬、高與目前相同，沒有變更。':'請輸入要調整的寬或高。';render();}else sizeBoxes(size);
+      body.querySelector('[data-riser-size-form] [name="width"]')?.focus({preventScroll:true});return;
+    }
     if(form.dataset.linkForm==='batch'){
       let list;try{list=batchTargets(form).list;}catch(error){status.textContent=error.message;return;}
       if(!list.length){status.textContent='沒有符合條件的設備。';return;}
@@ -1933,7 +2097,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
   dialog.addEventListener('dblclick',event=>{
     const grip=editLayout&&event.target.closest('[data-riser-resize]');if(!grip)return;
     const key=prefix()+grip.dataset.riserResize,o=pending[key];if(!o||!('w' in o||'h' in o))return;
-    const {w,h,...rest}=o;pending[key]=rest;status.textContent='已還原方框大小，按「儲存版面」後生效。';render();
+    const {w,h,...rest}=o;pending[key]=rest;status.textContent='已還原方框大小，按「儲存版面」後生效。';sizeBox=grip.dataset.riserResize;sizeTarget='box';sizeNote='';render();
   });
   dialog.onclick=async event=>{
     // 拖曳移動圖面或設備後放開，不當作點選。
@@ -1947,6 +2111,15 @@ async function openConstructionRiser(projectId,{onClose}={}){
     if(target.hasAttribute('data-riser-tab')){if(cancelLayoutEdit())status.textContent='已取消未儲存的版面調整。';exitLinkMode();tab=target.dataset.riserTab;selected=null;selectedEdge=null;nodeLinkEdit=null;render();return;}
     // 調整版面：還原選取線路的走線（接點邊與中段位置都回到自動）。
     if(target.hasAttribute('data-riser-route-reset')){if(editLayout&&selectedEdge){delete pending[prefix()+'edge:'+selectedEdge];status.textContent='已還原這條線路的走線，按「儲存版面」後生效。';render();}return;}
+    if(target.hasAttribute('data-riser-route-close')){selectedEdge=null;render();return;}
+    if(target.hasAttribute('data-riser-size-auto')){sizeBoxes(null);return;}
+    if(target.hasAttribute('data-riser-building-move')||target.hasAttribute('data-riser-building-default')){
+      if(!editLayout)return;let names=buildingOrder();const name=target.dataset.building,at=names.indexOf(name),step=Number(target.dataset.riserBuildingMove)||0;
+      if(!step)names=riserSortBuildings(names,{});else{if(at<0||at+step<0||at+step>=names.length)return;names.splice(at,1);names.splice(at+step,0,name);}
+      reorderBuildings(names,step?`已將 ${name} 往${step<0?'左':'右'}移`:'建築物已依名稱排列');
+      // 連續按時焦點留在同一棟的按鈕；移到最旁邊時改到另一個方向的按鈕。
+      if(step){const own=[...body.querySelectorAll('[data-riser-building-move]')].filter(b=>b.dataset.building===name&&!b.disabled);(own.find(b=>Number(b.dataset.riserBuildingMove)===step)||own[0])?.focus({preventScroll:true});}
+      return;}
     if(target.hasAttribute('data-riser-undo')){undoMove();return;}
     // 在圖面上新增線路：進入或結束拉線模式、重新選擇圖塊、對調起點與終點（連接埠一起對調）。
     if(target.hasAttribute('data-riser-link-mode')){exitLinkMode();linkMode=target.dataset.riserLinkMode==='on'&&canManage&&!editLayout;selected=null;selectedEdge=null;nodeLinkEdit=null;moveNote='';status.textContent='';render();showCanvas();return;}
@@ -1954,9 +2127,11 @@ async function openConstructionRiser(projectId,{onClose}={}){
     if(target.hasAttribute('data-draw-link-swap')){if(!drawLink)return;const {from_port='',to_port='',...rest}=drawLink.values;drawLink={...drawLink,swap:!drawLink.swap,values:{...rest,from_port:to_port,to_port:from_port}};render();body.querySelector('[data-draw-link-swap]')?.focus({preventScroll:true});return;}
     if(target.hasAttribute('data-riser-layout')){
       const action=target.dataset.riserLayout;
-      if(action==='edit'){if(layoutSaving)await layoutSaving;moveNote='';editLayout=true;pending=JSON.parse(JSON.stringify(layoutState.overrides||{}));selected=null;selectedEdge=null;nodeLinkEdit=null;status.textContent='調整版面：拖曳設備或群組移動位置、拖曳方框右下角調整大小；點選線路可指定接點邊，拖曳線路上的圓點移動該段轉折。';render();return;}
+      if(action==='edit'){if(layoutSaving)await layoutSaving;moveNote='';editLayout=true;pending=JSON.parse(JSON.stringify(layoutState.overrides||{}));selected=null;selectedEdge=null;nodeLinkEdit=null;
+        sizeBox=target.dataset.riserSizeOpen||null;sizeTarget='box';sizeNote='';status.textContent='調整版面：拖曳設備或群組移動位置；點選方框可輸入寬、高，或拖曳右下角調整大小；點選線路可指定接點邊，拖曳線路上的圓點移動該段轉折。';render();
+        viewer.host?.scrollIntoView({block:'start'});if(sizeBox){const input=body.querySelector('[data-riser-size-form] [name="width"]');input?.focus({preventScroll:true});input?.select();}return;}
       if(action==='cancel'){cancelLayoutEdit();status.textContent='';render();return;}
-      if(action==='reset'){for(const key of Object.keys(pending))if(tab==='topology'?key.startsWith('topo:'):!key.startsWith('topo:'))delete pending[key];status.textContent='已還原自動排列，按「儲存版面」後生效。';render();return;}
+      if(action==='reset'){const ordered=tab!=='topology'&&Object.keys(riserBuildingKeys(pending)).length;for(const key of Object.keys(pending))if(tab==='topology'?key.startsWith('topo:'):!key.startsWith('topo:')&&!key.startsWith(RISER_BUILDING))delete pending[key];sizeNote='';status.textContent=`已還原自動排列${ordered?'（保留建築物順序，可按「依名稱排列」還原）':''}，按「儲存版面」後生效。`;render();return;}
       if(action==='save'){const overrides=riserPackOverrides(pending,devices);if(Object.keys(overrides).length>2000){status.textContent='手動調整的元件過多（上限 2000 個）。';return;}
         void run(async()=>{await apiRequest({operation:'save_construction_riser_layout',payload:{project_id:projectId,overrides,row_version:layoutState.row_version}});editLayout=false;pending={};moves=[];},'已儲存版面。');return;}
     }
