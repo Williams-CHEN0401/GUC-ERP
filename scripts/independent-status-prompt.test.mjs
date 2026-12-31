@@ -13,7 +13,7 @@ test('declining close never mutates the work or log',async()=>{
  const f=fixture({yes:false});await f.ctx.promptCloseWorkContent('l');assert.equal(f.calls.length,0);assert.equal(f.project.status,'in_progress');
 });
 test('explicit close sends a narrow versioned action; daily status is unchanged',async()=>{
- const f=fixture();await f.ctx.promptCloseWorkContent('l');assert.equal(f.calls.length,1);assert.equal(f.calls[0][0],'close_work_content');assert.deepEqual(JSON.parse(JSON.stringify(f.calls[0][1])),{id:'p',row_version:3,work_log_id:'l'});assert.equal(f.ctx.state.siteData.logs[0].status,'in_progress');assert.match(f.toasts[0][0],/已結案/);
+ const f=fixture();await f.ctx.promptCloseWorkContent('l');assert.equal(f.calls.length,1);assert.equal(f.calls[0][0],'close_work_content');assert.deepEqual(JSON.parse(JSON.stringify(f.calls[0][1])),{id:'p',row_version:3,work_log_id:'l'});assert.equal(f.ctx.state.siteData.logs[0].status,'in_progress');assert.match(f.toasts[0][0],/已結案.*報價單.*請款中/);
 });
 test('unauthorized, project-scoped and already closed work never submits',async()=>{
  for(const options of [{allowed:false},{scoped:true},{closed:true}]){const f=fixture(options);await f.ctx.promptCloseWorkContent('l');assert.equal(f.calls.length,0);assert.equal(f.prompts.length,0);}
