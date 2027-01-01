@@ -721,7 +721,7 @@ function requestWebsite(request:Request,params:URLSearchParams,operation='',payl
  const siteModules=['phone','monitoring','monitoring_import','equipment','history','credentials'];
  // These commands check the service/kind-specific RBAC inside their handlers.
  // Website routing must include them without assigning a generic module grant.
- const siteOperation=siteModules.includes(operationPermission(operation,payload)?.module||'')||['import_site_spreadsheet','save_site_spreadsheet_template','create_site_drawing_batch','manage_site_drawing'].includes(operation);
+ const siteOperation=siteModules.includes(operationPermission(operation,payload)?.module||'')||['import_site_spreadsheet','save_site_spreadsheet_template','create_site_drawing_batch','manage_site_drawing','manage_site_construction_view'].includes(operation);
  if(system==='site'){
   const siteScopes=['session','sites','site_customer','site_navigation','crm','construction_plans','nas_upload_context','site_spreadsheet','access_device_import','site_construction_views','site_construction_view','site_drawings','site_drawing_file','site_drawing_upload_context'];
   const siteEntity=/^(phone_|monitoring_|equipment_history)/.test(entity)||['audit_logs','maintenance_workers','customer_service_management','customers','projects','shared_work_log'].includes(entity);
@@ -1603,7 +1603,7 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     return importSiteSpreadsheet(payload,user);
   }
   // 案場圖面：登記已寫入 NAS 的圖面、修改／刪除（封存）／還原。設備權限、客戶私有範圍、NAS 路徑與版本由資料庫函式在同一交易內檢查。
-  if(operation==="create_site_drawing_batch"||operation==="manage_site_drawing"){
+  if(operation==="create_site_drawing_batch"||operation==="manage_site_drawing"||operation==="manage_site_construction_view"){
     if(!user)throw Error("請先登入。");
     if(user.project_scoped)throw new Error("您的帳號沒有執行此操作的權限。");
     requirePermission(user,"site");
@@ -1613,6 +1613,8 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
       return rpc("register_site_drawings_v1",{p_actor_user_id:user.id,p_customer_id:customerId,p_service_id:serviceId,p_rows:payload.rows});
     }
     if(!uuid(payload.id)||!Number.isInteger(payload.row_version)||!["update","archive","restore"].includes(text(payload.action)))throw new Error("請重新讀取圖面後再操作。");
+    // ERP 同步的圖面：修改只影響案場顯示，刪除只在案場移除（可還原），ERP 原圖不變。
+    if(operation==="manage_site_construction_view")return rpc("manage_site_construction_view_v1",{p_actor_user_id:user.id,p_view_id:payload.id,p_payload:payload});
     return rpc("manage_site_drawing_v1",{p_actor_user_id:user.id,p_asset_id:payload.id,p_payload:payload});
   }
   if(operation==="set_construction_item_completed"){
@@ -2987,7 +2989,7 @@ async function handleRequest(request: Request) {
       if(scopeName==="site_construction_views"){
         const customerId=uuid(params.get("customer_id")),serviceId=uuid(params.get("service_id"));
         if(!customerId||!serviceId)throw new Error("請選擇客戶與承攬內容。");
-        return json({...await rpc("site_construction_views_v1",{p_actor_user_id:user.id,p_customer_id:customerId,p_service_id:serviceId}) as Row,scope:scopeName,current_user:publicUser(user),errors:[]});
+        return json({...await rpc("site_construction_views_v1",{p_actor_user_id:user.id,p_customer_id:customerId,p_service_id:serviceId,p_include_removed:params.get("include_archived")==="1"}) as Row,scope:scopeName,current_user:publicUser(user),errors:[]});
       }
       if(scopeName==="site_construction_view"){
         const viewId=uuid(params.get("view_id"));if(!viewId)throw new Error("圖面編號不正確。");

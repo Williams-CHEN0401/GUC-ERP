@@ -156,11 +156,11 @@ test('gateway routes site drawing scopes and operations through the site website
     assert.ok(gateway.includes(`'${scope}'`), `${scope} 必須列在案場網站範圍`);
     assert.ok(gateway.includes(`scopeName==="${scope}"`), `${scope} 必須有讀取處理`);
   }
-  assert.match(gateway, /'create_site_drawing_batch','manage_site_drawing'\]\.includes\(operation\)/);
+  assert.match(gateway, /'create_site_drawing_batch','manage_site_drawing'[,\]]/);
   assert.match(gateway, /rpc\("register_site_drawings_v1"/);
   assert.match(gateway, /rpc\("manage_site_drawing_v1"/);
   assert.match(gateway, /filter\(asset=>!asset\.construction_plan_id&&!asset\.drawing_kind\)/, '案場圖面不可出現在一般附件快照');
-  assert.match(gateway, /operation==="create_site_drawing_batch"\|\|operation==="manage_site_drawing"\)\{\s*if\(!user\)[^\n]*\n\s*if\(user\.project_scoped\)/);
+  assert.match(gateway, /operation==="create_site_drawing_batch"\|\|operation==="manage_site_drawing"[^\n]*\)\{\s*if\(!user\)[^\n]*\n\s*if\(user\.project_scoped\)/);
 });
 
 test('migration keeps one attachment index, guards site drawings and grants only service_role', () => {
