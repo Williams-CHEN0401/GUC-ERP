@@ -64,7 +64,7 @@ function riserDevices(plans){
   const map=new Map();
   for(const plan of plans||[])for(const p of plan.drawing_points||[]){
     if(!p.id)continue;const current=map.get(p.id)||{id:p.id,code:p.code,plans:[]};
-    for(const key of ['name','type','model','building','floor','location','note'])if(!current[key]&&p[key])current[key]=p[key];
+    for(const key of ['name','type','model','building','floor','location','note'])if(!current[key]&&p[key]){current[key]=p[key];if(key==='name'&&p.name_source)current.name_source=p.name_source;}
     current.code=p.code;current.plans.push(plan.content);map.set(p.id,current);
   }
   for(const d of map.values()){d.floorLabel=equipmentFloor(d)||UNKNOWN_FLOOR;d.buildingLabel=String(d.building||'').trim()||UNKNOWN_BUILDING;}
@@ -156,7 +156,7 @@ function riserLinkPayload(link,changes,plans,devices){
 function riserDeviceOptionsHtml(list,value){
   const buildings=new Map();
   for(const d of [...list].sort((a,b)=>naturalCompare(a.code,b.code)))buildings.set(d.buildingLabel,[...(buildings.get(d.buildingLabel)||[]),d]);
-  const option=d=>`<option value="${esc(d.id)}" ${d.id===value?'selected':''}>${esc(`${d.code}${d.name&&d.name!==d.code?' '+d.name:''}（${d.buildingLabel} ${d.floorLabel}）`)}</option>`;
+  const option=d=>`<option value="${esc(d.id)}" ${d.id===value?'selected':''}>${esc(`${d.code}${equipmentOwnName(d)?' '+equipmentOwnName(d):''}（${d.buildingLabel} ${d.floorLabel}）`)}</option>`;
   const order=[...buildings.keys()].sort((a,b)=>a===UNKNOWN_BUILDING?1:b===UNKNOWN_BUILDING?-1:naturalCompare(a,b));
   return order.length>1?order.map(b=>`<optgroup label="${esc(b)}">${buildings.get(b).map(option).join('')}</optgroup>`).join(''):order.flatMap(b=>buildings.get(b)).map(option).join('');
 }
@@ -528,13 +528,13 @@ function riserBoxContent(box,size={},m=RISER_GEOMETRY){
   if(box.kind==='node'){
     fit(m.min.node,m.nodeW);const d=box.device||{},room=maxW-T.x-right;
     const t=put('title',riserWrapText(d.code,font.title[0],room,{bold:true,measure}),T.x,T.title,T.titleStep);
-    put('sub',riserWrapText(d.name||d.type||'',font.sub[0],room,{measure}),T.x,t+T.sub,T.subStep);
+    put('sub',riserWrapText((d.name_source==='auto'?'':d.name)||d.type||'',font.sub[0],room,{measure}),T.x,t+T.sub,T.subStep);
   }else if(box.kind==='group'){
     fit(m.min.group,m.groupW);const g=box.group,room=maxW-T.x-right;
     const t=put('title',riserWrapText(riserGroupLabel(g.devices.map(x=>x.code)),font.title[0],room,{bold:true,measure}),T.x,T.title,T.titleStep);
     let y=put('sub',riserWrapText(`${g.type||'終端設備'}｜${m.hint[box.open?0:1]}`,font.sub[0],room,{measure}),T.x,t+T.sub,T.subStep)+T.rows;
     if(box.open)for(const x of [...g.devices].sort((p,q)=>naturalCompare(p.code,q.code)))
-      y=put('row',riserWrapText(`${x.code} ${x.name&&x.name!==x.code?x.name:x.location||''}`,font.row[0],maxW-T.rowX-right,{measure}),T.rowX,y+T.row,T.rowStep,{device:x.id});
+      y=put('row',riserWrapText(`${x.code} ${equipmentOwnName(x)||(x.name_source==='auto'?'':x.location)||''}`,font.row[0],maxW-T.rowX-right,{measure}),T.rowX,y+T.row,T.rowStep,{device:x.id});
   }else{
     fit(m.min.unlinked,m.groupW);const room=maxW-12-right;
     const t=put('title',riserWrapText(`${box.label||'尚未指定配線目的地'} × ${box.devices.length}`,font.title[0],room,{bold:true,measure}),12,T.title,T.titleStep);
@@ -1111,7 +1111,7 @@ function riserChecks(devices,links,specs=new Map()){
   if(far.length)out.push({level:'warn',title:'網路線長度超過 90 公尺（待確認）',detail:`${far.map(l=>l.cable_no||devices.get(l.from_equipment_id)?.code).join('、')}：銅纜水平佈線永久鏈路一般以 90 公尺為上限（TIA-568／ISO/IEC 11801），請確認設計或改用光纖。`});
   const cross=links.filter(l=>devices.get(l.from_equipment_id)?.buildingLabel!==devices.get(l.to_equipment_id)?.buildingLabel);
   if(cross.length)out.push({level:'pending',title:'跨建築物線路（待確認）',detail:`${cross.length} 條，請確認骨幹路徑、引進管路與線材等級。`});
-  const nofloor=[...devices.values()].filter(d=>d.floorLabel===UNKNOWN_FLOOR);if(nofloor.length)out.push({level:'pending',title:'樓層未設定',detail:`${nofloor.length} 台設備無法放入樓層，請填寫「所屬樓層」或設置區域（例如 2F）。`});
+  const nofloor=[...devices.values()].filter(d=>d.floorLabel===UNKNOWN_FLOOR);if(nofloor.length)out.push({level:'pending',title:'樓層未設定',detail:`${nofloor.length} 台設備無法放入樓層，請填寫「所屬樓層」（例如 2F）。`});
   // PoE 供電預算。
   const poe=[...devices.values()].filter(d=>riserNumber(spec(d.id).poe_budget_watts)>0).sort((a,b)=>naturalCompare(a.code,b.code)),poeOk=[];
   if(!poe.length)out.push({level:'unknown',title:'PoE 供電預算',detail:'無法判定：尚未在「設備規格」填寫交換器的 PoE 供電預算（W）。'});
@@ -1531,7 +1531,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
     if(!selected&&linkMode)return '';
     if(!selected)return `<p class="form-sync-hint">點選設備可查看資料與上下游線路（會以高亮顯示）；點選線路可查看起點、終點與施工狀態；點選設備群組可展開個別設備。點選交換器等配線節點可${canManage?'設定':'查看'}它與其他交換器的連接（上聯、下聯與連接埠）。${canManage?'直接拖曳設備或設備群組即可調整位置（手機、平板先按住約半秒再拖曳），線路與樓層標示會跟著移動，放開後自動儲存並縮放到完整顯示圖面（已自行放大或移動圖面時保持不變，按「適應視窗」恢復），可按「復原移動」還原。用滑鼠拖曳建築物名稱可調整左右順序；要輸入方框的寬高、調整建築物順序或線路走向請按「調整版面」。要連接兩個圖塊請按「新增線路」。':''}</p>`;
     const d=devices.get(selected);if(!d)return '';const rel=riserRelated(layout.links,selected),own=links.filter(l=>l.from_equipment_id===d.id||l.to_equipment_id===d.id);
-    return `<h3>${esc(d.code)} ${esc(d.name&&d.name!==d.code?d.name:'')}</h3><p>${esc([d.type,d.model].filter(Boolean).join('／')||'未填類型')}｜${esc(d.buildingLabel)} ${esc(d.floorLabel)}${d.location&&d.location!==d.floorLabel?' '+esc(d.location):''}｜施工主項目：${esc([...new Set(d.plans)].join('、'))}</p>${specText(d.id)}
+    return `<h3>${esc(d.code)} ${esc(equipmentOwnName(d))}</h3><p>${esc([d.type,d.model].filter(Boolean).join('／')||'未填類型')}｜${esc(d.buildingLabel)} ${esc(d.floorLabel)}${d.location&&d.location!==d.floorLabel?' '+esc(d.location):''}｜施工主項目：${esc([...new Set(d.plans)].join('、'))}</p>${specText(d.id)}
       <p>上游：${esc([...rel.up].map(code).join(' → ')||'無')}｜下游：${rel.down.size?esc([...rel.down].map(code).sort(naturalCompare).slice(0,20).join('、'))+(rel.down.size>20?` 等 ${rel.down.size} 台`:''):'無'}</p>
       <p>直接連接的線路 ${own.length} 條${own.length?'：'+own.map(l=>`${esc(l.cable_no||'未編號')}（${esc(l.cable_type||'線材待設定')}，${CABLE_STATUS[l.status]}）`).slice(0,8).join('、'):''}</p>
       ${canManage&&!editLayout&&!linkMode&&boxOf(layout,d.id)?`<div class="construction-plan-actions"><button type="button" class="outline" data-riser-layout="edit" data-riser-size-open="${esc(boxOf(layout,d.id))}">調整方框大小</button></div>`:''}
@@ -1707,7 +1707,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
       ${canManage?`<div class="construction-plan-actions"><button type="button" class="primary" data-spec-save ${specDraft.size?'':'disabled'}>儲存規格變更（${specDraft.size} 台）</button>${specDraft.size?'<button type="button" class="outline" data-spec-discard>放棄變更</button>':''}</div>`:''}
       <p class="roster-total">符合 <b>${rows.length}</b> 台${rows.length>shown.length?`，顯示前 ${shown.length} 台，請以類型、樓層或搜尋縮小範圍`:''}</p>
       <div class="roster-table-scroll"><table class="roster-table riser-spec-table"><thead><tr><th>設備編號</th><th>名稱／類型</th><th>樓層</th>${fields.map(f=>`<th>${esc(f[1])}</th>`).join('')}<th>安裝機櫃</th><th>備註</th></tr></thead><tbody>
-      ${shown.map(d=>`<tr><th scope="row" data-label="設備編號">${esc(d.code)}</th><td data-label="名稱／類型">${esc(d.name&&d.name!==d.code?d.name:'')}<small>${esc(d.type||'未填類型')}</small></td><td data-label="樓層">${esc(d.floorLabel)}</td>${fields.map(f=>`<td data-label="${esc(f[1])}">${cell(d,f)}</td>`).join('')}<td data-label="安裝機櫃">${rack(d)}</td><td data-label="備註">${note(d)}</td></tr>`).join('')||`<tr><td colspan="${fields.length+5}">沒有符合條件的設備。</td></tr>`}</tbody></table></div>`;
+      ${shown.map(d=>`<tr><th scope="row" data-label="設備編號">${esc(d.code)}</th><td data-label="名稱／類型">${esc(equipmentOwnName(d))}<small>${esc(d.type||'未填類型')}</small></td><td data-label="樓層">${esc(d.floorLabel)}</td>${fields.map(f=>`<td data-label="${esc(f[1])}">${cell(d,f)}</td>`).join('')}<td data-label="安裝機櫃">${rack(d)}</td><td data-label="備註">${note(d)}</td></tr>`).join('')||`<tr><td colspan="${fields.length+5}">沒有符合條件的設備。</td></tr>`}</tbody></table></div>`;
   }
   function checksTab(){
     const labels={warn:'需處理',pending:'待確認',unknown:'無法判定',ok:'符合'};

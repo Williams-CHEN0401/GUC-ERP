@@ -158,14 +158,14 @@ test('roster import follows the file main item, finds a header below a title row
   assert.match(result[2].errors.join(),/找不到施工主項目「設備安裝」/);
   const noPlan=c.validateRosterImport([['設備編號'],['A1']],{plans,current:plans[1]});assert.equal(noPlan.planColumn,false);assert.equal(noPlan[0].plan.id,'two');
 });
-test('roster import keeps blank cells and fills area/building from the same device in another main item (土庫國小廣播喇叭)',()=>{
+test('roster import keeps blank cells and fills building/floor from the same device in another main item (土庫國小廣播喇叭)',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
-  const plans=[{id:'pipe',content:'配管作業',can_manage:true,drawing_points:[{code:'SPK-C-01',location:'1F',building:'行政大樓',type:'廣播喇叭'}],items:[]},
-    {id:'install',content:'設備安裝',can_manage:true,drawing_points:[{code:'SPK-C-01',location:'',building:'行政大樓',type:'廣播喇叭',name:'喇叭'}],items:[]}];
-  const r=c.validateRosterImport([['設備編號','設備名稱','設置區域','所屬建築物','對應施工主項目'],['SPK-C-01','','','','設備安裝'],['SPK-C-09','新喇叭','','','設備安裝']],{plans,current:plans[1]});
-  assert.equal(r[0].point.location,'1F','blank area takes the value from 配管作業');assert.equal(r[0].point.building,'行政大樓');assert.equal(r[0].point.name,'喇叭','blank cell keeps the existing value');
-  assert.equal(r[0].action,'更新');assert.equal(r[1].point.location,'');
-  assert.equal(c.rosterSiblingValue(plans,plans[1],'SPK-C-01','location'),'1F');
+  const plans=[{id:'pipe',content:'配管作業',can_manage:true,drawing_points:[{code:'SPK-C-01',floor:'1F',building:'行政大樓',type:'廣播喇叭'}],items:[]},
+    {id:'install',content:'設備安裝',can_manage:true,drawing_points:[{code:'SPK-C-01',building:'行政大樓',type:'廣播喇叭',name:'喇叭'}],items:[]}];
+  const r=c.validateRosterImport([['設備編號','設備名稱','所屬樓層','所屬建築物','對應施工主項目'],['SPK-C-01','','','','設備安裝'],['SPK-C-09','新喇叭','','','設備安裝']],{plans,current:plans[1]});
+  assert.equal(r[0].point.floor,'1F','blank floor takes the value from 配管作業');assert.equal(r[0].point.building,'行政大樓');assert.equal(r[0].point.name,'喇叭','blank cell keeps the existing value');
+  assert.equal(r[0].action,'更新');assert.equal(r[1].point.floor,undefined);assert.equal(r[1].point.name_source,'custom');assert.equal(r[0].point.name_source,undefined,'既有沒有標記的名稱不補標記');
+  assert.equal(c.rosterSiblingValue(plans,plans[1],'SPK-C-01','floor'),'1F');
 });
 test('roster import links devices to drawings by title within the drawing owner roster',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
@@ -214,7 +214,7 @@ test('roster import validates headers, duplicate codes, unknown plans and sub-it
   const plans=[{id:'p',content:'配管作業',can_manage:true,drawing_points:[{code:'CAM10',location:'1F',name:'舊名'}],items:[{id:'o',title:'總務處大樓配管施工'}]}];
   const rows=[['設備編號','設備名稱','設備類型','對應施工主項目','對應施工子項目'],['CAM10','總務處走廊','監視攝影機','配管作業','總務處大樓配管施工'],['CAM80','新設備','','','']];
   const result=c.validateRosterImport(rows,{plans,current:plans[0]});
-  assert.equal(result[0].action,'更新');assert.equal(result[0].point.location,'1F');assert.equal(result[0].items[0].id,'o');
+  assert.equal(result[0].action,'更新');assert.equal(result[0].point.location,'1F','舊資料的欄位在搬移前保留');assert.equal(result[0].items[0].id,'o');
   assert.equal(result[1].action,'新增');
   const partial=c.validateRosterImport([['設備編號','設備類型'],['CAM10','監視攝影機']],{plans,current:plans[0]});
   assert.equal(partial[0].point.name,'舊名');assert.equal(partial[0].point.type,'監視攝影機');
@@ -919,22 +919,22 @@ test('riser cable list sorts by cable number, from or to device code, naturally,
 test('roster adds devices from other main items with the same identity and details, skipping devices already listed',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
   const plans=[
-    {id:'pipe',content:'配管作業',drawing_points:[{id:'c1',code:'CAM1',name:'',location:'停車場'},{id:'s1',code:'SPK1',name:'喇叭',type:'廣播喇叭',location:'穿堂',building:'行政大樓'}]},
-    {id:'inst',content:'設備安裝',drawing_points:[{id:'c1',code:'CAM1',name:'停車場攝影機',type:'網路攝影機',model:'IPC-1',location:'',building:'活動中心',floor:'1F',note:'高處'},{id:'c2',code:'cam2',name:'走廊',location:'2F'}]},
+    {id:'pipe',content:'配管作業',drawing_points:[{id:'c1',code:'CAM1',name:''},{id:'s1',code:'SPK1',name:'行政大樓-SPK1',name_source:'auto',type:'廣播喇叭',building:'行政大樓'}]},
+    {id:'inst',content:'設備安裝',drawing_points:[{id:'c1',code:'CAM1',name:'停車場攝影機',type:'網路攝影機',model:'IPC-1',building:'活動中心',floor:'1F',note:'高處'},{id:'c2',code:'cam2',name:'走廊',floor:'2F'}]},
     {id:'net',content:'網路佈線',drawing_points:[{id:'c2',code:'CAM2'}]},
   ];
   // 各欄取第一個有值的主項目；同編號（不分大小寫）已在目前主項目的設備不列出。
   assert.deepEqual(plain(c.rosterOtherPlanDevices(plans,plans[2])),[
-    {point:{code:'CAM1',id:'c1',name:'停車場攝影機',type:'網路攝影機',model:'IPC-1',location:'停車場',building:'活動中心',floor:'1F',note:'高處'},plans:['配管作業','設備安裝']},
-    {point:{code:'SPK1',id:'s1',name:'喇叭',type:'廣播喇叭',location:'穿堂',building:'行政大樓'},plans:['配管作業']},
+    {point:{code:'CAM1',id:'c1',name:'停車場攝影機',type:'網路攝影機',model:'IPC-1',building:'活動中心',floor:'1F',note:'高處'},plans:['配管作業','設備安裝']},
+    {point:{code:'SPK1',id:'s1',name:'行政大樓-SPK1',name_source:'auto',type:'廣播喇叭',building:'行政大樓'},plans:['配管作業']},
   ]);
-  assert.deepEqual(plain(c.rosterOtherPlanDevices(plans,plans[0])),[{point:{code:'cam2',id:'c2',name:'走廊',location:'2F'},plans:['設備安裝','網路佈線']}]);
+  assert.deepEqual(plain(c.rosterOtherPlanDevices(plans,plans[0])),[{point:{code:'cam2',id:'c2',name:'走廊',floor:'2F'},plans:['設備安裝','網路佈線']}]);
   assert.deepEqual(plain(c.rosterOtherPlanDevices([plans[0]],plans[0])),[]);
   // 寫入沿用批次建立設備的伺服器流程（只加入目前主項目）；子項目都適用全部時不提供指派，避免其他子項目變成未指派。
   const ui=readFileSync(new URL('../construction-roster.js',import.meta.url),'utf8');
   assert.match(ui,/operation:'batch_construction_roster',payload:\{project_id:projectId,plans:\[current\.id\],versions:versions\(\),points,assign_item_id:item\?\.id\|\|null\}/);
   assert.match(ui,/const assign=planUsesAssignment\(current\)\?/);
-  assert.match(ui,/singleForm\(current\)\+batchForm\(current\)\+fromPlansPanel\(current\)\+wiringPanel\(\)\+importPanel\(\)/);
+  assert.match(ui,/batchForm\(current\)\+singleForm\(current\)\+fromPlansPanel\(current\)\+wiringPanel\(\)\+importPanel\(\)/);
 });
 test('roster site sync selection: writable devices selected by default, unchecked codes excluded case-insensitively',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
@@ -981,10 +981,10 @@ test('roster device list sorts by column (header buttons and sort menu), natural
   assert.equal(codes(c.rosterSortPoints(pts,{key:'name',direction:'asc'},value)),'CAM1,CAM2,CAM10,SW01');
   assert.equal(codes(c.rosterSortPoints(pts,{key:'type',direction:'desc'},value)),'SW01,CAM2,CAM1,CAM10');
   assert.equal(pts[0].code,'CAM10','排序不改動清冊資料');
-  assert.deepEqual([...vm.runInContext('ROSTER_SORTS',c)].map(([key])=>key),['code','name','type','location','building','wiring','item']);
+  assert.deepEqual([...vm.runInContext('ROSTER_SORTS',c)].map(([key])=>key),['code','name','type','building','floor','wiring','item']);
   // 畫面：表頭排序按鈕與表格上方的排序選單；排序只重畫表格。
   const src=readFileSync(new URL('../construction-roster.js',import.meta.url),'utf8');
-  for(const key of ['code','name','type','location','building','item'])assert.match(src,new RegExp(`sortHead\\('${key}'\\)`));
+  for(const key of ['code','name','type','building','floor','item'])assert.match(src,new RegExp(`sortHead\\('${key}'\\)`));
   assert.match(src,/showWiring\?sortHead\('wiring'\):''/);
   assert.match(src,/<select data-roster-sort>/);
   assert.match(src,/data-roster-list><table class="roster-table">/);

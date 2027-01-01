@@ -1,6 +1,7 @@
 // 施工規劃清冊同步到案場承攬系統：網路線號與機櫃（只補空白）的資料庫驗證。
 // 在隔離 PostgreSQL 容器（預設測試站 guc-test-supabase-db，可用 RISER_DB_CONTAINER／RISER_DB_NAME 指定預演容器；拒絕正式資料庫容器）的同一個交易內：
 // 1. 套用 20261213100000_roster_site_sync_cable_cabinet.sql（取代 sync_construction_roster_site_v1；已套用時同內容重建）。
+//    已套用 20270102090000（自動編號與名稱來源）的資料庫使用目前的同步函式，不換回舊版，確認網路線號與機櫃的規則不變。
 // 2. 在案場的施工規劃清冊加入驗證用設備（隨機編號）：交換器 3 台、攝影機 6 台、網路機櫃 1 台；設備規格（機櫃容量、交換器 A 安裝於機櫃）；
 //    線路：攝影機 1～4 接 A（舊資料的線號＝設備編號、過去編號的線號、自訂線號）、B／C 上聯到 A、C 另上聯到 B、攝影機 5 接 B（自訂線號）、攝影機 6 直接接機櫃；
 //    案場承攬系統已有攝影機 1（已填網路線號）與攝影機 2（已填機櫃）。
@@ -43,7 +44,8 @@ const c=vm.createContext({document:{addEventListener(){}},window:{addEventListen
 for(const file of ['../construction-v2.js','../construction-riser.js'])vm.runInContext(readFileSync(new URL(file,import.meta.url),'utf8'),c);
 
 // 驗證用設備（隨機編號，不與既有設備或案場設備重複）。
-const tag=randomUUID().slice(0,6).toUpperCase(),point=(code,type,name)=>({id:randomUUID(),code:`${code}-${tag}`,name,type,location:'清冊同步驗證',building:'清冊同步驗證',floor:'1F'});
+const current=psql("select to_regclass('public.construction_equipment_types') is not null;")[0]==='t';
+const tag=randomUUID().slice(0,6).toUpperCase(),point=(code,type,name)=>({id:randomUUID(),code:`${code}-${tag}`,name,type,building:'清冊同步驗證',floor:'1F'});
 const [A,B,C]=['VSW1','VSW2','VSW3'].map(code=>point(code,'PoE 交換器','驗證交換器'));
 const cams=[1,2,3,4,5,6].map(n=>point('VCAM'+n,'監視攝影機','驗證攝影機'));
 const rack=point('VRK','網路機櫃','驗證機櫃'),added=[A,B,C,rack,...cams],[cam1,cam2,cam3,cam4,cam5,cam6]=cams;
@@ -73,7 +75,7 @@ const before=psql(fingerprintSql)[0];
 
 const out=psql(`begin;
 set local lock_timeout='5s';
-${migration}
+${current?'':migration}
 select public.save_construction_roster_v1('${admin}'::uuid,'${plan.id}'::uuid,jsonb_build_object(
   'points',(select drawing_points from public.construction_plans where id='${plan.id}')||${lit(JSON.stringify(added))}::jsonb,
   'versions',jsonb_build_object('${plan.id}',(select row_version from public.construction_plans where id='${plan.id}')))) is not null;

@@ -82,7 +82,7 @@ function equipmentTypeIconUrl(key){return `/assets/equipment-icons/types/${key||
 function equipmentDeviceIconUrl(type){return equipmentTypeIconUrl(equipmentTypeIconKey(type));}
 // 配線節點：機房、配線架、機櫃、弱電箱、交換器、控制器與主機，以及影像分配器與接收器（昇位圖中作為線路匯集點）。
 function isWiringNodeType(type){return /(機房|電信室|配線架|機櫃|rack|\bmdf\b|\bidf\b|弱電箱|接線箱|收容箱|交換器|switch|集線器|控制器|控制主機|錄影主機|\bnvr\b|主機|擴大機)/i.test(String(type||''))||['splitter','receiver'].includes(equipmentAvRole(type));}
-// 所屬樓層：優先使用清冊的「所屬樓層」，否則由設置區域辨識（例如「2F 走廊」「B1F」「RF」「屋頂」）。
+// 所屬樓層：使用清冊的「所屬樓層」。設置區域已停用，只有先前發布的圖面快照仍可能帶有該欄，沿用原本的辨識（例如「2F 走廊」「B1F」「RF」「屋頂」）。
 function equipmentFloor(point){
   const explicit=String(point?.floor||'').trim();if(explicit)return explicit.toUpperCase();
   const match=String(point?.location||'').normalize('NFKC').toUpperCase().match(/(B\d{1,2}F?|\d{1,3}F|RF|屋頂)/);
@@ -99,7 +99,10 @@ function equipmentIconFor(point,service,planTitle){
   const key=equipmentTypeIconKey(point?.type)||EQUIPMENT_CATEGORY_TYPE_ICON[equipmentIconKey(service?`${service.code||''} ${service.name||''}`:'')||equipmentIconKey(planTitle)];
   return equipmentTypeIconUrl(key);
 }
-function equipmentLabel(point){return [point.code,point.name,point.type,point.location].filter(Boolean).join(' · ');}
+// 設備位置（建築物＋樓層）與自訂名稱：系統暫時名稱由建築物、樓層與編號組成，和編號並列時不重複顯示。
+function equipmentPlace(point){return [point?.building,point?.floor||equipmentFloor(point)].map(v=>String(v||'').trim()).filter(Boolean).join(' ');}
+function equipmentOwnName(point){return point?.name&&point.name_source!=='auto'&&point.name!==point.code?point.name:'';}
+function equipmentLabel(point){return [point.code,equipmentOwnName(point),point.type,equipmentPlace(point)].filter(Boolean).join(' · ');}
 
 /* ---------- 子項目指派 ---------- */
 // equipment_codes 為 null：未指派。整個規劃都沒有指派時沿用舊行為（適用清冊全部設備）；
@@ -133,6 +136,49 @@ function generateEquipmentCodes({prefix,start,count,digits}){
   if(!Number.isInteger(count)||count<1||count>1000)throw Error('設備數量須為 1 至 1000。');
   if(!Number.isInteger(digits)||digits<1||digits>8)throw Error('編號位數須為 1 至 8。');
   return Array.from({length:count},(_,i)=>prefix+String(start+i).padStart(digits,'0'));
+}
+
+/* ---------- 設備自動編號與暫時名稱（規則與資料庫 20270102090000_equipment_type_codes_name_source.sql 相同） ---------- */
+// 編號＝設備類型縮寫＋流水號：同一案場、相同開頭連續編號，至少兩位，超過 99 自然進位為三位；已產生的編號不重排，新設備接在最大號之後。
+const EQUIPMENT_CODE_SOURCES={roster:'此案清冊',project:'同客戶其他工作內容',history:'曾使用的舊編號',site:'案場承攬系統'};
+function equipmentTypeKey(value){return String(value??'').normalize('NFKC').replace(/\s+/g,'').toLowerCase();}
+// 縮寫表中的編號開頭；沒有設定或已停用時回傳空字串，由使用者自行填寫。
+function equipmentTypePrefix(types,type){
+  const key=equipmentTypeKey(type);
+  return key?(types||[]).find(t=>t.is_active!==false&&equipmentTypeKey(t.name)===key)?.code_prefix||'':'';
+}
+const equipmentPrefixKey=prefix=>String(prefix??'').trim().replace(/-+$/,'').toUpperCase();
+// 編號拆成開頭與流水號（CAM01 → CAM＋1、SPK-C-08 → SPK-C＋8）；不是以 1～5 位數字結尾的編號不列入流水號。
+function equipmentCodeParts(code){
+  const match=String(code??'').trim().match(/^(.*[^0-9-]|.*[0-9](?=-))-*([0-9]{1,5})$/);
+  return match?{prefix:match[1].toUpperCase(),number:Number(match[2]),width:match[2].length}:null;
+}
+// 依伺服器提供的各開頭最大號（sequences）與已使用的編號產生新編號；同一次操作中連續取號不會重複。
+function equipmentCodeAllocator(sequences={},codes=[]){
+  const last=new Map(Object.entries(sequences||{}).map(([key,value])=>[key,{...value}])),used=new Set();
+  const note=code=>{
+    used.add(String(code).toLowerCase());const part=equipmentCodeParts(code);if(!part)return;
+    const current=last.get(part.prefix);if(!current||part.number>current.number)last.set(part.prefix,{number:part.number,width:Math.max(2,part.width),source:'roster'});
+  };
+  for(const code of codes)note(code);
+  return {
+    last:prefix=>last.get(equipmentPrefixKey(prefix))||null,
+    take(prefix,count=1,start=null){
+      const current=last.get(equipmentPrefixKey(prefix)),from=start===null||start===''?(current?.number||0)+1:Number(start);
+      const list=generateEquipmentCodes({prefix,start:from,count,digits:Math.max(2,current?.width||2)});
+      if(from+list.length-1>99999)throw Error('流水號最多到 99999，請改用其他編號開頭。');
+      const taken=list.filter(code=>used.has(code.toLowerCase()));
+      if(taken.length)throw Error(`編號 ${taken.slice(0,5).join('、')}${taken.length>5?' 等':''} 已在此案清冊，請調整起始編號。`);
+      for(const code of list)note(code);
+      return list;
+    }
+  };
+}
+// 系統暫時名稱「建築物＋樓層-編號」（采菊樓1F-CAM01）；缺建築物或樓層時省略該段，兩者都沒有時只用編號。
+function equipmentTempName(building,floor,code){
+  const clean=value=>String(value??'').replace(/\s+/g,' ').trim(),place=[...clean(building)],level=clean(floor).normalize('NFKC').toUpperCase(),own=String(code??'').trim();
+  if(!place.length&&!level)return own;
+  return place.slice(0,Math.max(0,159-[...level].length-[...own].length)).join('')+level+'-'+own;
 }
 
 /* ---------- 日期排程：預計開始日期＝施工日期＋(起始日−1)，天數以日曆天且含開工當日計算 ---------- */
