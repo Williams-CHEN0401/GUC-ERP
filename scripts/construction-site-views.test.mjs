@@ -66,7 +66,7 @@ test('gateway routes the ERP dialog, the sync operation and the site reads with 
   assert.match(gateway,/operation==="sync_construction_site_views"[\s\S]{0,200}hasConstructionPermission\(user,'construction_plans','UPDATE'\)/);
   assert.match(gateway,/drawings\.length>500\|\|!drawings\.every\(\(id:unknown\)=>!!uuid\(id\)\)/);
   assert.match(gateway,/rpc\("sync_construction_site_views_v1"/);
-  assert.match(gateway,/scopeName==="site_construction_views"[\s\S]{0,300}rpc\("site_construction_views_v1",\{p_actor_user_id:user\.id,p_customer_id:customerId,p_service_id:serviceId\}\)/);
+  assert.match(gateway,/scopeName==="site_construction_views"[\s\S]{0,300}rpc\("site_construction_views_v1",\{p_actor_user_id:user\.id,p_customer_id:customerId,p_service_id:serviceId,p_include_removed:params\.get\("include_archived"\)==="1"\}\)/);
   assert.match(gateway,/scopeName==="site_construction_view"[\s\S]{0,200}rpc\("site_construction_view_content_v1"/);
 });
 
@@ -89,6 +89,17 @@ test('first sync preselects the service drawings and the newest approved (else n
   const change=c.siteViewsChanges(synced,'cam',again);
   assert.equal(change.removed,1,'an archived drawing on the site is removed on the next sync');assert.equal(change.changed,true);
   const pa=c.siteViewsDefaults(synced,'pa');assert.deepEqual([...pa.drawings],['d3']);
+});
+
+test('drawings deleted on the site stay unticked, even when all of them were deleted; ticking one counts as an addition',()=>{
+  const c=load(),gone=id=>({service_id:'cam',view_type:'drawing',drawing_asset_id:id,removed_at:'2027-01-01T06:00:00Z',removed_by:'Williams'});
+  const all={...data,removed:[gone('d1'),gone('d2')]},draft=c.siteViewsDefaults(all,'cam');
+  assert.equal(draft.first,false);assert.deepEqual([...draft.drawings],[]);assert.equal(draft.riser,'');assert.equal(draft.topology,'');
+  assert.equal(c.siteViewsChanges(all,'cam',draft).changed,false,'opening the dialog does not propose bringing them back');
+  const some={...data,published:[{service_id:'cam',view_type:'drawing',drawing_asset_id:'d2'}],removed:[gone('d1')]},next=c.siteViewsDefaults(some,'cam');
+  assert.deepEqual([...next.drawings],['d2']);next.drawings.add('d1');assert.equal(c.siteViewsChanges(some,'cam',next).added,1);
+  assert.deepEqual([...c.siteViewsDefaults(all,'pa').drawings],['d3'],'other services are not affected');
+  assert.match(ui,/已在案場刪除/);
 });
 
 test('change summary counts additions, removals and version changes against the site',()=>{
