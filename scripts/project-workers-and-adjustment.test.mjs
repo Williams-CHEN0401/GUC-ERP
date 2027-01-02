@@ -39,7 +39,7 @@ test("新增工作日誌只帶入類型，狀態與人員獨立", () => {
   assert.doesNotMatch(handler, /ownerIds|workerIds|checkbox\.checked/);
   assert.doesNotMatch(js, /syncWorkLogWorkersFromProject/);
   assert.doesNotMatch(js, /本次施工人員請獨立選擇，不會從工作內容負責人自動帶入/);
-  assert.match(js, /僅用於工作內容管理，不會帶入工作日誌施工人員/);
+  assert.match(readFileSync(new URL('../operation-guides.js', import.meta.url), 'utf8'), /負責人只用於工作內容管理，不會自動帶入工作日誌的施工人員/);
   assert.match(js, /event\.target\.name==="projectName"/);
 });
 

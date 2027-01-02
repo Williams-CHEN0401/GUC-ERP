@@ -319,7 +319,7 @@ async function openConstructionRoster(projectId){
   const dialog=document.createElement('dialog');
   dialog.className='matrix-import-dialog project-roster roster-v2';
   dialog.setAttribute('aria-label','施工規劃清冊');
-  dialog.innerHTML=`<header class="roster-head"><div><h2>施工規劃設備清冊</h2><p>依施工主項目管理設備，並指派到施工子項目與工程圖。</p></div><button type="button" class="roster-close" data-roster-close aria-label="關閉">×</button></header>
+  dialog.innerHTML=`<header class="roster-head"><div><h2>施工規劃設備清冊</h2></div><button type="button" class="outline operation-guide-button" data-operation-guide="roster">操作說明</button><button type="button" class="roster-close" data-roster-close aria-label="關閉">×</button></header>
     <div class="roster-scroll"><div class="roster-top"><label>施工主項目<select data-roster-plan></select></label><label>搜尋設備<input type="search" data-roster-search placeholder="編號、名稱、類型、建築物、樓層、子項目"></label></div>
     <datalist id="rosterTypeOptions"></datalist>
     <div data-roster-body></div></div><output class="roster-status" role="status" aria-live="polite"></output>`;
@@ -380,8 +380,7 @@ async function openConstructionRoster(projectId){
       ${wiringFields(current)}
       ${editing?'<label class="span-all">編號異動原因（修改設備編號時填寫，會記錄在異動紀錄）<input name="rename_reason" maxlength="500" placeholder="例如：依竣工圖重新編號"></label>':''}
       <output class="span-all" data-single-preview></output>
-      <div class="construction-plan-actions"><button class="primary" data-roster-save>${editing?'儲存修改':'新增設備'}</button>${editing?'<button type="button" class="outline" data-roster-reset>取消修改</button>':''}</div></form>
-      <p class="form-sync-hint">設備名稱空白時使用暫時名稱「建築物＋樓層-編號」，變更建築物、樓層或編號會自動更新；填寫後就是自訂名稱，不會被覆蓋，清空可改回暫時名稱。名稱、類型、型號、建築物、樓層、備註會同步此案各施工規劃的同編號設備。${wiring.canManage?'配線目的地與所屬系統直接寫入昇位圖的線路（同一筆資料），線材、規格、連接埠與長度請到昇位圖設定。':''}修改設備編號會一併更新此案各施工規劃、子項目指派、工程圖定位、施工日誌設備進度與已同步到案場承攬系統的設備，並留下異動紀錄；可用舊編號搜尋。實體設備汰換請新增設備，不要以修改編號代替。</p></details>`;
+      <div class="construction-plan-actions"><button class="primary" data-roster-save>${editing?'儲存修改':'新增設備'}</button>${editing?'<button type="button" class="outline" data-roster-reset>取消修改</button>':''}</div></form></details>`;
   }
   // 批次建立：每列填設備類型、數量、建築物與樓層，一次建立多種設備；編號與暫時名稱由系統產生，其他設定收在「進階設定」。
   function batchForm(current){
@@ -405,18 +404,17 @@ async function openConstructionRoster(projectId){
         <fieldset class="span-all"><legend>加入施工規劃（可複選，同一設備可對應多個施工階段）</legend>${manageable.map(p=>`<label class="construction-item-check"><input type="checkbox" name="plans" value="${esc(p.id)}" ${chosen.includes(p.id)?'checked':''}>${esc(p.content)}</label>`).join('')}</fieldset>
         <label class="span-all">同時指派至施工子項目（選填，限目前施工規劃）<select name="assign"><option value="">不指派</option>${(current.items||[]).map(i=>`<option value="${esc(i.id)}" ${i.id===batchDraft.assign?'selected':''}>${esc(i.title)}</option>`).join('')}</select></label></div></details>
       <output data-batch-preview></output>
-      <div class="construction-plan-actions"><button class="primary" data-roster-batch>建立設備清冊</button></div></form>
-      <p class="form-sync-hint">編號依設備類型的縮寫自動產生（例如監視攝影機為 CAM01、CAM02…），同一案場接續目前最大號，刪除或插入設備不會重排。設備名稱先使用「建築物＋樓層-編號」（例如 采菊樓1F-CAM01），之後可在清冊改成自訂名稱。尚未設定工程圖位置的設備會列在工程圖的「待配置設備」。</p></details>`;
+      <div class="construction-plan-actions"><button class="primary" data-roster-batch>建立設備清冊</button></div></form></details>`;
   }
   // 設備類型縮寫（編號開頭）維護：各工作內容共用；停用後不再自動帶入，既有設備編號不變。
   function typesPanel(){
     const row=typeEditing&&numbering.types.find(t=>t.id===typeEditing),value=key=>esc(row?.[key]??'');
     return `<details class="roster-panel" data-panel="types" ${openPanels.has('types')?'open':''}><summary>設備類型縮寫設定<small>（${numbering.types.filter(t=>t.is_active).length} 種）</small></summary>
-      <p class="form-sync-hint">縮寫是設備編號的開頭，各工作內容共用；多種類型可使用相同縮寫，流水號會一起接續。修改縮寫只影響之後建立的設備，已產生的編號不變。</p>
+      <button type="button" class="outline operation-guide-button" data-operation-guide="roster-types">操作說明</button>
       ${numbering.can_manage?`<form class="roster-editor" data-form="type"><label>設備類型<input name="name" maxlength="160" required value="${value('name')}"></label><label>編號縮寫<input name="code_prefix" maxlength="20" required value="${value('code_prefix')}" placeholder="例如 CAM"></label>
         <label class="span-all">依據或說明（選填）<input name="basis" maxlength="300" value="${value('basis')}"></label>
         <label class="construction-item-check"><input type="checkbox" name="is_standard" ${row?.is_standard?'checked':''}>業界常見縮寫</label><label class="construction-item-check"><input type="checkbox" name="is_active" ${row&&!row.is_active?'':'checked'}>啟用</label>
-        <div class="construction-plan-actions"><button class="primary">${row?'儲存縮寫':'新增設備類型'}</button>${row?'<button type="button" class="outline" data-type-reset>取消修改</button>':''}</div></form>`:'<p class="form-sync-hint">你可以查看縮寫；新增或修改需要施工規劃修改權限，且不是限定工作內容的帳號。</p>'}
+        <div class="construction-plan-actions"><button class="primary">${row?'儲存縮寫':'新增設備類型'}</button>${row?'<button type="button" class="outline" data-type-reset>取消修改</button>':''}</div></form>`:'<p class="form-sync-hint">目前為檢視權限，只能查看縮寫。</p>'}
       <div class="roster-table-scroll is-preview"><table class="roster-table roster-preview"><thead><tr><th>設備類型</th><th>縮寫</th><th>此案場目前最大號</th><th>依據</th>${numbering.can_manage?'<th>操作</th>':''}</tr></thead><tbody>${numbering.types.map(t=>{const last=numbering.sequences[equipmentPrefixKey(t.code_prefix)];
         return `<tr${t.is_active?'':' class="is-inactive"'}><th scope="row" data-label="設備類型">${esc(t.name)}${t.is_active?'':'<small>已停用</small>'}</th><td data-label="縮寫">${esc(t.code_prefix)}</td><td data-label="此案場目前最大號">${last?`${last.number}<small>${esc(EQUIPMENT_CODE_SOURCES[last.source]||'')}</small>`:'—'}</td><td data-label="依據">${t.is_standard?'':'<span class="roster-chip">建議值</span>'}${esc(String(t.basis||'').replace(/^建議值：/,''))}</td>${numbering.can_manage?`<td data-label="操作"><button type="button" class="outline" data-type-edit="${esc(t.id)}">修改</button></td>`:''}</tr>`;}).join('')||`<tr><td colspan="5">${esc(numbering.error||'尚未設定設備類型縮寫。')}</td></tr>`}</tbody></table></div></details>`;
   }
@@ -440,8 +438,7 @@ async function openConstructionRoster(projectId){
       ${assign}
       <div class="construction-plan-actions"><button class="primary" data-roster-from>加入選取設備</button></div></form>`
       :'<p class="form-sync-hint">本案其他主項目的設備都已在此主項目的清冊中。</p>';
-    return `<details class="roster-panel" data-panel="from-plans" ${openPanels.has('from-plans')?'open':''}><summary>從本案其他主項目加入設備${rows.length?`<small>（可加入 ${rows.length} 台）</small>`:''}</summary>${content}
-      <p class="form-sync-hint">同一台設備（同編號）會帶入名稱、類型、型號、建築物、樓層與備註，並沿用同一個設備識別碼；之後修改這些欄位會同步各主項目。昇位圖的線路會依起點設備在清冊的子項目指派帶出施工子項目。</p></details>`;
+    return `<details class="roster-panel" data-panel="from-plans" ${openPanels.has('from-plans')?'open':''}><summary>從本案其他主項目加入設備${rows.length?`<small>（可加入 ${rows.length} 台）</small>`:''}</summary>${content}</details>`;
   }
   // 單筆設備的配線目的地與所屬系統：讀寫該設備（起點）的線路；有多條線路時請到昇位圖修改。
   function wiringFields(current){
@@ -476,7 +473,7 @@ async function openConstructionRoster(projectId){
         <td data-label="配線目的地（節點）"><select data-wiring-target aria-label="${esc(d.code)} 配線目的地">${r.auto?'<option value="">不建立</option>':'<option value="">請選擇節點</option>'}${riserDeviceOptionsHtml(r.candidates,draft.target)}</select>${r.candidates.length>1?`<small>同建築物有 ${r.candidates.length} 台可接</small>`:''}</td>
         <td data-label="所屬系統"><input data-wiring-system maxlength="80" value="${esc(draft.system)}" aria-label="${esc(d.code)} 所屬系統"></td></tr>`;}).join('')}</tbody></table></div>`:'<p class="form-sync-hint">目前沒有可依建築物自動配線的設備。</p>';
     return `<details class="roster-panel" data-panel="wiring" ${openPanels.has('wiring')?'open':''}><summary>依建築物自動配線${rows.length?`<small>（可配線 ${rows.length} 台）</small>`:''}</summary>
-      <p class="form-sync-hint">本案全部主項目中尚未配線的設備，依「所屬建築物」找同建築物的配線節點（攝影機等網路設備接交換器、喇叭接擴大機或廣播主機、影像接收器接分配器），同樓層優先。只有一台可接時自動帶入並勾選；有多台時請選擇；螢幕與投影機請各選一台接收器。建立的線路會出現在昇位圖，線材類型、規格、連接埠與長度請到昇位圖設定（標示待設定）。</p>
+      <button type="button" class="outline operation-guide-button" data-operation-guide="roster-wiring">操作說明</button>
       <p role="status" data-wiring-count></p>${table}
       ${groups.building.length?`<p class="form-sync-hint">缺少建築物 ${groups.building.length} 台：${codes(groups.building)}。<button type="button" class="outline" data-wiring-select="building">在列表選取這些設備</button>（再用「設定建築物／樓層」補上）</p>`:''}
       ${groups.node.length?`<p class="form-sync-hint">同建築物沒有適合的配線節點 ${groups.node.length} 台：${codes(groups.node)}。請在清冊加入該建築物的交換器、擴大機、影像分配器等節點並填寫建築物，或到昇位圖手動設定。<button type="button" class="outline" data-wiring-select="node">在列表選取這些設備</button></p>`:''}
@@ -514,9 +511,8 @@ async function openConstructionRoster(projectId){
   }
   function importPanel(){
     return `<details class="roster-panel" data-panel="import" ${openPanels.has('import')?'open':''}><summary>Excel／CSV 匯入設備清冊</summary>
-      <p class="form-sync-hint">欄位：${ROSTER_TEMPLATE_HEADERS.join('、')}。「設備編號」空白時依「設備類型」的縮寫自動編號，「設備名稱」空白時使用暫時名稱「建築物＋樓層-編號」，因此至少要填設備編號或設備類型其中一項。每列依「對應施工主項目」匯入到該主項目，空白時才加入目前選取的主項目；「對應施工子項目」「對應工程圖」可用「、」分隔多個。空白儲存格會保留清冊原值（不會清除），建築物與樓層空白時沿用同一台設備在其他主項目的值。「名稱來源」填「暫時名稱」可把名稱改回系統暫時名稱。「設置區域」欄已停用，舊檔案仍可匯入：樓層空白時帶入樓層，其餘內容放到備註。</p>
+      <button type="button" class="outline operation-guide-button" data-operation-guide="roster-import">操作說明</button>
       <div class="construction-plan-actions"><label class="outline-file">選擇檔案<input type="file" data-roster-file accept=".xlsx,.csv,.tsv,.txt"></label><button type="button" class="outline" data-roster-template>下載範本（目前列表 ${visiblePoints().length} 台）</button></div>
-      <p class="form-sync-hint">範本只包含目前列表的設備：可先用上方的設備類型、子項目或搜尋篩選（例如只下載廣播喇叭）。</p>
       <div data-roster-preview></div></details>`;
   }
   function nameCell(p){return `${esc(p.name||'')}${p.name_source==='auto'?'<span class="roster-chip">暫時名稱</span>':''}`;}
@@ -535,9 +531,8 @@ async function openConstructionRoster(projectId){
   }
   function sitePanel(){
     return `<details class="roster-panel" data-panel="site-sync" ${openPanels.has('site-sync')?'open':''}><summary>同步到案場承攬系統</summary>
-      <p class="form-sync-hint">將本案全部施工主項目的設備（同編號視為同一台）同步到案場承攬系統的設備清單，免去重複建檔。案場承攬系統沒有的設備會新增為「已規劃」；已有的設備只補空白的名稱、型號、備註、建築物、樓層、網路線號與機櫃；先前由清冊帶入、案場沒有改過的建築物與樓層，以及系統暫時名稱，會跟著清冊更新。案場承攬系統內自行填寫或改過的內容（包含自訂名稱）不會被覆寫。網路線號為昇位圖的線路編號（以這台設備為起點的線路）；機櫃為設備規格的「安裝機櫃」，攝影機等終端設備沒有指定時帶所接交換器的安裝機櫃。IP、帳密、序號等細部資料請在案場承攬系統填寫。清冊刪除的設備不會刪除案場資料。</p>
+      <button type="button" class="outline operation-guide-button" data-operation-guide="roster-sync">操作說明</button>
       <div data-site-sync>${siteSyncBody()}</div>
-      <p class="form-sync-hint">工程圖、昇位圖與系統拓樸另外選擇要顯示在案場承攬系統的圖面（不複製檔案，案場只能檢視與下載）。</p>
       <div class="construction-plan-actions"><button type="button" class="outline" data-site-views-project="${esc(projectId)}">同步圖面（工程圖、昇位圖、系統拓樸）</button></div></details>`;
   }
   function siteSyncBody(){
@@ -563,7 +558,7 @@ async function openConstructionRoster(projectId){
     const data=siteSync.data;if(!data)return;
     const byId=new Map((data.services||[]).map(s=>[s.id,s])),types=[...new Set((data.rows||[]).map(r=>r.type||''))];
     const picker=document.createElement('dialog');picker.className='matrix-import-dialog roster-v2 roster-site-picker';picker.setAttribute('aria-label','選擇要同步的設備');
-    picker.innerHTML=`<header class="roster-head"><div><h2>選擇要同步的設備</h2><p>${esc(data.customer?.name||'')}：只有可新增、補空白或更新的設備可以勾選。</p></div><button type="button" class="roster-close" data-picker-close aria-label="關閉">×</button></header>
+    picker.innerHTML=`<header class="roster-head"><div><h2>選擇要同步的設備</h2><p>${esc(data.customer?.name||'')}</p></div><button type="button" class="outline operation-guide-button" data-operation-guide="roster-sync">操作說明</button><button type="button" class="roster-close" data-picker-close aria-label="關閉">×</button></header>
       <div class="roster-scroll"><div class="roster-top"><label>搜尋設備<input type="search" data-picker-search placeholder="編號、名稱、類型、建築物、樓層"></label><label>設備類型<select data-picker-type><option value="*">全部類型</option>${types.map(t=>`<option value="${esc(t)}">${esc(t||'未填類型')}</option>`).join('')}</select></label></div>
       <label class="construction-item-check"><input type="checkbox" data-picker-writable checked>只顯示可同步的設備</label>
       <div class="construction-plan-actions"><button type="button" class="outline" data-picker-all>全選目前列表</button><button type="button" class="outline" data-picker-none>取消目前列表</button></div>
@@ -631,16 +626,13 @@ async function openConstructionRoster(projectId){
         <div class="roster-action-row"><button type="button" class="primary" data-assign-add>指派選取設備</button><button type="button" class="outline" data-assign-remove>移出選取設備</button><button type="button" class="outline" data-assign-all>改為適用全部設備</button></div></div>`:''}
       <div class="roster-action-group"><h3>設定建築物／樓層</h3>
         <div class="roster-action-row"><label>所屬建築物<input data-place-building maxlength="160" list="rosterBuildingOptions" placeholder="空白為不變更"></label><label>所屬樓層<input data-place-floor maxlength="40" list="rosterFloorOptions" placeholder="例如 2F，空白為不變更"></label></div>
-        <div class="roster-action-row"><button type="button" class="primary" data-place-apply>套用到選取設備</button></div>
-        <p class="form-sync-hint">一次設定選取設備的建築物或樓層（空白欄位不變更），並同步此案各施工規劃的同一台設備；昇位圖依此分建築物與樓層，暫時名稱會一併更新。</p></div>
+        <div class="roster-action-row"><button type="button" class="primary" data-place-apply>套用到選取設備</button></div></div>
       <div class="roster-action-group"><h3>補上暫時名稱</h3>
-        <div class="roster-action-row"><button type="button" class="outline" data-name-fill>補上選取設備的暫時名稱</button></div>
-        <p class="form-sync-hint">只處理名稱空白或與設備編號相同的設備，改用「建築物＋樓層-編號」；已自訂的名稱不變。</p></div>
+        <div class="roster-action-row"><button type="button" class="outline" data-name-fill>補上選取設備的暫時名稱</button></div></div>
       <div class="roster-action-group"><h3>轉移設備</h3>
         <div class="roster-action-row"><label>目標主項目<select data-transfer-plan>${targets.map(p=>`<option value="${esc(p.id)}" ${p.id===planId?'selected':''}>${esc(p.content)}${p.id===current.id?'（目前）':''}</option>`).join('')}</select></label>
           <label>目標子項目<select data-transfer-item><option value="">${planId===current.id?'請選擇子項目':'不指派子項目'}</option>${(target?.items||[]).map(i=>`<option value="${esc(i.id)}" ${i.id===transferItem?'selected':''}>${esc(i.title)}</option>`).join('')}</select></label></div>
-        <div class="roster-action-row"><button type="button" class="outline" data-transfer-run>轉移選取設備</button></div>
-        <p class="form-sync-hint">轉到其他主項目會從目前清冊移出；轉到同主項目的另一個子項目，會從其他子項目的指派移出。</p></div>
+        <div class="roster-action-row"><button type="button" class="outline" data-transfer-run>轉移選取設備</button></div></div>
     </section>`;
   }
   // 設備清冊表格：點表頭切換小→大／大→小；手機版不顯示表頭，改用表格上方的「排序」選單。

@@ -31,7 +31,7 @@ function constructionDrawingFields() {
   const tabs = `<nav class="span-2 drawing-window-tabs" role="tablist" aria-label="工程圖視窗"><button type="button" role="tab" class="outline" data-drawing-tab="view" aria-selected="true">工程圖與點位</button>${context?.can_upload ? '<button type="button" role="tab" class="outline" data-drawing-tab="upload" aria-selected="false">上傳工程圖</button>' : ''}<button type="button" role="tab" class="outline" data-drawing-tab="history" aria-selected="false">設備進度紀錄</button></nav>`;
   return `<section class="span-2 construction-drawing-heading"><h3>${esc(project?.code || '')}｜${esc(project?.name || '')}</h3>${globalThis.GUC_PUBLIC_CONFIG?.constructionDrawingsIsolated ? '<p class="nas-upload-guard"><b>隔離測試：上傳檔案只保留在測試服務，不會寫入正式 NAS。</b></p>' : ''}</section>${tabs}
     <section class="span-2 drawing-tab-panel" data-drawing-pane="view" role="tabpanel"><div class="construction-drawing-toolbar"><h3>已上傳工程圖</h3><button type="button" class="outline" data-drawing-reload>重新讀取</button>${context?.project_id ? `<button type="button" class="outline" data-site-views-project="${esc(context.project_id)}">同步到案場承攬系統</button>` : ''}</div>${drawingDeviceSearchField()}<p id="constructionDrawingStatus" role="status" aria-live="polite"></p><div id="drawingServiceTabs"></div><div id="drawingPager"></div><div id="drawingAnnotationViewer" hidden></div><div id="constructionDrawingList"></div></section>
-    ${context?.can_upload ? `<section class="span-2 construction-drawing-upload drawing-tab-panel" data-drawing-pane="upload" role="tabpanel" hidden><h3>上傳工程圖</h3>${drawingUploadPlanField()}${constructionDrawingContextFields()}<label class="attachment-dropzone"><span>選擇工程圖（可多選）</span><input name="drawingFiles" type="file" multiple required accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.dwg,.dxf"><small>每次最多 ${MAX_WORKLOG_ATTACHMENT_FILES} 個檔案，每個最多 ${formatBytes(MAX_ATTACHMENT_BYTES)}，合計最多 ${formatBytes(MAX_WORKLOG_ATTACHMENT_FILES * MAX_ATTACHMENT_BYTES)}。同名檔案會詢問覆蓋、另存或取消。</small><output id="constructionDrawingFileSummary">尚未選擇檔案</output></label><label>工程圖說明<textarea name="drawingDescription" maxlength="1000" rows="2"></textarea></label><div id="attachmentUploadProgress" class="attachment-upload-progress" role="status" aria-live="polite" hidden></div><div class="construction-drawing-toolbar"><button type="submit" class="primary">檢查並上傳工程圖</button><button type="button" class="outline" data-drawing-new-batch hidden>選擇其他檔案</button></div></section>` : '<p class="span-2 form-sync-hint drawing-tab-panel" data-drawing-pane="view">您可查看與下載此施工規劃的工程圖；上傳由具管理權限的人員操作。</p>'}
+    ${context?.can_upload ? `<section class="span-2 construction-drawing-upload drawing-tab-panel" data-drawing-pane="upload" role="tabpanel" hidden><h3>上傳工程圖</h3>${drawingUploadPlanField()}${constructionDrawingContextFields()}<label class="attachment-dropzone"><span>選擇工程圖（可多選）</span><input name="drawingFiles" type="file" multiple required accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.dwg,.dxf"><small>每次最多 ${MAX_WORKLOG_ATTACHMENT_FILES} 個檔案，每個最多 ${formatBytes(MAX_ATTACHMENT_BYTES)}，合計最多 ${formatBytes(MAX_WORKLOG_ATTACHMENT_FILES * MAX_ATTACHMENT_BYTES)}。</small><output id="constructionDrawingFileSummary">尚未選擇檔案</output></label><label>工程圖說明<textarea name="drawingDescription" maxlength="1000" rows="2"></textarea></label><div id="attachmentUploadProgress" class="attachment-upload-progress" role="status" aria-live="polite" hidden></div><div class="construction-drawing-toolbar"><button type="submit" class="primary">檢查並上傳工程圖</button><button type="button" class="outline" data-drawing-new-batch hidden>選擇其他檔案</button></div></section>` : '<p class="span-2 form-sync-hint drawing-tab-panel" data-drawing-pane="view">目前為檢視權限，可查看與下載工程圖。</p>'}
     ${drawingProgressHistoryPanel()}
     <div class="span-2"><button type="button" class="outline" data-construction-project="${esc(context?.project_id || '')}">返回施工規劃</button></div>`;
 }
@@ -48,7 +48,6 @@ let drawingProgressHistory = {projectId:null,data:null,stale:true,request:0};
 function drawingProgressHistoryPanel() {
   const plans = constructionDrawingContext?.plans || [];
   return `<section class="span-2 drawing-tab-panel progress-history" data-drawing-pane="history" role="tabpanel" hidden><div class="construction-drawing-toolbar"><h3>設備進度紀錄</h3><button type="button" class="outline" data-progress-history-reload>重新讀取</button></div>
-    <p class="form-sync-hint">在工程圖（設備註解「修改進度」、「更新本圖設備進度」）、儲存工作日誌後或以 Excel 匯入更新的設備進度記錄於此，不會新增工作日誌，也不計入施工人數；施工日誌填報的設備進度一併列出。</p>
     <div class="progress-history-filters"><label>搜尋<input type="search" data-progress-history-search placeholder="設備編號、主項目、子項目"></label>
       <label>來源<select data-progress-history-source><option value="">全部來源</option>${Object.entries(PROGRESS_HISTORY_SOURCES).map(([key,label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
       <label>主項目<select data-progress-history-plan><option value="">全部主項目</option>${plans.map(plan => `<option value="${esc(plan.id)}">${esc(plan.content)}</option>`).join('')}</select></label></div>
@@ -419,7 +418,6 @@ async function openProjectDrawings(projectId,planId) {
   drawingProgressHistory.stale = true;
   closeDrawingAnnotations();
   openModal('constructionDrawingModal', data.construction_plan_id);
-  document.querySelector('#modalHint').textContent = '查看及上傳依施工規劃權限驗證；上傳完成後會重新讀取工程圖清單。';
   renderConstructionDrawings();
   startDrawingGallery();
   document.querySelector('#constructionDrawingStatus').textContent = `共 ${data.drawings?.length || 0} 份工程圖`;
@@ -611,8 +609,7 @@ function showDrawingGrid(_row,{waiting=false}={}) {
   const groups=waiting?[]:drawingPages().map(row=>{const shown=new Set(drawingCodes(row));return {row,codes:codes.filter(code=>shown.has(code))};}).filter(g=>g.codes.length)
     .sort((a,b)=>drawingTitle(a.row).localeCompare(drawingTitle(b.row),'zh-Hant',{numeric:true}));
   const section=(title,meta,list,action)=>`<section class="drawing-overview-group"><div class="drawing-overview-head"><h4>${esc(title)}<small>${esc(meta)}</small></h4>${action}</div>${drawingPointGrid(list,progress,null)}</section>`;
-  host.innerHTML=`<div class="construction-drawing-toolbar"><h3>點位示意圖</h3><div class="drawing-overview-filter" role="group" aria-label="顯示範圍"><button type="button" class="outline" data-overview-mode="all" aria-pressed="${!waiting}">全部設備（${codes.length}）</button><button type="button" class="outline" data-overview-mode="waiting" aria-pressed="${waiting}">待配置（${unplaced.length}）</button></div><button type="button" class="outline" data-marker-close>收合示意圖</button></div>
-    <p class="form-sync-hint">${waiting?'以下設備尚未指定到任何工程圖。開啟工程圖後，可在「指定本圖設備」加入，或在圖上設定位置。':'依工程圖分組；同一台設備可出現在多張工程圖。點選圖示或編號可查看工項進度。'}</p>
+  host.innerHTML=`<div class="construction-drawing-toolbar"><h3>點位示意圖</h3><div class="drawing-overview-filter" role="group" aria-label="顯示範圍"><button type="button" class="outline" data-overview-mode="all" aria-pressed="${!waiting}">全部設備（${codes.length}）</button><button type="button" class="outline" data-overview-mode="waiting" aria-pressed="${waiting}">待配置（${unplaced.length}）</button></div><button type="button" class="outline operation-guide-button" data-operation-guide="drawing-points">操作說明</button><button type="button" class="outline" data-marker-close>收合示意圖</button></div>
     ${drawingLegend()}<div class="drawing-canvas">${groups.map(g=>section(drawingTitle(g.row),[drawingCategoryText(g.row),drawingService(g.row)?.name,`${g.codes.length} 台`].filter(Boolean).join('・'),g.codes,`<button type="button" class="outline" data-drawing-default="${esc(g.row.id)}">開啟工程圖</button>`)).join('')}
     ${unplaced.length?section('待配置（尚未指定工程圖）',`${unplaced.length} 台`,unplaced,''):(waiting?'<p class="dashboard-empty">所有設備都已指定工程圖。</p>':'')}
     ${!codes.length?'<p class="dashboard-empty">此承攬類型尚無設備。</p>':''}<aside class="drawing-note" hidden role="status"></aside></div>`;
@@ -653,8 +650,7 @@ function drawingAssignPanel(row){
   return `<details class="drawing-locator-settings drawing-assign"><summary>指定本圖設備</summary><div class="drawing-assign-body">
     <p data-drawing-assign-summary></p>
     <label>設備編號區間<span class="roster-range"><input data-assign-from placeholder="CAM10" maxlength="80" aria-label="起始編號"><span aria-hidden="true">～</span><input data-assign-to placeholder="CAM50" maxlength="80" aria-label="結束編號"></span></label>
-    <div class="construction-plan-actions"><button type="button" class="primary" data-drawing-assign="add">加入本圖</button><button type="button" class="outline" data-drawing-assign="remove">自本圖移出</button>${suggestion.length?`<button type="button" class="outline" data-drawing-assign="suggest">依樓層帶入（${suggestion.length} 台）</button>`:''}<button type="button" class="outline" data-drawing-assign="reset">改為顯示清冊全部</button></div>
-    <small>例如 1F 平面圖指定 CAM10～CAM50，2F 平面圖指定 CAM60～CAM88；其他樓層的設備不會顯示在本圖，可翻頁到對應工程圖查看。圖上已定位的設備會保留；已在其他工程圖定位的設備不會出現在本圖。</small></div></details>`;
+    <div class="construction-plan-actions"><button type="button" class="primary" data-drawing-assign="add">加入本圖</button><button type="button" class="outline" data-drawing-assign="remove">自本圖移出</button>${suggestion.length?`<button type="button" class="outline" data-drawing-assign="suggest">依樓層帶入（${suggestion.length} 台）</button>`:''}<button type="button" class="outline" data-drawing-assign="reset">改為顯示清冊全部</button></div></div></details>`;
 }
 function paintDrawingMarkers(view) {
   updateGalleryPointList(view);
@@ -933,16 +929,16 @@ async function showDrawingAnnotation(id) {
       ${drawingLegend()}
       ${editable&&plan?.drawing_points?.length?drawingAssignPanel(row):''}
       ${editable&&codes.length?`<details class="drawing-locator-settings"><summary>設定原圖點位</summary><fieldset class="drawing-locator"><legend>設定原圖點位</legend><label>設備編號<select data-marker-select><option value="">請選擇編號</option>${codes.map(c=>`<option value="${esc(c)}">${esc(equipmentLabel(drawingPoint(c).point))}</option>`).join('')}</select></label><label>定位對象<select data-marker-kind><option value="pair">編號 → 設備圖示</option><option value="icon">設備圖示</option><option value="label">圖上的編號</option></select></label>
-        <small>選擇設備後，先點圖上的編號，再點同一台設備的圖示。若圖上只有其中一種標記，可切換定位對象。拖曳空白處可移動工程圖，不會誤設點位；已定位的標記可直接在圖上拖曳調整位置。</small><button type="button" class="outline danger" data-marker-remove>移除所選定位</button></fieldset></details>`:''}
+        <button type="button" class="outline danger" data-marker-remove>移除所選定位</button></fieldset></details>`:''}
       <div class="drawing-workspace"><div class="drawing-canvas"><div class="drawing-viewport" tabindex="0" aria-label="工程圖：滾輪或雙指縮放，拖曳移動"><div class="drawing-stage"><img alt="工程圖" draggable="false"><div class="drawing-markers"></div></div></div><aside class="drawing-note" hidden role="status"></aside></div>
       <aside class="gallery-point-list drawing-side-panel"><div class="drawing-panel-head"><b>設備清單</b><small data-panel-count></small></div><label>搜尋<input type="search" data-panel-search placeholder="編號、名稱、類型"></label><details open><summary>本圖已定位</summary><div data-panel-located></div></details><details open><summary>本圖未定位</summary><div data-panel-waiting></div></details></aside></div>
-      ${pdf?.pages>1?`<p class="form-sync-hint" data-pdf-pages>此 PDF 共 ${pdf.pages} 頁，設備點位只放在第 1 頁；其他樓層或區域請分開上傳成單頁工程圖。</p>`:''}
+      ${pdf?.pages>1?`<p class="form-sync-hint" data-pdf-pages>此 PDF 共 ${pdf.pages} 頁，設備點位只放在第 1 頁。</p>`:''}
       <output aria-live="polite" data-marker-status></output>`;
     view.viewport=host.querySelector('.drawing-viewport');view.stage=host.querySelector('.drawing-stage');
     initDrawingViewport(view);
     host.querySelector('.drawing-stage img').src=src;paintDrawingMarkers(view);
     const count=Object.keys(row.drawing_markers||{}).filter(c=>codes.includes(c)).length;
-    host.querySelector('[data-marker-status]').textContent=`已定位 ${count}／${codes.length}。點選標記可查看施工進度；滾輪或雙指縮放、拖曳移動。${editable&&count?'拖曳標記可調整設備位置（手機請先按住標記），放開後自動儲存。':''}`;
+    host.querySelector('[data-marker-status]').textContent=`已定位 ${count}／${codes.length}。`;
   }catch(error){if(view===activeDrawingAnnotation){host.textContent='工程圖讀取失敗。';throw error;}}
 }
 

@@ -51,10 +51,10 @@ test('projects without a plan show why the drawing tools are missing and how to 
  const c=fixture(),eligible={id:'P',name:'楠梓國小監視器工程',owner:'王主任',rawType:'construction',constructionCategory:'tender'};
  c.canConstructionPermission=()=>true;c.constructionWorkerSelectable=w=>w.canWorkOnSite!==false;
  c.state.siteWorkers=[{id:'A',displayName:'施工甲',active:true,canWorkOnSite:true}];
- // 可建立且自己是施工人員：快速建立＋填寫後建立，說明工程圖等功能要先有施工規劃、子項目可之後再加。
+ // 可建立且自己是施工人員：快速建立＋填寫後建立，一句話說明建立後可使用的功能；其餘細節在操作說明。
  let html=c.constructionPlanEntry({...eligible,canCreateConstructionPlan:true});
  assert.match(html,/data-quick-construction-plan="P">快速建立施工規劃/);assert.match(html,/data-new-construction-plan-for="P">填寫後建立/);
- assert.match(html,/工程圖、施工規劃清冊、昇位圖／線路都要先建立施工規劃，子項目可以之後再加/);assert.match(html,/承攬內容/);
+ assert.match(html,/建立後即可使用工程圖、施工規劃清冊與昇位圖／線路/);assert.doesNotMatch(html,/form-sync-hint/);
  // 自己不在施工人員名單（不能到工地或已停用）：只提供表單。
  for(const me of [{id:'A',displayName:'施工甲',active:true,canWorkOnSite:false},{id:'A',displayName:'施工甲',active:false,canWorkOnSite:true}]){
   c.state.siteWorkers=[me];html=c.constructionPlanEntry({...eligible,canCreateConstructionPlan:true});

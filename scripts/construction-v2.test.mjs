@@ -130,12 +130,11 @@ test('drawing window has a 設備進度紀錄 tab for every viewer; the upload t
   const viewer=c.constructionDrawingFields(),tabs=html=>[...html.matchAll(/data-drawing-tab="([a-z]+)"/g)].map(m=>m[1]);
   assert.deepEqual(tabs(viewer),['view','history']);
   assert.match(viewer,/data-drawing-pane="history" role="tabpanel" hidden/);
-  assert.match(viewer,/不會新增工作日誌，也不計入施工人數/);
   assert.match(viewer,/<option value="p1">配管作業<\/option><option value="p2">設備安裝<\/option>/);
   assert.match(viewer,/<option value="drawing">工程圖<\/option><option value="work_log">工作日誌後填報<\/option><option value="excel">Excel 匯入<\/option><option value="log">施工日誌<\/option>/);
   assert.doesNotMatch(viewer,/data-drawing-pane="upload"/);
   // 只能查看的人員說明屬於「工程圖與點位」分頁，切到設備進度紀錄時隱藏。
-  assert.match(viewer,/<p class="span-2 form-sync-hint drawing-tab-panel" data-drawing-pane="view">您可查看與下載此施工規劃的工程圖/);
+  assert.match(viewer,/<p class="span-2 form-sync-hint drawing-tab-panel" data-drawing-pane="view">目前為檢視權限，可查看與下載工程圖/);
   vm.runInContext(`constructionDrawingContext.can_upload=true;constructionDrawingContext.contexts[0].can_upload=true;`,c);
   assert.deepEqual(tabs(c.constructionDrawingFields()),['view','upload','history']);
   const source=readFileSync(new URL('../construction-drawings.js',import.meta.url),'utf8');
@@ -599,7 +598,7 @@ test('riser batch wiring: all types keeps terminals only; a switch type sets swi
   assert.deepEqual(pick({type:'網路機櫃',target:'core'}),{list:['RACK'],loops:[]});
   const ui=readFileSync(new URL('../construction-riser.js',import.meta.url),'utf8');
   assert.match(ui,/riserBatchSources\(devices,links,\{building:v\('building'\)[^}]*skipLinked:form\.elements\.skip_linked\.checked\}\)/,'batch form uses the shared source picker');
-  assert.match(ui,/list=batchTargets\(form\)\.list/);assert.match(ui,/會形成迴圈）/);assert.match(ui,/交換器之間也可批次設定/);
+  assert.match(ui,/list=batchTargets\(form\)\.list/);assert.match(ui,/會形成迴圈）/);assert.match(readFileSync(new URL('../operation-guides.js',import.meta.url),'utf8'),/交換器之間也可以批次設定/);
 });
 test('work log shows the code at reporting time after a rename; roster batch sets building and floor for the chosen devices',()=>{
   const c=load('../construction-v2.js','../construction-equipment.js','../construction-roster.js');
@@ -860,7 +859,7 @@ test('riser line forms: fiber cores only for fiber, actual length kept, estimate
   assert.equal(ui.match(/actualLengthField\(l\)\}/g).length,2,'single/drawn and switch connection forms');
   assert.equal(ui.match(/fiber_cores:fiberCores\(form\)/g).length,4,'non-fiber lines save no cores (batch, single, drawn, switch connection)');
   assert.match(ui,/const cableType=event\.target\.closest\('\[name="cable_type"\]'\);if\(cableType\?\.form\)syncFiberFields\(cableType\.form\);/);
-  assert.match(ui,/施工子項目與施工狀態依施工規劃清冊與設備施工進度自動同步，不需在此填寫/);
+  assert.match(ui,/const workHint=l=>l\?`<p class="form-sync-hint span-all">\$\{esc\(`施工子項目：/,'only saved lines show their current sub-item and status');
   // 修改線路：子項目與狀態依清冊與進度（riserLinkPayload 保留儲存的值再重新計算），經過節點與預估長度沿用原值。
   assert.match(ui,/const link=riserLinkPayload\(l\|\|\{from_equipment_id:from,to_equipment_id:to,status:'pending'\},\{from_equipment_id:from,to_equipment_id:to,from_port:v\('from_port'\)/);
   assert.match(ui,/cable_no:cableNo,actual_length:v\('actual_length'\)\},plans,devices\);/);

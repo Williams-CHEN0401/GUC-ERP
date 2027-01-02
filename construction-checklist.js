@@ -25,7 +25,7 @@ function constructionItemEditorRow(item={},index=0,planStart=today()){
 }
 function constructionChecklistEditor(plan){
  const planStart=plan.construction_date||today();
- return `<section class="span-2 construction-checklist-editor"><div class="panel-head"><h3>施工子項目清單</h3><button type="button" class="outline" data-add-construction-item>＋ 新增子項目</button></div><p class="form-sync-hint">每項可分別填寫日誌、勾選完成。預計完成日期由系統依「預計開始日期＋施工天數−1」計算（日曆天，含開工當日）；子項目須在施工日期起的預計施工天數內，最多 100 項。實際開始／完成日期依工作日誌與完成勾選自動帶出。</p><div data-construction-items>${(plan.items||[]).map((item,index)=>constructionItemEditorRow(item,index,planStart)).join("")}</div></section>`;
+ return `<section class="span-2 construction-checklist-editor"><div class="panel-head"><h3>施工子項目清單</h3><button type="button" class="outline" data-add-construction-item>＋ 新增子項目</button></div><div data-construction-items>${(plan.items||[]).map((item,index)=>constructionItemEditorRow(item,index,planStart)).join("")}</div></section>`;
 }
 function collectConstructionItems(form){
  const rows=[...form.querySelectorAll('[data-construction-items] [data-item-id]')],planned=Number(form.elements.plannedDays.value),planStart=form.elements.constructionDate.value;

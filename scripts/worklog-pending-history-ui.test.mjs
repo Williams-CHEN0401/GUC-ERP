@@ -130,7 +130,6 @@ test('維修欄位保留來源歷史內容及舊備註並維持HTML escaping',()
  const context=harness(),html=context.maintenancePendingFields({notes:'舊備註 <保留>',pendingContent:'X(10-28已完成)\n<script>',pendingCompletions:[{pending_text:'X',completed_date:'2026-10-28'}]});
  assert.match(html,/舊備註 &lt;保留&gt;/);
  assert.match(html,/X\(10-28已完成\)\n&lt;script&gt;/);
- assert.match(html,/已結清事項會保留並標示完成日期，不再列入待辦/);
  assert.match(html,/未完成事項處理紀錄（1）/);
  assert.doesNotMatch(html,/<script>/);
 });
