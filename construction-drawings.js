@@ -219,7 +219,7 @@ function searchDrawingDevices(keyword){
   for(const plan of constructionDrawingContext?.plans||[]){
     for(const point of plan.drawing_points||[]){
       const items=(plan.items||[]).filter(item=>itemAppliesTo(item,point.code,plan)).map(i=>i.title);
-      const haystack=[point.code,point.name,point.type,point.model,point.location,point.building,plan.content,...items].map(v=>String(v||'').toLowerCase());
+      const haystack=[point.code,point.name,point.type,point.model,equipmentPlace(point),point.note,plan.content,...items].map(v=>String(v||'').toLowerCase());
       if(!haystack.some(v=>v.includes(keyword)))continue;
       const entry=found.get(point.code)||{point,plans:[]};entry.plans.push(plan.content);found.set(point.code,entry);
     }
@@ -229,7 +229,7 @@ function searchDrawingDevices(keyword){
 function renderDeviceSearch(input){
   const list=input.closest('.drawing-device-search').querySelector('[data-device-results]'),results=searchDrawingDevices(input.value);
   list.hidden=!input.value.trim();
-  list.innerHTML=results.map(({point,plans})=>{const places=drawingPlacements(point.code);return `<li><button type="button" data-locate-device="${esc(point.code)}"><img alt="" src="${esc(drawingIcon(point.code,places[0]))}"><span><b>${esc(point.code)}</b> ${esc(point.name||'')}<small>${esc([point.type,point.location,plans.join('、')].filter(Boolean).join(' · '))}</small></span><em>${places.length?`已配置（${places.length} 張）`:'待配置'}</em></button></li>`;}).join('')||'<li class="dashboard-empty">找不到符合的設備。</li>';
+  list.innerHTML=results.map(({point,plans})=>{const places=drawingPlacements(point.code);return `<li><button type="button" data-locate-device="${esc(point.code)}"><img alt="" src="${esc(drawingIcon(point.code,places[0]))}"><span><b>${esc(point.code)}</b> ${esc(equipmentOwnName(point))}<small>${esc([point.type,equipmentPlace(point),plans.join('、')].filter(Boolean).join(' · '))}</small></span><em>${places.length?`已配置（${places.length} 張）`:'待配置'}</em></button></li>`;}).join('')||'<li class="dashboard-empty">找不到符合的設備。</li>';
 }
 async function locateDevice(code){
   const status=document.querySelector('#constructionDrawingStatus'),places=drawingPlacements(code);
@@ -625,7 +625,7 @@ function updateGalleryPointList(view){
   const located=view.codes.filter(code=>Object.hasOwn(view.row.drawing_markers||{},code));
   const waiting=view.codes.filter(code=>!Object.hasOwn(view.row.drawing_markers||{},code));
   const keyword=(list.querySelector('[data-panel-search]')?.value||'').trim().toLowerCase();
-  const match=code=>{if(!keyword)return true;const {point}=drawingPoint(code);return [point.code,point.name,point.type,point.location,point.building].some(v=>String(v||'').toLowerCase().includes(keyword));};
+  const match=code=>{if(!keyword)return true;const {point}=drawingPoint(code);return [point.code,point.name,point.type,equipmentPlace(point),point.note].some(v=>String(v||'').toLowerCase().includes(keyword));};
   const roster=(drawingPlan(view.row)?.drawing_points||[]).length;
   const filtered=!Array.isArray(view.row.drawing_codes)&&view.codes.length<roster;
   list.querySelector('[data-panel-count]').textContent=`本圖 ${view.codes.length} 台（${Array.isArray(view.row.drawing_codes)?`清冊 ${roster} 台`:filtered?`未指定，依承攬類型篩選清冊 ${roster} 台`:'未指定，顯示清冊全部'}）・已定位 ${located.length}`;
@@ -636,7 +636,7 @@ function updateGalleryPointList(view){
     :filtered?`尚未指定：本圖依承攬類型「${drawingService(view.row)?.name||''}」顯示「${drawingPlan(view.row)?.content||''}」清冊中的 ${view.codes.length} 台（類型不符的設備不顯示）。`
     :`尚未指定：本圖顯示「${drawingPlan(view.row)?.content||''}」清冊全部 ${roster} 台。`;
 }
-// 依工程圖分類（建築物／樓層）建議本圖設備：設備的建築物、設置區域含相同文字。
+// 依工程圖分類（建築物／樓層／區域）建議本圖設備：設備的建築物、樓層、名稱或備註含相同文字。
 function suggestDrawingCodes(row){
   const c=row.drawing_category||{},words=[c.floor,c.area].filter(Boolean).map(w=>String(w).toLowerCase());
   if(!words.length)return [];
@@ -644,7 +644,7 @@ function suggestDrawingCodes(row){
   return (drawingPlan(row)?.drawing_points||[]).filter(p=>{
     const ids=typeServiceIds(p.code);if(service&&ids.size&&!ids.has(service))return false;
     if(!Object.hasOwn(row.drawing_markers||{},p.code)&&markedElsewhere(row,p.code))return false;
-    const place=[p.location,p.name].map(v=>String(v||'').toLowerCase()).join(' ');
+    const place=[equipmentPlace(p),p.name,p.note].map(v=>String(v||'').toLowerCase()).join(' ');
     return words.every(w=>place.includes(w))&&(!c.building||!p.building||String(p.building).toLowerCase().includes(String(c.building).toLowerCase()));
   }).map(p=>p.code);
 }
@@ -991,7 +991,7 @@ async function openMarkerNote(view,code,pos){
     const places=drawingPlacements(code).filter(r=>r.id!==view.row?.id);
     const placeLine=view.row?(places.length?`<p class="drawing-note-places">也在：${places.map(r=>`<button type="button" class="link-button" data-drawing-default="${esc(r.id)}">${esc(drawingTitle(r))}</button>`).join('、')}</p>`:'')
       :`<p class="drawing-note-places">${places.length?`工程圖：${places.map(r=>`<button type="button" class="link-button" data-drawing-default="${esc(r.id)}">${esc(drawingTitle(r))}</button>`).join('、')}`:'尚未指定工程圖（待配置）'}</p>`;
-    note.innerHTML=`<div><strong>${esc(code)}</strong> <button type="button" class="outline" data-note-close aria-label="關閉註解">×</button></div>${[point.name,point.type,point.model,point.location,point.building].filter(Boolean).length?`<p>${esc([point.name,point.type,point.model,point.location,point.building].filter(Boolean).join(' · '))}</p>`:''}${placeLine}`+
+    note.innerHTML=`<div><strong>${esc(code)}</strong> <button type="button" class="outline" data-note-close aria-label="關閉註解">×</button></div>${[equipmentOwnName(point),point.type,point.model,equipmentPlace(point)].filter(Boolean).length?`<p>${esc([equipmentOwnName(point),point.type,point.model,equipmentPlace(point)].filter(Boolean).join(' · '))}</p>`:''}${placeLine}`+
       (editable?`<p><button type="button" class="outline" data-note-progress="${esc(code)}">修改進度</button></p>`:'')+
       visible.map(p=>`<strong>${esc(p.content)}</strong><ul>${(p.items||[]).filter(i=>itemAppliesTo(i,code,p)||(p.equipment_state||[]).some(e=>e.code===code&&e.item===i.id)).map(i=>{
         const record=(p.equipment_state||[]).find(e=>e.code===code&&e.item===i.id);

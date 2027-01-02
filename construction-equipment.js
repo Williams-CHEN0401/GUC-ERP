@@ -58,7 +58,7 @@ function equipmentMatrix(plan) {
   if (!plan.items?.length) return '';
   const cells=new Map((plan.equipment_state||[]).map(e=>[JSON.stringify([e.code,e.item]),e]));
   const totals=plan.items.map(()=>({done:0,applicable:0}));
-  const rows=(plan.drawing_points||[]).map(p=>`<tr><th scope="row">${esc(p.code)}</th><td>${esc(p.name||"")}</td><td>${esc(p.location)}</td>${plan.items.map((item,index)=>{
+  const rows=(plan.drawing_points||[]).map(p=>`<tr><th scope="row">${esc(p.code)}</th><td>${esc(p.name||"")}</td><td>${esc(equipmentPlace(p))}</td>${plan.items.map((item,index)=>{
     const record=cells.get(JSON.stringify([p.code,item.id]));
     // 子項目已指定設備時，未指派的設備不計入該工項（保留已存在的歷史紀錄）。
     if(!record && !itemAppliesTo(item,p.code,plan))return '<td data-cell-status="unassigned" title="未指派至此子項目">—</td>';
@@ -75,7 +75,7 @@ function equipmentEntriesEditor(plan) {
   if (!plan?.drawing_points?.length || !plan.items?.length) return '';
   return `<section class="span-2 equipment-log-editor" data-equipment-editor><h3>本篇日誌的設備施工進度</h3>
     <p data-equipment-hint></p><label data-equipment-picker hidden>填報工項<select data-equipment-item></select></label>
-    <label hidden>搜尋設備<input type="search" data-equipment-filter placeholder="編號、名稱、類型、區域"></label>
+    <label hidden>搜尋設備<input type="search" data-equipment-filter placeholder="編號、名稱、類型、建築物、樓層"></label>
     <div class="equipment-device-list" data-equipment-devices></div></section>`;
 }
 // 填報時的原編號：設備編號修改後，日誌進度會改用新編號；依編號異動紀錄（設備識別碼、異動時間）推回日誌建立當時的編號。
@@ -134,9 +134,9 @@ function renderEquipmentChecklist(editor, preferredItem) {
   const filter=editor.querySelector('[data-equipment-filter]');
   if(filter)filter.closest('label').hidden=points.size<=12;
   const keyword=(filter?.value||'').trim().toLowerCase();
-  list.innerHTML=[...points.values()].filter(point=>allowed || records.has(point.code)).filter(point=>!keyword||[point.code,point.name,point.type,point.location,point.building].some(v=>String(v||'').toLowerCase().includes(keyword))).map(point=>{
+  list.innerHTML=[...points.values()].filter(point=>allowed || records.has(point.code)).filter(point=>!keyword||[point.code,point.name,point.type,equipmentPlace(point)].some(v=>String(v||'').toLowerCase().includes(keyword))).map(point=>{
     const checked=records.has(point.code),status=records.get(point.code)||'working';
-    const label=[point.code,point.name,point.location].filter(Boolean).join(' · '),recorded=checked?equipmentRecordedCode(point,history,loggedAt):'';
+    const label=[point.code,equipmentOwnName(point),equipmentPlace(point)].filter(Boolean).join(' · '),recorded=checked?equipmentRecordedCode(point,history,loggedAt):'';
     return `<div class="equipment-device-row"><label class="construction-item-check"><input type="checkbox" data-device-code value="${esc(point.code)}" ${checked?'checked':''} ${allowed?'':'disabled'}>${esc(label)}${recorded?`<small class="equipment-recorded-code" title="設備編號已修改，日誌進度改用新編號">（填報時 ${esc(recorded)}）</small>`:''}</label>
       <select data-device-status aria-label="${esc(point.code)} 本次進度" ${allowed && checked?'':'disabled'}>${Object.entries(equipmentStates).map(([key,text])=>`<option value="${key}" ${key===status?'selected':''}>${text}</option>`).join('')}</select></div>`;
   }).join('') || '<p>此工項未填報設備進度。</p>';

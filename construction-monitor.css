@@ -541,3 +541,18 @@ html.construction-view-tab #simpleModal[data-type="constructionDrawingModal"] .m
   .roster-table.site-views-table tr { grid-template-columns:auto 1fr; }
   .roster-table.site-views-table th[data-label="工程圖"] { grid-column:2; grid-row:1; }
 }
+/* 批次建立設備：每列一種設備類型（類型、數量、建築物、樓層、編號開頭、起始編號），窄螢幕改為兩欄。 */
+.roster-batch-form { display:grid; gap:10px; margin:1rem 0; }
+.roster-batch-line { display:grid; grid-template-columns:minmax(9rem,2fr) minmax(4.5rem,.7fr) minmax(8rem,1.6fr) minmax(5.5rem,1fr) minmax(7rem,1fr) minmax(6.5rem,1fr) auto; gap:8px; align-items:end; padding:10px; border:1px solid #dcded2; border-radius:6px; background:#fffefa; }
+.roster-batch-line label { display:grid; gap:4px; min-width:0; }
+.roster-batch-line input { width:100%; min-height:44px; box-sizing:border-box; }
+.roster-batch-form output, .roster-editor output { margin:0; padding:0; min-height:0; }
+.roster-batch-line output { grid-column:1/-1; font-size:.9rem; }
+.roster-batch-line output:empty { display:none; }
+.roster-batch-line output[data-invalid="true"] { color:#97313a; }
+.roster-batch-advanced > summary { cursor:pointer; font-weight:600; }
+.roster-table tr.is-inactive { color:#71756b; }
+@media (max-width:900px) {
+  .roster-batch-line { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .roster-batch-line > button { grid-column:1/-1; }
+}

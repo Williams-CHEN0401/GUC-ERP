@@ -765,7 +765,7 @@ function authorizeRead(user:AppUser,params:URLSearchParams,siteRequest:boolean) 
   return;
  }
  if(scope==='pending_work_log_items'&&!entity&&params.get('work_type')!=='維修紀錄'&&hasConstructionPermission(user,'construction_plans')&&hasConstructionPermission(user,'construction_logs'))return;
- if((["construction_plans","construction_drawings","construction_drawing_file","construction_equipment_history","construction_equipment_progress","construction_cables","construction_riser","construction_riser_version","construction_site_views"].includes(scope)||scope==="nas_upload_context"&&params.has("construction_plan_id"))&&!entity){if(!hasConstructionPermission(user,'construction_plans'))throw new Error("沒有施工規劃查看權限。");return;}
+ if((["construction_plans","construction_drawings","construction_drawing_file","construction_equipment_history","construction_equipment_progress","construction_equipment_types","construction_cables","construction_riser","construction_riser_version","construction_site_views"].includes(scope)||scope==="nas_upload_context"&&params.has("construction_plan_id"))&&!entity){if(!hasConstructionPermission(user,'construction_plans'))throw new Error("沒有施工規劃查看權限。");return;}
  if(entity){
   const module=entity.startsWith("monitoring_")?"monitoring":entity.startsWith("phone_")?"phone":entity.startsWith("equipment_history")||entity==="maintenance_workers"?"history":({shared_work_log:"worklogs",audit_logs:"audit",customer_service_management:"customers",inventory:"inventory",customers:"customers",projects:"projects",suppliers:"suppliers",repairs:"repairs",pickups:"pickups",receipts:"purchases"} as Record<string,string>)[entity];
   if(!module)throw new Error("您的帳號沒有執行此操作的權限。");
@@ -1137,7 +1137,7 @@ async function queryRecords(params: URLSearchParams,user:AppUser) {
   return { records: await get(path), entity: params.get("entity"), sort: params.get("sort"), direction };
 }
 
-const MONITORING_DEVICE_SELECT = "id,site_id,project_id,construction_equipment_id,equipment_type,device_no,device_name,ip_address,device_type,network_cable_no,cabinet,building_name,floor,installation_location,device_brand,device_model,details,notes,http_port,supports_audio,resolution_width,resolution_height,fps,access_station_no,serial_number,installed_on,warranty_end_on,manual_url,spreadsheet_fields,status,credential_configured,created_by,updated_by,created_at,updated_at,row_version";
+const MONITORING_DEVICE_SELECT = "id,site_id,project_id,construction_equipment_id,equipment_type,device_no,device_name,device_name_source,ip_address,device_type,network_cable_no,cabinet,building_name,floor,device_brand,device_model,details,notes,http_port,supports_audio,resolution_width,resolution_height,fps,access_station_no,serial_number,installed_on,warranty_end_on,manual_url,spreadsheet_fields,status,credential_configured,created_by,updated_by,created_at,updated_at,row_version";
 const MONITORING_SORTS: Record<string,string> = {
   updated: "updated_at",
   name: "device_name",
@@ -1147,9 +1147,8 @@ const MONITORING_SORTS: Record<string,string> = {
   cabinet: "cabinet",
   building: "building_name",
   floor: "floor_order",
-  location: "installation_location",
 };
-// 建築物、樓層、設置區域：沒有填寫的排最後；樓層依實際高低排序（floor_order：B1 → 1F → 10F → RF），建築物相同時再依樓層。
+// 建築物、樓層：沒有填寫的排最後；樓層依實際高低排序（floor_order：B1 → 1F → 10F → RF），建築物相同時再依樓層。
 function monitoringOrder(sort: string, direction: string) {
   const field = MONITORING_SORTS[sort] || MONITORING_SORTS.updated;
   if (!["building","floor","location"].includes(sort)) return `${field}.${direction},id.asc`;
@@ -1274,7 +1273,7 @@ async function monitoringDevices(params: URLSearchParams) {
   if (building) path += building === "__blank__" ? "&building_name=is.null" : `&building_name=eq.${encodeURIComponent(building)}`;
   if (floor) path += floor === "__blank__" ? "&floor=is.null" : `&floor=eq.${encodeURIComponent(floor)}`;
   const cable=text(params.get("cable")).slice(0,160);if(cable)path+=`&network_cable_no=eq.${encodeURIComponent(cable)}`;
-  if (search) path += `&or=(device_no.ilike.*${encodeURIComponent(search)}*,device_name.ilike.*${encodeURIComponent(search)}*,ip_address.ilike.*${encodeURIComponent(search)}*,device_brand.ilike.*${encodeURIComponent(search)}*,device_model.ilike.*${encodeURIComponent(search)}*,cabinet.ilike.*${encodeURIComponent(search)}*,building_name.ilike.*${encodeURIComponent(search)}*,floor.ilike.*${encodeURIComponent(search)}*,installation_location.ilike.*${encodeURIComponent(search)}*)`;
+  if (search) path += `&or=(device_no.ilike.*${encodeURIComponent(search)}*,device_name.ilike.*${encodeURIComponent(search)}*,ip_address.ilike.*${encodeURIComponent(search)}*,device_brand.ilike.*${encodeURIComponent(search)}*,device_model.ilike.*${encodeURIComponent(search)}*,cabinet.ilike.*${encodeURIComponent(search)}*,building_name.ilike.*${encodeURIComponent(search)}*,floor.ilike.*${encodeURIComponent(search)}*)`;
   const result = await getPage(path);
   return {
     records: await attachMonitoringDeviceDisplayData(result.records),
@@ -1490,9 +1489,11 @@ async function deleteAccount(payload: Row, actor: AppUser) {
 const SITE_DEVICE_STATUSES=["planned","installed","tested","active","inactive","maintenance"];
 const SITE_DEVICE_TEXT:Record<string,[number,string]>={device_brand:[120,"品牌"],device_model:[160,"型號"],access_station_no:[80,"站號"],network_cable_no:[120,"網路線號"],cabinet:[160,"機櫃"],
   details:[4000,"詳細資料"],notes:[4000,"備註"],serial_number:[160,"序號"],equipment_type:[160,"設備類型"]};
-// 建築物、樓層、設置區域：只處理有送出的欄位；連續空白併成一個，樓層存成半形大寫（與資料庫 site_device_location_v1 相同）。
-const SITE_DEVICE_LOCATION:Record<string,[number,string]>={building_name:[160,"建築物"],floor:[40,"樓層"],installation_location:[160,"設置區域"]};
+// 建築物、樓層：只處理有送出的欄位；連續空白併成一個，樓層存成半形大寫（與資料庫 site_device_location_v1 相同）。
+const SITE_DEVICE_LOCATION:Record<string,[number,string]>={building_name:[160,"建築物"],floor:[40,"樓層"]};
 function siteDeviceLocation(values: Row) {
+  // 設置區域已停用：更新前開啟的舊畫面仍送出內容時拒絕，避免內容無聲消失。
+  if(text(values.installation_location))throw new Error("「設置區域」已停用，請重新整理頁面，改填建築物、樓層或備註。");
   const row:Row={};
   for(const [key,[max,label]] of Object.entries(SITE_DEVICE_LOCATION)){
     if(!Object.prototype.hasOwnProperty.call(values,key))continue;
@@ -1666,6 +1667,13 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
       ||!versions||typeof versions!=="object"||Array.isArray(versions)||(payload.reason!=null&&(typeof payload.reason!=="string"||payload.reason.length>500)))throw Error("請重新核對要修改的設備編號。");
     return rpc("rename_construction_equipment_v1",{p_actor_user_id:user.id,p_project_id:payload.project_id,p_payload:{from:payload.from,to:payload.to,versions,reason:payload.reason??null}});
   }
+  if(operation==="save_construction_equipment_type"){
+    // 設備類型縮寫（編號開頭）維護：各工作內容共用；限定工作內容的角色、重複與版本由資料庫判斷。
+    if(!user || !hasConstructionPermission(user,'construction_plans','UPDATE'))throw Error("沒有維護設備類型縮寫的權限。");
+    if(payload.id!=null&&(!uuid(payload.id)||!Number.isInteger(payload.row_version)))throw Error("請重新核對設備類型縮寫。");
+    return rpc("save_construction_equipment_type_v1",{p_actor_user_id:user.id,p_payload:{...(payload.id!=null?{id:payload.id,row_version:payload.row_version}:{}),
+      name:text(payload.name),code_prefix:text(payload.code_prefix),basis:text(payload.basis),is_standard:payload.is_standard===true,is_active:payload.is_active!==false}});
+  }
   if(operation==="save_construction_cable_links"){
     // 線路新增、修改、刪除：端點、權限與版本由資料庫判斷（須能管理此案清冊）。
     if(!user || !hasConstructionPermission(user,'construction_plans','UPDATE'))throw Error("沒有管理設備清冊與線路的權限。");
@@ -1784,7 +1792,7 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     if(!customerId||!Array.isArray(payload.rows)||payload.rows.length<1||payload.rows.length>200||!patch||typeof patch!=="object"||Array.isArray(patch))throw new Error("請選擇客戶、1 至 200 筆設備與修改欄位。");
     const rows=payload.rows.map(candidate=>{const row=candidate as Row;const id=uuid(row?.id),version=Number(row?.row_version);if(!id||!Number.isInteger(version)||version<1)throw new Error("設備編號或版本不正確。");return{id,row_version:version};});
     if(new Set(rows.map(row=>row.id)).size!==rows.length)throw new Error("設備清單不可重複。");
-    const fields=Object.keys(patch),allowed=["device_type","device_brand","device_model","network_cable_no","cabinet","building_name","floor","installation_location","http_port","supports_audio","status","manual_url","details"];
+    const fields=Object.keys(patch),allowed=["device_type","device_brand","device_model","network_cable_no","cabinet","building_name","floor","http_port","supports_audio","status","manual_url","details"];
     if(!fields.length||fields.some(field=>!allowed.includes(field)))throw new Error("請勾選有效的批次修改欄位。");
     const normalized=monitoringDeviceInput({device_name:"批次修改",device_type:"camera",device_brand:"未修改",device_model:"未修改",...patch as Row});
     const values=Object.fromEntries(fields.map(field=>[field,normalized[field as keyof typeof normalized]]));
@@ -1806,7 +1814,7 @@ async function change(operation: string, payload: Row, user: AppUser | null) {
     if(operation==="batch_delete_site_devices")return rpc("batch_delete_site_devices_v1",{p_customer_id:customerId,p_service_id:serviceId,p_rows:rows,p_actor_user_id:user!.id});
     const patch=payload.patch;
     if(!patch||typeof patch!=="object"||Array.isArray(patch))throw new Error("請勾選有效的批次修改欄位。");
-    const fields=Object.keys(patch),allowed=["equipment_type","device_brand","device_model","network_cable_no","cabinet","building_name","floor","installation_location","status","installed_on","warranty_end_on","notes"];
+    const fields=Object.keys(patch),allowed=["equipment_type","device_brand","device_model","network_cable_no","cabinet","building_name","floor","status","installed_on","warranty_end_on","notes"];
     if(!fields.length||fields.some(field=>!allowed.includes(field)))throw new Error("請勾選有效的批次修改欄位。");
     const values=siteDeviceDetailInput(patch as Row);
     if(fields.includes("status")){const status=text((patch as Row).status);if(!SITE_DEVICE_STATUSES.includes(status))throw new Error("設備狀態不正確。");values.status=status;}
@@ -2628,7 +2636,7 @@ function redactAuditValue(value: unknown, depth=0): unknown {
   if(typeof value==="string")return value.replace(/Bearer\s+\S+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:password|token|secret|密碼)\s*[:=]\s*[^\s,;]+/gi,"[已遮蔽]");
   return value;
 }
-const AUDIT_ENTITIES:Record<string,string[]>={"customers":["customer_departments","customer_categories","customers","customer_contacts","customer_contract_services","contract_service_types"],"projects":["project_material_estimates","project","projects","project_workers","construction_plans","construction_plan_items","construction_plan_assignees","construction_details","maintenance_details","project_costs"],"assignments":["work_assignment","work_assignments","staff_reports","staff_report_items","staff_report_messages"],"worklogs":["site_work_logs","hidden_work_logs","site_work_log_workers","site_assets","attachments","work_log_access_requests"],"repairs":["repair_items","repair_item","maintenance_events","maintenance_event_equipment","maintenance_event_workers","maintenance_event_result"],"phone":["phone_systems","phone_extensions","phone_terminal_points","phone_terminal_import_logs","phone_system_credentials","phone_terminal_versions"],"monitoring":["sites","site_devices","site_device_credentials","monitoring_device_imports","access_device_imports","site_spreadsheet_imports","site_spreadsheet_templates"],"inventory":["supplier_item_aliases","inventory_item","inventory_items","product_categories","stock_adjustment","stock_adjustments","suppliers","bulk_update_batches","bulk_update_batch_items","inventory_storage_locations","inventory_storage_location_categories","inventory_storage_assignments","inventory_storage_remnant_placements","inventory_storage_shelf_types","inventory_storage_floor_plans","inventory_storage_floor_blocks","inventory_item_photos"],"transactions":["stock_receipt","stock_receipts","stock_receipt_customers","stock_transaction_documents","pickup_record","pickup_records","supplier_return_documents","supplier_return_lines","supplier_return_customers","site_return_documents","site_return_lines","company_tools","company_vehicles","tool_checkout_documents","tool_checkout_borrowers","tool_checkout_lines"],"accounts":["app_user","app_users","session","app_roles","role_permissions","project_access","erp_private_access"],"accounting":["accounting_material_prices","accounting_worker_wages","supplier_payment_terms","accounting_payroll","accounting_payables"],"performance":["performance_access","performance_reviews","performance_periods","performance_templates","performance_shared_tasks"],"system":["system_operation","system_backup"]};
+const AUDIT_ENTITIES:Record<string,string[]>={"customers":["customer_departments","customer_categories","customers","customer_contacts","customer_contract_services","contract_service_types"],"projects":["project_material_estimates","project","projects","project_workers","construction_plans","construction_plan_items","construction_plan_assignees","construction_equipment_types","construction_details","maintenance_details","project_costs"],"assignments":["work_assignment","work_assignments","staff_reports","staff_report_items","staff_report_messages"],"worklogs":["site_work_logs","hidden_work_logs","site_work_log_workers","site_assets","attachments","work_log_access_requests"],"repairs":["repair_items","repair_item","maintenance_events","maintenance_event_equipment","maintenance_event_workers","maintenance_event_result"],"phone":["phone_systems","phone_extensions","phone_terminal_points","phone_terminal_import_logs","phone_system_credentials","phone_terminal_versions"],"monitoring":["sites","site_devices","site_device_credentials","monitoring_device_imports","access_device_imports","site_spreadsheet_imports","site_spreadsheet_templates"],"inventory":["supplier_item_aliases","inventory_item","inventory_items","product_categories","stock_adjustment","stock_adjustments","suppliers","bulk_update_batches","bulk_update_batch_items","inventory_storage_locations","inventory_storage_location_categories","inventory_storage_assignments","inventory_storage_remnant_placements","inventory_storage_shelf_types","inventory_storage_floor_plans","inventory_storage_floor_blocks","inventory_item_photos"],"transactions":["stock_receipt","stock_receipts","stock_receipt_customers","stock_transaction_documents","pickup_record","pickup_records","supplier_return_documents","supplier_return_lines","supplier_return_customers","site_return_documents","site_return_lines","company_tools","company_vehicles","tool_checkout_documents","tool_checkout_borrowers","tool_checkout_lines"],"accounts":["app_user","app_users","session","app_roles","role_permissions","project_access","erp_private_access"],"accounting":["accounting_material_prices","accounting_worker_wages","supplier_payment_terms","accounting_payroll","accounting_payables"],"performance":["performance_access","performance_reviews","performance_periods","performance_templates","performance_shared_tasks"],"system":["system_operation","system_backup"]};
 // Metadata only: never persist submitted passwords, salary values or request bodies.
 function auditOperation(operation:string,payload:Row){
  const needed=operationPermission(operation,payload),module=needed?.module||"";
@@ -2959,6 +2967,11 @@ async function handleRequest(request: Request) {
       if(scopeName==="construction_plans"){
         const projectId=params.get("project_id");if(projectId&&!uuid(projectId))throw new Error("工作內容編號不正確。");
         return json(await constructionSnapshot(user,projectId?uuid(projectId):null));
+      }
+      // 設備類型縮寫表，與此工作內容各編號開頭目前的最大號（清冊、同客戶其他工作內容、舊編號、案場設備）。
+      if(scopeName==="construction_equipment_types"){
+        const projectId=params.get("project_id");if(projectId&&!uuid(projectId))throw new Error("工作內容編號不正確。");
+        return json({...await rpc("construction_equipment_types_v1",{p_actor_user_id:user.id,p_project_id:projectId?uuid(projectId):null}) as Row,scope:scopeName,current_user:publicUser(user),errors:[]});
       }
       // 設備編號異動歷程、設備進度紀錄（工程圖分頁）與線路清冊：查看權限由資料庫依施工規劃範圍判斷。
       if(scopeName==="construction_equipment_history"||scopeName==="construction_equipment_progress"||scopeName==="construction_cables"){

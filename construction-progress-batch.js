@@ -71,7 +71,7 @@ function equipmentProgressChanges(rows,draft){
 }
 function progressRowMatches(row,keyword){
   if(!keyword)return true;
-  const p=row.point;return [row.code,p.name,p.type,p.location,p.building,p.floor].some(v=>String(v||'').toLowerCase().includes(keyword));
+  const p=row.point;return [row.code,p.name,p.type,equipmentPlace(p)].some(v=>String(v||'').toLowerCase().includes(keyword));
 }
 function taipeiToday(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
 
@@ -102,7 +102,7 @@ async function openEquipmentProgressBatch(options){
       <div class="roster-top progress-top">${dateField}
         <label>施工主項目<select data-progress-plan><option value="">全部主項目（${filterPlans.length}）</option>${filterPlans.map(p=>`<option value="${esc(p.id)}">${esc(p.content)}（${counts.plans.get(p.id)} 台）</option>`).join('')}</select></label>
         <label>子項目<select data-progress-item></select></label>
-        <label>搜尋設備<input type="search" data-progress-search placeholder="編號、名稱、類型、區域、建築物"></label>
+        <label>搜尋設備<input type="search" data-progress-search placeholder="編號、名稱、類型、建築物、樓層"></label>
         <label>顯示<select data-progress-show><option value="">全部設備</option><option value="open">尚未全部完成</option><option value="changed">本次已修改</option></select></label></div>
       <div class="roster-selection progress-bulk">
         <label class="construction-item-check"><input type="checkbox" data-progress-all><span data-progress-all-label></span></label>
@@ -158,7 +158,7 @@ async function openEquipmentProgressBatch(options){
   const render=()=>{
     const plan=planFilter(),item=itemFilter(),list=listed();
     $('[data-progress-body]').innerHTML=list.map(row=>{
-      const p=row.point,info=[p.name,p.type,p.location,p.building].filter(Boolean).join(' · ');
+      const p=row.point,info=[equipmentOwnName(p),p.type,equipmentPlace(p)].filter(Boolean).join(' · ');
       const cells=progressVisibleCells(row,plan,item).map(cell=>{
         const value=current(cell),changed=draft.has(cell.key)&&draft.get(cell.key)!==cell.before;
         return `<label class="progress-cell${changed?' is-changed':''}" data-state="${esc(value||'none')}"><span>${plans.length>1&&!plan?`<small>${esc(cell.planTitle)}</small>`:''}${esc(cell.itemTitle)}</span>

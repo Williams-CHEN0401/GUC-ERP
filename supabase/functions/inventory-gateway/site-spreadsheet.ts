@@ -1,7 +1,7 @@
 // Shared server validation for optional spreadsheet values. Business duplicates
 // are intentional; identifiers and authorization are supplied by the gateway.
 type Row = Record<string, unknown>;
-const deviceText: Record<string, number> = { device_no:120,device_name:160,device_brand:120,device_model:160,network_cable_no:120,cabinet:160,details:4000,notes:4000,access_station_no:80,serial_number:160,building_name:160,floor:40,installation_location:160 };
+const deviceText: Record<string, number> = { device_no:120,device_name:160,device_brand:120,device_model:160,network_cable_no:120,cabinet:160,details:4000,notes:4000,access_station_no:80,serial_number:160,building_name:160,floor:40 };
 const historyText: Record<string, number> = { description:4000,cause:2000,handling_process:2000,result:2000,notes:2000,worker_names_text:2000 };
 const normalizeHeader=(value:string)=>value.trim().normalize('NFKC').toLocaleLowerCase('zh-Hant').replace(/[\s_\-/／（）()]/g,'');
 const sensitiveName=(value:string)=>['帳號','登入帳號','使用者帳號','登入密碼','username','loginusername','loginpassword','password'].includes(normalizeHeader(value))||/password|passwd|密碼|帳密|secret|token|api.?key/i.test(value);
@@ -57,6 +57,8 @@ export function siteSpreadsheetRow(candidate: unknown, kind: 'devices'|'history'
     result.event_type=type||null;
     return result;
   }
+  // 設置區域已停用：更新前開啟的舊畫面仍送出內容時拒絕，避免內容無聲消失。
+  if(spreadsheetText(row.installation_location,160))throw Error('「設置區域」已停用，請重新整理頁面後再匯入。');
   const type=spreadsheetText(row.device_type,40),status=spreadsheetText(row.status,40);
   if(type&&!['monitoring_host','camera','hub'].includes(type))throw Error('設備種類格式不正確。');
   if(status&&!['planned','installed','tested','active','inactive','maintenance'].includes(status))throw Error('設備狀態格式不正確。');
