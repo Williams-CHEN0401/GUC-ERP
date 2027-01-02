@@ -113,7 +113,7 @@ test('清單只列出此日誌目前的附件；看得到日誌的人都能檢�
  const html=c.workLogAttachmentSection(id(3));
  assert.match(html,/已上傳的附件（3）/);assert.ok(html.indexOf(id(6))<html.indexOf(id(1)),'新的在前');assert.doesNotMatch(html,/<b>\.jpg/);
  assert.deepEqual([...html.matchAll(/data-attachment-view="([^"]+)"/g)].map(m=>m[1]),[id(6),id(2),id(1)]);assert.equal([...html.matchAll(/data-attachment-remove=/g)].length,2);
- assert.match(html,/只有上傳者或管理員可以刪除/);assert.match(html,/您上傳/);assert.match(html,/other/);
+ assert.match(html,/您上傳/);assert.match(html,/other/);
  const manager=ui({username:'boss',admin:true});manager.state.siteData.assets=c.state.siteData.assets;assert.equal([...manager.workLogAttachmentSection(id(3)).matchAll(/data-attachment-remove=/g)].length,3);
  const readOnly=ui({create:false});readOnly.state.siteData.assets=c.state.siteData.assets;const limited=readOnly.workLogAttachmentSection(id(3));assert.match(limited,/data-attachment-view/);assert.doesNotMatch(limited,/data-attachment-remove/);
  assert.match(ui().workLogAttachmentSection(id(3)),/還沒有附件/);

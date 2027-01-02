@@ -6,7 +6,7 @@ function constructionProgress(plan){
  return constructionChecklistProgress(plan);
 }
 function projectContractFields(project={},options={}){
- return `<section class="span-2 construction-monitor-settings"><h3>履約期限</h3><p class="form-sync-hint">${options.planning?'共用此工作內容的履約日期；修改後所有施工規劃與報表一併更新。':'依日曆日期判斷履約期限，與實際施工天數分開計算。'}可留空。</p><div class="form-grid">${inputField('contractStartDate','履約開始日期','date',false,project.contractStartDate||'')}${inputField('contractEndDate','履約截止日期','date',false,project.contractEndDate||'')}</div></section>`;
+ return `<section class="span-2 construction-monitor-settings"><h3>履約期限</h3>${options.planning?'<p class="form-sync-hint">修改後，此工作內容的所有施工規劃與報表會一併更新。</p>':''}<div class="form-grid">${inputField('contractStartDate','履約開始日期','date',false,project.contractStartDate||'')}${inputField('contractEndDate','履約截止日期','date',false,project.contractEndDate||'')}</div></section>`;
 }
 function validateProjectContractDates(start,end){
  for(const value of [start,end])if(value&&(!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value+'T00:00:00Z'))||new Date(value+'T00:00:00Z').toISOString().slice(0,10)!==value))throw new Error('請輸入有效的履約日期。');
@@ -19,7 +19,7 @@ function collectProjectContractChange(form,project,planning=false){
  return {contract_start_date:start||null,contract_end_date:end||null,...(planning?{project_row_version:project?.rowVersion}:{} )};
 }
 function constructionWarningFields(plan){
- return `<section class="span-2 construction-monitor-settings"><h3>施工進度告警</h3><p class="form-sync-hint">累積達指定的實際施工天數，且施工項目完成度低於目標時提醒。兩欄同時留空即可停用。</p><div class="form-grid"><label>告警檢查天數<input name="warningWorkDays" type="number" min="1" max="3650" step="1" value="${esc(plan.warning_work_days??'')}" placeholder="例如 3"></label><label>最低完成度（%）<input name="warningMinProgress" type="number" min="0" max="100" step="0.1" value="${esc(plan.warning_min_progress??'')}" placeholder="例如 30"></label></div></section>`;
+ return `<section class="span-2 construction-monitor-settings"><h3>施工進度告警</h3><div class="form-grid"><label>告警檢查天數<input name="warningWorkDays" type="number" min="1" max="3650" step="1" value="${esc(plan.warning_work_days??'')}" placeholder="例如 3"></label><label>最低完成度（%）<input name="warningMinProgress" type="number" min="0" max="100" step="0.1" value="${esc(plan.warning_min_progress??'')}" placeholder="例如 30"></label></div></section>`;
 }
 function collectConstructionWarning(form){
  const days=form.elements.warningWorkDays.value.trim(),minimum=form.elements.warningMinProgress.value.trim();
@@ -64,7 +64,7 @@ function renderPlanningProjects(){
  const order=planningSort(),orderedPlans=sortPlanningPlans(plans,order);
  const rows=sortPlanningProjects(state.projects.filter(p=>['construction','repair'].includes(p.rawType)).map(p=>({...p,customer:byId(state.customers,p.customerId)?.name||'',statusText:workLogStatusText(p.status).replace('已完成','已結案')})).filter(p=>projectFilterMatches(p,'planningFilter')&&matches([p.code,p.name,p.customer,p.type,p.status,p.statusText,p.owner],control.search)),orderedPlans,order);
  const hint=document.querySelector('#planningSortHint'),option=document.querySelector('#planningSort')?.selectedOptions?.[0];
- if(hint)hint.textContent=`目前依「${option?.textContent||'建立日期、編號（新到舊）'}」排列；可在「搜尋／篩選」的「排序依據」更改。`;
+ if(hint)hint.textContent=`目前依「${option?.textContent||'建立日期、編號（新到舊）'}」排列`;
  const page=tablePage('planning',rows);
  document.querySelector('#constructionPlanningList').innerHTML=page.rows.map(project=>`<article class="panel"><h3>${esc(project.code)}｜${esc(project.name)}</h3><p>${esc(project.customer)} · ${esc(project.type)} · ${esc(project.owner||'未指派')}${project.createdAt?` · 建立日期 ${esc(taipeiDate(project.createdAt))}`:''}</p>${constructionPlanButton(project)}${projectDrawingsButton(project.id,orderedPlans)}${projectRosterButton(project.id,orderedPlans)}${orderedPlans.filter(p=>p.project_id===project.id).map(constructionPlanningCard).join('')||constructionPlanEntry(project)}</article>`).join('')||'<p class="dashboard-empty">沒有符合篩選的施工規劃。</p>';
  renderPagination('planning','planningPagination',page.total);
@@ -113,7 +113,7 @@ function projectRosterButton(projectId,plans){
 }
 // 工作內容還沒有施工規劃時，在「工程圖」「施工規劃清冊」「昇位圖／線路」按鈕的位置說明要先建立施工規劃並帶出建立入口；
 // 不能建立時說明原因（工作內容類型、工程施工分類或權限）。按鈕只是入口，實際寫入仍由 Gateway 與資料庫檢查。
-const CONSTRUCTION_PLAN_UNLOCKS='工程圖、施工規劃清冊、昇位圖／線路都要先建立施工規劃，子項目可以之後再加。';
+const CONSTRUCTION_PLAN_UNLOCKS='建立後即可使用工程圖、施工規劃清冊與昇位圖／線路。';
 function constructionSelfAssignable(){
  const me=(state.siteWorkers||[]).find(worker=>worker.id===state.currentUser?.id);
  return !!me&&me.active!==false&&constructionWorkerSelectable(me);
@@ -123,7 +123,7 @@ function constructionPlanEntry(project){
  if(!constructionEligible(project))return `<div class="construction-plan-entry"><p>尚無施工規劃。${CONSTRUCTION_PLAN_UNLOCKS}</p><p class="form-sync-hint">此工作內容還沒設定工程施工分類，請先把分類改為「小額採購」或「標案」再建立施工規劃。${canModule('projects','UPDATE')?'':'請洽工作內容負責人或管理員修改。'}</p>${canModule('projects','UPDATE')?`<div class="construction-plan-actions"><button type="button" class="outline" data-construction-edit-project="${esc(project.id)}">修改工作內容</button></div>`:''}</div>`;
  if(!canConstructionPermission('construction_plans')||!canManageConstruction(project,'CREATE'))return `<div class="construction-plan-entry"><p>尚無施工規劃。${CONSTRUCTION_PLAN_UNLOCKS}</p><p class="form-sync-hint">你沒有此工作內容的施工規劃建立權限，請洽負責人（${esc(project.owner||'未指派')}）或管理員建立。</p></div>`;
  const self=constructionSelfAssignable();
- return `<div class="construction-plan-entry"><p><strong>先建立施工規劃</strong>：${CONSTRUCTION_PLAN_UNLOCKS}</p><div class="construction-plan-actions">${self?`<button type="button" class="primary" data-quick-construction-plan="${esc(project.id)}">快速建立施工規劃</button>`:''}<button type="button" class="${self?'outline':'primary'}" data-new-construction-plan-for="${esc(project.id)}">${self?'填寫後建立':'新增施工規劃'}</button></div><p class="form-sync-hint">${self?'快速建立以今天為施工日期、工作內容名稱為施工標題、你為施工人員，建立後可按「修改規劃」調整。':'你的帳號不在施工人員名單，請在表單選擇施工人員或填寫代工人數。'}上傳工程圖時，客戶需已啟用承攬內容。</p></div>`;
+ return `<div class="construction-plan-entry"><p><strong>先建立施工規劃</strong>：${CONSTRUCTION_PLAN_UNLOCKS}</p><div class="construction-plan-actions">${self?`<button type="button" class="primary" data-quick-construction-plan="${esc(project.id)}">快速建立施工規劃</button>`:''}<button type="button" class="${self?'outline':'primary'}" data-new-construction-plan-for="${esc(project.id)}">${self?'填寫後建立':'新增施工規劃'}</button></div>${self?'':'<p class="form-sync-hint">你的帳號不在施工人員名單，請在表單選擇施工人員或填寫代工人數。</p>'}</div>`;
 }
 // 快速建立：今天（台北時間）、工作內容名稱為施工標題、目前使用者為施工人員、不含子項目；與「新增施工規劃」表單送出相同的欄位。
 function quickConstructionPlanPayload(project){
@@ -222,12 +222,12 @@ async function openConstructionPlans(projectId){
 function constructionPlanListFields(){
  const project=byId(state.projects,constructionViewProjectId),plans=(state.constructionPlans||[]).filter(p=>p.project_id===constructionViewProjectId).sort((a,b)=>a.construction_date.localeCompare(b.construction_date)||a.id.localeCompare(b.id));
  const customer=byId(state.customers,project?.customerId);
- return `<section class="span-2 construction-plan-section"><div class="panel-head"><div><h3>${esc(project?.code)}｜${esc(project?.name)}</h3><p>${esc(customer?.name)} · 負責人：${esc(project?.owner||"未設定")}</p></div><div class="construction-plan-actions">${canManageConstruction(project,'CREATE')&&constructionEligible(project)?'<button type="button" class="primary" data-new-construction-plan>新增施工規劃</button>':""}</div></div>${constructionScheduleGantt(plans,{key:project.id,title:'工程排程甘特圖（主項目／子項目）'})}<p class="form-sync-hint">點選 ＋ 展開施工規劃，再按 − 收合。</p><div class="construction-plan-list">${plans.map(constructionPlanningCard).join("")||`<p class="dashboard-empty">尚未建立施工規劃。${CONSTRUCTION_PLAN_UNLOCKS}</p>`}</div></section>`;
+ return `<section class="span-2 construction-plan-section"><div class="panel-head"><div><h3>${esc(project?.code)}｜${esc(project?.name)}</h3><p>${esc(customer?.name)} · 負責人：${esc(project?.owner||"未設定")}</p></div><div class="construction-plan-actions">${canManageConstruction(project,'CREATE')&&constructionEligible(project)?'<button type="button" class="primary" data-new-construction-plan>新增施工規劃</button>':""}</div></div>${constructionScheduleGantt(plans,{key:project.id,title:'工程排程甘特圖（主項目／子項目）'})}<div class="construction-plan-list">${plans.map(constructionPlanningCard).join("")||`<p class="dashboard-empty">尚未建立施工規劃。${CONSTRUCTION_PLAN_UNLOCKS}</p>`}</div></section>`;
 }
 function constructionPlanEditFields(id){
  const plan=constructionPlanById(id)||{},project=byId(state.projects,constructionViewProjectId);
  if(!(id?constructionPlanById(id)?.can_manage:canManageConstruction(project,'CREATE')))throw new Error("沒有管理施工規劃的權限。");
- return `<p class="span-2">${esc(project?.code)}｜${esc(project?.name)}</p>`+inputField("constructionDate","施工日期","date",true,plan.construction_date||today())+`<label>預計施工天數<input name="plannedDays" type="number" min="1" max="3650" step="1" value="${esc(plan.planned_days??"")}"></label>`+selectField("planStatus","施工狀態",CONSTRUCTION_PLAN_STATUSES,plan.status||"pending")+inputField("planContent","施工標題","textarea",true,plan.content||"","span-2")+projectContractFields(project,{planning:true})+constructionWarningFields(plan)+constructionChecklistEditor(plan)+workerPickerField(plan.assignee_user_ids||[],{name:"constructionAssignees",legend:"指派施工人員",description:"可指派一人或多人；移除人員仍保留其歷史日誌。"})+subcontractorFields(plan.subcontractor_count||0)+inputField("planNotes","備註","textarea",false,plan.notes||"","span-2")+`<div class="form-submit"><button type="button" class="outline" data-construction-project="${esc(constructionViewProjectId)}">返回規劃</button><button class="primary" type="submit">儲存施工規劃</button></div>`;
+ return `<p class="span-2">${esc(project?.code)}｜${esc(project?.name)}</p>`+inputField("constructionDate","施工日期","date",true,plan.construction_date||today())+`<label>預計施工天數<input name="plannedDays" type="number" min="1" max="3650" step="1" value="${esc(plan.planned_days??"")}"></label>`+selectField("planStatus","施工狀態",CONSTRUCTION_PLAN_STATUSES,plan.status||"pending")+inputField("planContent","施工標題","textarea",true,plan.content||"","span-2")+projectContractFields(project,{planning:true})+constructionWarningFields(plan)+constructionChecklistEditor(plan)+workerPickerField(plan.assignee_user_ids||[],{name:"constructionAssignees",legend:"指派施工人員",description:""})+subcontractorFields(plan.subcontractor_count||0)+inputField("planNotes","備註","textarea",false,plan.notes||"","span-2")+`<div class="form-submit"><button type="button" class="outline" data-construction-project="${esc(constructionViewProjectId)}">返回規劃</button><button class="primary" type="submit">儲存施工規劃</button></div>`;
 }
 async function saveConstructionPlan(form,id){
  if(PREVIEW_MODE)throw new Error("此預覽未連接隔離儲存服務，不能儲存施工規劃。");
@@ -254,7 +254,7 @@ function initializeConstructionLog(initial=false){
  }
  for(const field of form.querySelectorAll('[name="customerCategory"],[name="customerSelectorSearch"],#workLogProjectChoice'))field.disabled=true;
  const search=form.querySelector('[name="customerSelectorSearch"]');if(search)search.closest("label").hidden=true;
- if(!form.querySelector('[data-construction-context]')){const notice=document.createElement("p");notice.dataset.constructionContext="true";notice.className="span-2 form-sync-hint";notice.textContent=`施工規劃：${plan?.construction_date||""} ${plan?.content||""}。日誌儲存不會自動完成施工規劃。`;form.prepend(notice);}
+ if(!form.querySelector('[data-construction-context]')){const notice=document.createElement("p");notice.dataset.constructionContext="true";notice.className="span-2 form-sync-hint";notice.textContent=`施工規劃：${plan?.construction_date||""} ${plan?.content||""}`;form.prepend(notice);}
 }
 // General and shortcut editors share the same authorized plan and item choices.
 function syncConstructionLogSelectors(initial=false){
@@ -277,7 +277,7 @@ function syncConstructionLogSelectors(initial=false){
  host.hidden=!plans.length;
  const required=!!log?.construction_plan_id,legacyUnclassified=!!log&&log.construction_plan_id===selected?.id&&!log.construction_item_id;
  // 設備進度不在日誌表單填報：儲存日誌後以「設備施工進度批次更新」視窗填報（可跨主項目）；既有日誌已填報的設備進度僅供檢視並原樣保留。
- const progressHint=selected?.drawing_points?.length&&items.length&&!entries.length?'<p class="form-sync-hint span-2">設備施工進度改在儲存日誌後填報：儲存後會詢問「是否勾選已完成的設備」，可一次設定本案各主項目、子項目的設備進度。</p>':'';
+ const progressHint=selected?.drawing_points?.length&&items.length&&!entries.length?'<p class="form-sync-hint span-2">設備施工進度在儲存日誌後填報。</p>':'';
  host.innerHTML=`<label>施工規劃<select name="constructionPlanId" ${editable?'':'disabled'} ${required?'required':''}><option value="">${required?'請選擇施工規劃':'不指定施工規劃'}</option>${plans.map(p=>`<option value="${esc(p.id)}">${esc(p.construction_date)}｜${esc(p.content)}</option>`).join('')}</select></label>${items.length?`<fieldset data-items-required="${!legacyUnclassified}" class="span-2" ${editable?'':'disabled'}><legend>今日施作子項目（可複選）</legend>${items.map(i=>`<label class="construction-item-check"><input type="checkbox" data-log-item value="${esc(i.id)}" ${itemIds.includes(i.id)?'checked':''}>${esc(i.title)}${i.is_completed?'（已完成）':''}</label>`).join('')}</fieldset>`:''}${entries.length?equipmentEntriesEditor(selected):progressHint}`;
  initEquipmentEditor(host,selected,entries,false,preferredItem,{loggedAt:log&&selected?.id===log.construction_plan_id?log.created_at:null});
  form.elements.constructionPlanId.value=selected?.id||'';

@@ -40,7 +40,7 @@ function siteViewsSummaryText(data,serviceId,draft){
 async function openConstructionSiteViews(projectId,{serviceId=''}={}){
   const dialog=document.createElement('dialog');
   dialog.className='matrix-import-dialog roster-v2 site-views-dialog';dialog.setAttribute('aria-label','同步圖面到案場承攬系統');
-  dialog.innerHTML=`<header class="roster-head"><div><h2>同步圖面到案場承攬系統</h2><p>選擇要在案場承攬系統顯示的工程圖、昇位圖與系統拓樸。案場承攬系統的修改與刪除只影響案場的顯示，不會複製或改動 ERP 的圖面。</p></div><button type="button" class="roster-close" data-site-views-close aria-label="關閉">×</button></header>
+  dialog.innerHTML=`<header class="roster-head"><div><h2>同步圖面到案場承攬系統</h2></div><button type="button" class="outline operation-guide-button" data-operation-guide="site-views">操作說明</button><button type="button" class="roster-close" data-site-views-close aria-label="關閉">×</button></header>
     <div class="roster-scroll"><div data-site-views-body><p role="status">正在讀取此案的圖面…</p></div></div><output class="roster-status" role="status" aria-live="polite"></output>`;
   document.body.append(dialog);dialog.showModal();
   const body=dialog.querySelector('[data-site-views-body]'),status=dialog.querySelector('output'),project=byId(state.projects||[],projectId);
@@ -79,13 +79,12 @@ async function openConstructionSiteViews(projectId,{serviceId=''}={}){
     body.innerHTML=`<p class="roster-total">客戶 <b>${esc(data.customer?.name||'')}</b>｜工作內容 ${esc(project?.name||'')}</p>${notice}
       <div class="roster-top"><label>同步到承攬內容<select data-site-view-service ${busy?'disabled':''}>${list.map(s=>`<option value="${esc(s.id)}" ${s.id===service?'selected':''}>${esc(s.name)}${s.site_closed?'（案場已結案）':count(s.id)?`（已同步 ${count(s.id)} 項）`:''}</option>`).join('')}</select></label></div>
       ${svc?.site_closed?'<p class="danger-text" role="alert">此承攬內容的案場已結案，無法同步圖面。</p>':''}
-      <p class="form-sync-hint">${latest?`最後同步：${esc(time(latest.synced_at))} ${esc(latest.synced_by||'')}`:removed.length?'之前同步的圖面都已在案場承攬系統刪除。需要再顯示時，請重新勾選後同步。':'此承攬內容尚未同步圖面。已預先勾選此承攬內容的工程圖，與昇位圖、系統拓樸最新的核定版本（沒有核定版本時為最新版本）；確認後按「同步到案場承攬系統」。'}</p>
+      <p class="form-sync-hint">${latest?`最後同步：${esc(time(latest.synced_at))} ${esc(latest.synced_by||'')}`:removed.length?'之前同步的圖面都已在案場承攬系統刪除。需要再顯示時，請重新勾選後同步。':'此承攬內容尚未同步圖面，已預先勾選工程圖與最新的圖面版本，請確認後再同步。'}</p>
       <details class="roster-panel" open><summary>工程圖（${draft.drawings.size}／${drawings.length} 張）</summary>
-        <p class="form-sync-hint">案場承攬系統讀取 ERP 的同一份工程圖與點位：JPG、PNG、WebP 可直接檢視並標示設備點位，PDF 等格式提供開啟或下載原檔。在 ERP 封存的工程圖不會在案場承攬系統顯示。</p>
         ${drawings.length?`<div class="construction-plan-actions"><button type="button" class="outline" data-site-view-all="service" ${can?'':'disabled'}>勾選此承攬內容的工程圖</button><button type="button" class="outline" data-site-view-all="none" ${can?'':'disabled'}>全部取消</button></div>
           <div class="roster-table-scroll"><table class="roster-table site-views-table"><thead><tr><th>同步</th><th>工程圖</th><th>承攬內容</th><th>點位</th><th>格式</th><th>案場</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>此案尚未上傳工程圖。</p>'}</details>
       <details class="roster-panel" open><summary>昇位圖與系統拓樸</summary>
-        <p class="form-sync-hint">同步「昇位圖／線路」的「圖面版本」所保存的快照，建議先核定。要更新案場的圖面，請儲存新版本後再同步一次。${offVersions.length?`${esc(offVersions.join('、'))}已在案場刪除，重新選擇版本並同步後才會再顯示。`:''}</p>
+        ${offVersions.length?`<p class="form-sync-hint">${esc(offVersions.join('、'))}已在案場刪除，重新選擇版本並同步後才會再顯示。</p>`:''}
         ${(data.versions||[]).length?`<div class="roster-top">${versionSelect('riser',published)}${versionSelect('topology',published)}</div>`:'<p>尚未儲存圖面版本。請先到「昇位圖／線路」的「圖面版本」分頁儲存昇位圖與系統拓樸。</p>'}</details>
       <p class="roster-total" data-site-views-summary>${esc(siteViewsSummaryText(data,service,draft))}</p>
       <div class="construction-plan-actions"><button type="button" class="primary" data-site-views-submit ${can&&change.changed?'':'disabled'}>${busy?'正在同步…':'同步到案場承攬系統'}</button><button type="button" class="outline" data-site-views-reset ${can&&!busy?'':'disabled'}>還原為目前同步的內容</button></div>`;

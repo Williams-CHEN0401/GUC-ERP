@@ -95,9 +95,9 @@ async function openEquipmentProgressBatch(options){
     ?`<label>施工日期<input type="date" value="${esc(sourceLog?.log_date||'')}" disabled data-progress-date></label>`
     :`<label>施工日期<input type="date" value="${taipeiToday()}" max="${taipeiToday()}" required data-progress-date></label>`;
   const subtitle=source==='work_log'
-    ?`${esc(sourceLog?.log_date||'')} 工作日誌${sourceLog?.title?`「${esc(sourceLog.title)}」`:''}：勾選今天施作的設備，一次設定各主項目子項目的進度。`
-    :'勾選設備，一次設定各主項目子項目的進度。';
-  dialog.innerHTML=`<header class="roster-head"><div><h2>設備施工進度批次更新</h2><p>${subtitle}</p></div><button type="button" class="roster-close" data-progress-close aria-label="關閉">×</button></header>
+    ?`<p>${esc(sourceLog?.log_date||'')} 工作日誌${sourceLog?.title?`「${esc(sourceLog.title)}」`:''}</p>`
+    :'';
+  dialog.innerHTML=`<header class="roster-head"><div><h2>設備施工進度批次更新</h2>${subtitle}</div><button type="button" class="outline operation-guide-button" data-operation-guide="equipment-progress">操作說明</button><button type="button" class="roster-close" data-progress-close aria-label="關閉">×</button></header>
     <div class="roster-scroll">
       <div class="roster-top progress-top">${dateField}
         <label>施工主項目<select data-progress-plan><option value="">全部主項目（${filterPlans.length}）</option>${filterPlans.map(p=>`<option value="${esc(p.id)}">${esc(p.content)}（${counts.plans.get(p.id)} 台）</option>`).join('')}</select></label>
@@ -110,7 +110,6 @@ async function openEquipmentProgressBatch(options){
         <label>進度<select data-progress-status>${Object.entries(PROGRESS_BATCH_STATES).map(([k,v])=>`<option value="${k}" ${k==='done'?'selected':''}>${v}</option>`).join('')}</select></label>
         <button type="button" class="primary" data-progress-apply>套用到已勾選設備</button>
       </div>
-      <p class="form-sync-hint">儲存後只更新設備進度，記錄在工程圖的「設備進度紀錄」分頁（填報人為目前登入人員），不會新增工作日誌，也不計入施工人數。設備進度以施工日期最新的一筆為準。</p>
       <div class="roster-table-scroll"><table class="progress-table"><thead><tr><th scope="col"><span class="visually-hidden">勾選</span></th><th scope="col">設備</th><th scope="col">子項目進度</th></tr></thead><tbody data-progress-body></tbody></table></div>
     </div>
     <div class="progress-footer"><output data-progress-summary aria-live="polite"></output><button type="button" class="outline" data-progress-close>${source==='work_log'?'略過':'取消'}</button><button type="button" class="primary" data-progress-save>儲存設備進度</button></div>`;

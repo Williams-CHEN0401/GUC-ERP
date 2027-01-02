@@ -96,7 +96,7 @@ test('saving no longer creates work logs: the dialog and toast point to the draw
   const source=readFileSync(new URL('../construction-progress-batch.js',import.meta.url),'utf8');
   assert.doesNotMatch(source,/新增一篇|進度日誌/);
   assert.doesNotMatch(source,/loadedScopes\.delete\('worklogs'\)/);
-  assert.match(source,/不會新增工作日誌，也不計入施工人數/);
+  assert.match(readFileSync(new URL('../operation-guides.js',import.meta.url),'utf8'),/不會新增工作日誌，也不計入施工人數/);
   assert.match(source,/可在工程圖「設備進度紀錄」分頁查看/);
 });
 
@@ -167,7 +167,7 @@ test('Excel imports are listed as their own source in the progress history',()=>
   assert.match(html,/data-source="excel">Excel 匯入</);
   assert.match(html,/施工中 → <\/span><b class="progress-history-state" data-state="done">已完成/);
   assert.doesNotMatch(html,/data-construction-open-log/);
-  assert.match(readFileSync(new URL('../construction-drawings.js',import.meta.url),'utf8'),/儲存工作日誌後或以 Excel 匯入更新的設備進度記錄於此/);
+  assert.match(readFileSync(new URL('../operation-guides.js',import.meta.url),'utf8'),/所有更新都記錄在工程圖的「設備進度紀錄」/);
   assert.match(readFileSync(new URL('../construction-monitor.css',import.meta.url),'utf8'),/\.progress-history-source\[data-source="excel"\]/);
 });
 

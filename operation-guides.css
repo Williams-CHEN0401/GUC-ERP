@@ -1,0 +1,30 @@
+/* 操作說明：標題旁的按鈕與說明視窗。視窗外框沿用 .tool-modal 與 .modal-head，按鈕沿用 .outline。 */
+.operation-guide-title { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; }
+.operation-guide-button { flex:none; white-space:nowrap; }
+.operation-guide-button[hidden] { display:none; }
+.modal-head .operation-guide-button, .roster-head .operation-guide-button { width:auto; margin-left:auto; border:1px solid var(--line); background:var(--surface,#fffefa); color:#394d36; font-size:14px; }
+.modal-head .operation-guide-button:hover { background:#edf0e5; }
+.operation-guide-dialog { width:min(820px,calc(100% - 24px)); max-height:calc(100dvh - 24px); }
+.operation-guide-dialog .operation-guide-close { flex:none; width:44px; min-width:44px; min-height:44px; padding:0; border:0; background:transparent; color:#71756b; font-size:24px; line-height:1; }
+.operation-guide-dialog .operation-guide-close:hover { background:#edf0e5; }
+.operation-guide-dialog .operation-guide-topics { flex:none; display:flex; align-items:center; gap:12px; padding:12px 24px; border-bottom:1px solid var(--line); white-space:nowrap; }
+.operation-guide-dialog .operation-guide-topics select { flex:1; }
+.operation-guide-body { min-height:0; overflow:auto; overscroll-behavior:contain; padding:20px 24px 28px; line-height:1.75; }
+.operation-guide-body:focus { outline:0; }
+.operation-guide-body:focus-visible { outline:2px solid #4b6047; outline-offset:-2px; }
+.operation-guide-body p { margin:0; }
+.operation-guide-body .operation-guide-access { display:flex; gap:12px; margin-top:12px; padding:10px 14px; border-radius:6px; background:#edf0e5; color:#394d36; }
+.operation-guide-body .operation-guide-access b { flex:none; }
+.operation-guide-body h3 { margin:24px 0 8px; font-size:18px; line-height:1.5; }
+.operation-guide-body :is(ol,ul) { margin:0; padding-left:1.6em; }
+.operation-guide-body li { margin:6px 0; overflow-wrap:anywhere; }
+.operation-guide-body li::marker { color:#4b6047; font-weight:600; }
+@media (max-width:780px) {
+  .operation-guide-dialog { width:calc(100% - 16px); height:calc(100dvh - 16px); max-height:none; }
+  .operation-guide-dialog .operation-guide-topics { padding:10px 16px; }
+  .operation-guide-body { flex:1; padding:16px 16px 28px; }
+  .operation-guide-body .operation-guide-access { display:block; }
+  .operation-guide-body .operation-guide-access b { display:block; }
+}
+/* 說明已移到操作說明的畫面不留下空白的說明列。 */
+.topbar p:empty, #modalHint:empty { display:none; }

@@ -1,7 +1,7 @@
 // Maintenance follow-ups share the work-log picker, session and save transaction.
 function maintenancePendingFields(event={}){
  const history=[...(event.pendingCompletions||[]).map(row=>`已完成 ${row.completed_date}｜${row.pending_text}`),...(event.pendingSources||[]).map(row=>`本次承接 ${row.completed_date}｜${row.pending_text}`)];
- return `<label data-maintenance-notes><span data-notes-label>備註（選填）</span><textarea name="eventNotes" maxlength="2000">${esc(event.notes||'')}</textarea></label><label data-maintenance-pending>未完成（選填）<textarea name="eventPendingContent" maxlength="2000" placeholder="一行一項，供下次維修勾選延續">${esc(event.pendingContent||'')}</textarea><small>已結清事項會保留並標示完成日期，不再列入待辦；歷史備註不會自動列入。</small></label>${history.length?`<details class="span-2"><summary>未完成事項處理紀錄（${history.length}）</summary>${history.map(line=>`<p>${esc(line)}</p>`).join('')}</details>`:''}`;
+ return `<label data-maintenance-notes><span data-notes-label>備註（選填）</span><textarea name="eventNotes" maxlength="2000">${esc(event.notes||'')}</textarea></label><label data-maintenance-pending>未完成（選填）<textarea name="eventPendingContent" maxlength="2000" placeholder="一行一項，供下次維修勾選延續">${esc(event.pendingContent||'')}</textarea></label>${history.length?`<details class="span-2"><summary>未完成事項處理紀錄（${history.length}）</summary>${history.map(line=>`<p>${esc(line)}</p>`).join('')}</details>`:''}`;
 }
 function maintenanceActivePendingLines(content,completions=[]){
  const completed=new Set((Array.isArray(completions)?completions:[]).map(row=>{
@@ -100,7 +100,7 @@ function scheduleMaintenancePendingItems(){
  maintenancePendingTimer=setTimeout(async()=>{const current=()=>revision===maintenancePendingRevision&&host.isConnected&&modal.dataset.type==='workLogModal'&&modal.classList.contains('open');try{
   const data=await apiRequest({method:'GET',scope:'pending_work_log_items',workType:'維修紀錄',projectId:project.id,from:date,excludeId:modal.dataset.id||''});if(!current())return;
   form._maintenancePendingItems=data.items||[];const writable=!modal.dataset.id||canWorkLog('UPDATE',modal.dataset.id);
-  host.innerHTML='<legend>先前維修未完成事項</legend><p>勾選後帶入本次事件；儲存成功後，來源事件的「未完成」會保留事項並標示完成日期，不再列入待辦。仍需處理的事項請填入本次「未完成」。</p>'+(!data.items?.length?'<p>目前沒有可延續的維修未完成事項。</p>':data.items.map((row,index)=>`<label><input type="checkbox" data-maintenance-pending-index="${index}" ${row.can_complete&&writable?'':'disabled'}><span>${esc(row.log_date)}｜${esc(row.service_name)}｜${esc(MAINTENANCE_EVENT_TYPES.find(([code])=>code===row.event_type)?.[1]||row.event_type)}<br>${esc(row.pending_text)}<small>${esc(row.project_code||'')} ${esc(row.project_name)}${row.reason?'｜'+esc(row.reason):''}</small></span></label>`).join(''));
+  host.innerHTML='<legend>先前維修未完成事項</legend><p>勾選後會帶入本次事件。</p>'+(!data.items?.length?'<p>目前沒有可延續的維修未完成事項。</p>':data.items.map((row,index)=>`<label><input type="checkbox" data-maintenance-pending-index="${index}" ${row.can_complete&&writable?'':'disabled'}><span>${esc(row.log_date)}｜${esc(row.service_name)}｜${esc(MAINTENANCE_EVENT_TYPES.find(([code])=>code===row.event_type)?.[1]||row.event_type)}<br>${esc(row.pending_text)}<small>${esc(row.project_code||'')} ${esc(row.project_name)}${row.reason?'｜'+esc(row.reason):''}</small></span></label>`).join(''));
  }catch(error){if(current())host.textContent='先前維修待辦讀取失敗：'+error.message;}},200);
 }
 for(const name of ['input','change'])document.addEventListener(name,event=>{

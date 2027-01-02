@@ -1263,7 +1263,7 @@ function riserSvg(layout,{title='',heading=RISER_VIEWS.riser,selected=null,relat
 async function openConstructionRiser(projectId,{onClose}={}){
   const dialog=document.createElement('dialog');dialog.className='matrix-import-dialog roster-v2 riser-dialog';dialog.setAttribute('aria-label','弱電工程昇位圖與線路');
   const tabs=[['diagram','昇位圖'],['topology','系統拓樸'],['links','線路清冊與配線設定'],['specs','設備規格'],['checks','工程檢核'],['versions','圖面版本']];
-  dialog.innerHTML=`<header class="roster-head"><div><h2>弱電工程昇位圖與線路</h2><p>由施工規劃清冊（設備與配線節點）、線路與設備規格自動產生；修改設備編號、樓層、配線或規格後重新產生即反映。</p></div><button type="button" class="roster-close" data-riser-close aria-label="關閉">×</button></header>
+  dialog.innerHTML=`<header class="roster-head"><div><h2>弱電工程昇位圖與線路</h2></div><button type="button" class="outline operation-guide-button" data-operation-guide="riser">操作說明</button><button type="button" class="roster-close" data-riser-close aria-label="關閉">×</button></header>
     <div class="roster-scroll"><div class="roster-item-chips" role="tablist">${tabs.map(([key,label],i)=>`<button type="button" class="outline" data-riser-tab="${key}" aria-pressed="${i===0}">${label}</button>`).join('')}</div>
     <div data-riser-body></div></div><output class="roster-status" role="status" aria-live="polite"></output>`;
   document.body.append(dialog);dialog.showModal();
@@ -1319,15 +1319,15 @@ async function openConstructionRiser(projectId,{onClose}={}){
   function syncFiberFields(form){const fiber=form.elements.namedItem('cable_type')?.value==='光纖';for(const el of form.querySelectorAll('[data-fiber-only]'))el.hidden=!fiber;}
   const fiberCores=form=>form.elements.namedItem('cable_type')?.value==='光纖'?form.elements.namedItem('fiber_cores')?.value.trim()||'':'';
   // 施工子項目與狀態依施工規劃清冊與設備施工進度（riserLinkWork），線路表單不再填寫，只說明目前的結果。
-  const workHint=l=>esc(`施工子項目與施工狀態依施工規劃清冊與設備施工進度自動同步，不需在此填寫${l?`（目前：${(l.construction_item_ids||[]).map(id=>`「${itemLabel(id)}」`).join('')||'沒有子項目'}，${CABLE_STATUS[l.status]}）`:''}。`
-    +(l&&l.items_source!=='roster'?'起點設備尚未在施工規劃清冊指派施工子項目，指派後狀態會依設備施工進度更新。':''));
+  const workHint=l=>l?`<p class="form-sync-hint span-all">${esc(`施工子項目：${(l.construction_item_ids||[]).map(id=>`「${itemLabel(id)}」`).join('')||'沒有子項目'}，${CABLE_STATUS[l.status]}。`
+    +(l.items_source!=='roster'?'起點設備尚未在施工規劃清冊指派施工子項目，指派後狀態會依設備施工進度更新。':''))}</p>`:'';
   // 單筆新增與在圖面上拉線共用的線路欄位。l 為欄位的值（修改的線路，或拉線表單已填的欄位）；saved 為已存在的線路；
   // many 為一次建立多條，不填只屬於單一線路的編號與實際長度。
   const linkFields=(l,{saved=l,many=false}={})=>`<label>線材類型<select name="cable_type">${options(CABLE_TYPES.map(t=>[t,t]),l?.cable_type||'','待設定')}</select></label><label>線材規格<input name="cable_spec" maxlength="120" value="${esc(l?.cable_spec||'')}"></label>
         ${many?'':cableNoField(l)}<label>所屬系統<input name="system" maxlength="80" value="${esc(l?.system||'')}"></label>
         <label>數量<input name="quantity" type="number" min="1" max="1000" value="${esc(l?.quantity||1)}"></label>${fiberCoresField(l)}
         ${many?'':actualLengthField(l)}
-        <p class="form-sync-hint span-all">${workHint(saved)}</p>
+        ${workHint(saved)}
         <label class="span-all">備註<input name="note" maxlength="1000" value="${esc(l?.note||'')}"></label>`;
   // 表單填寫的編號：依清冊時存空白；自訂編號不可與其他線路（含依清冊的編號）相同。
   function formCableNo(value,fromId,linkId){
@@ -1529,7 +1529,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
       return `<h3>線路資訊</h3><table class="roster-table roster-preview"><thead><tr><th>線路編號</th><th>起點</th><th>終點</th><th>線材／規格</th><th>數量</th><th>實際長度（公尺）</th><th>施工子項目</th><th>狀態</th></tr></thead><tbody>${e.links.map(l=>`<tr><th scope="row" data-label="線路編號">${linkNoText(l)}</th><td data-label="起點">${esc(code(l.from_equipment_id))}${l.from_port?' '+esc(l.from_port):''}</td><td data-label="終點">${esc(code(l.to_equipment_id))}${l.to_port?' '+esc(l.to_port):''}</td><td data-label="線材／規格">${esc(l.cable_type||'待設定')}／${esc(l.cable_spec||'待設定')}${l.fiber_cores?`／${l.fiber_cores} 芯`:''}</td><td data-label="數量">${l.quantity}</td><td data-label="實際長度（公尺）">${l.actual_length??'—'}</td><td data-label="施工子項目">${linkItemsText(l)}</td><td data-label="狀態">${linkStatusText(l)}</td></tr>`).join('')}</tbody></table>
         ${e.kind==='trunk'&&canManage?`<div class="construction-plan-actions"><button type="button" class="outline" data-node-link-open="${esc(e.links[0].id)}">修改這條連接</button></div>`:''}`;}
     if(!selected&&linkMode)return '';
-    if(!selected)return `<p class="form-sync-hint">點選設備可查看資料與上下游線路（會以高亮顯示）；點選線路可查看起點、終點與施工狀態；點選設備群組可展開個別設備。點選交換器等配線節點可${canManage?'設定':'查看'}它與其他交換器的連接（上聯、下聯與連接埠）。${canManage?'直接拖曳設備或設備群組即可調整位置（手機、平板先按住約半秒再拖曳），線路與樓層標示會跟著移動，放開後自動儲存並縮放到完整顯示圖面（已自行放大或移動圖面時保持不變，按「適應視窗」恢復），可按「復原移動」還原。用滑鼠拖曳建築物名稱可調整左右順序；要輸入方框的寬高、調整建築物順序或線路走向請按「調整版面」。要連接兩個圖塊請按「新增線路」。':''}</p>`;
+    if(!selected)return `<p class="form-sync-hint">點選設備、群組或線路可查看資料。</p>`;
     const d=devices.get(selected);if(!d)return '';const rel=riserRelated(layout.links,selected),own=links.filter(l=>l.from_equipment_id===d.id||l.to_equipment_id===d.id);
     return `<h3>${esc(d.code)} ${esc(equipmentOwnName(d))}</h3><p>${esc([d.type,d.model].filter(Boolean).join('／')||'未填類型')}｜${esc(d.buildingLabel)} ${esc(d.floorLabel)}${d.location&&d.location!==d.floorLabel?' '+esc(d.location):''}｜施工主項目：${esc([...new Set(d.plans)].join('、'))}</p>${specText(d.id)}
       <p>上游：${esc([...rel.up].map(code).join(' → ')||'無')}｜下游：${rel.down.size?esc([...rel.down].map(code).sort(naturalCompare).slice(0,20).join('、'))+(rel.down.size>20?` 等 ${rel.down.size} 台`:''):'無'}</p>
@@ -1556,7 +1556,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
     return `<section class="riser-node-links" aria-label="${esc(d.code)} 的交換器連接"><h4>交換器連接<small>與其他交換器、機櫃等配線節點之間的線路</small></h4>
       ${list.length?`<div class="roster-table-scroll"><table class="roster-table roster-preview"><thead><tr><th>方向</th><th>連接設備</th><th>本機連接埠</th><th>對方連接埠</th><th>線材／規格</th><th>線路編號</th><th>狀態</th>${canManage?'<th>操作</th>':''}</tr></thead><tbody>${rows}</tbody></table></div>`
         :`<p class="form-sync-hint">尚未設定與其他交換器或節點的連接${canManage?'，可按「新增連接」設定上聯或下聯':''}。</p>`}
-      ${terminals.length?`<p class="form-sync-hint">接入的終端設備 ${terminals.length} 台：${esc(terminals.slice(0,12).join('、'))}${terminals.length>12?' 等':''}；終端設備的配線目的地請在施工規劃清冊或「線路清冊與配線設定」修改。</p>`:''}
+      ${terminals.length?`<p class="form-sync-hint">接入的終端設備 ${terminals.length} 台：${esc(terminals.slice(0,12).join('、'))}${terminals.length>12?' 等':''}</p>`:''}
       ${editing?nodeLinkForm(d,list.find(l=>l.id===nodeLinkEdit.link)||null):canManage?'<div class="construction-plan-actions"><button type="button" class="outline" data-node-link-edit="">新增連接</button></div>':''}</section>`;
   }
   // 新連接的所屬系統：沿用此節點線路最常用的系統。
@@ -1577,7 +1577,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
       ${device(down,'起點設備')}${port('from_port','起點連接埠')}
       ${device(up,'終點設備')}${port('to_port','終點連接埠')}
       ${linkFields(v,{saved:null,many})}
-      <p class="form-sync-hint span-all">線路方向由下游到上游：終端設備 → 交換器、樓層交換器 → 核心交換器，系統拓樸依此分層。</p>
+      <p class="form-sync-hint span-all">線路方向由下游到上游：終端設備 → 交換器、樓層交換器 → 核心交換器。</p>
       <p class="danger-text span-all" role="alert" data-draw-error hidden></p>
       <div class="construction-plan-actions span-all"><button class="primary">新增線路</button><button type="button" class="outline" data-draw-link-swap>對調起點與終點</button><button type="button" class="outline" data-draw-link-clear>取消</button></div></form>`;
   }
@@ -1595,7 +1595,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
       ${fiberCoresField(l)}<label>數量<input name="quantity" type="number" min="1" max="1000" value="${l?.quantity||1}"></label>
       <label>所屬系統<input name="system" maxlength="80" value="${esc(system)}" placeholder="例如 網路系統"></label>${cableNoField(l)}
       ${actualLengthField(l)}
-      <p class="form-sync-hint span-all">上聯為本機接到上游交換器（例如樓層交換器接核心交換器），系統拓樸依上聯分層。${workHint(l)}備註沿用線路原值，可在「線路清冊與配線設定」修改。</p>
+      ${workHint(l)}
       <div class="construction-plan-actions span-all"><button class="primary">${l?'儲存連接':'新增連接'}</button><button type="button" class="outline" data-node-link-cancel>取消</button></div></form>`;
   }
   // 線路清冊表格：點表頭（線路編號、起點、終點）切換小→大／大→小；手機版不顯示表頭，改用表格上方的「排序」選單。
@@ -1627,10 +1627,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
         <label>所屬系統<input name="system" maxlength="80" placeholder="例如 監視系統"></label><label>自訂線路編號前綴（選填，留空依施工規劃清冊）<input name="prefix" maxlength="60" placeholder="例如 C2-"></label>
         <label>連接埠前綴（選填）<input name="port" maxlength="20" placeholder="例如 P，依序 P1、P2…"></label>${fiberCoresField(null,'網路線')}
         <label class="construction-item-check span-all"><input type="checkbox" name="skip_linked" checked>略過已有線路的設備（交換器等節點為已有上聯）</label>
-        <output class="span-all" data-batch-count></output><div class="construction-plan-actions span-all"><button class="primary">建立線路</button></div></form>
-        <p class="form-sync-hint">例如：類型「網路攝影機」、樓層 2F、編號 CAM10～CAM20，目的地 SW-02、網路線 CAT.6，會建立 11 條線路。線路編號依施工規劃清冊的設備編號（CAM10～CAM20），不需輸入；未填的規格、長度與連接埠會標示「待設定」，不會自動產生。施工子項目與施工狀態依施工規劃清冊與設備施工進度自動同步。已在施工規劃清冊填寫建築物的設備，也可在清冊用「依建築物自動配線」一次建立。</p>
-        <p class="form-sync-hint">交換器之間也可批次設定：設備類型選「PoE 交換器」等節點類型，例如編號 SW02～SW04、目的地 CORE-SW01、線材光纖，會建立 3 條上聯線路（系統拓樸依上聯分層）；目的地在其下游的交換器會略過，避免形成迴圈。「全部類型」只包含攝影機等終端設備。</p>
-        <p class="form-sync-hint">影音設備（例如 VS1828KIT）：起點填下游、終點填上游，依序為 分配器→筆電、接收器→分配器、螢幕或投影機→接收器；分配器到接收器的 RJ-45 是影像線路，不接網路交換器。</p></details>
+        <output class="span-all" data-batch-count></output><div class="construction-plan-actions span-all"><button class="primary">建立線路</button></div></form></details>
       <details class="roster-panel" ${l?'open':''}><summary>${l?'修改線路':'新增單條線路（例如樓層交換器至核心交換器）'}</summary><form class="roster-editor" data-link-form="single">
         <label>起點設備<select name="from_equipment_id" required>${deviceOptions(l?.from_equipment_id||'')}</select></label><label>起點連接埠<input name="from_port" maxlength="80" value="${esc(l?.from_port||'')}"></label>
         <label>終點設備<select name="to_equipment_id" required>${deviceOptions(l?.to_equipment_id||'')}</select></label><label>終點連接埠<input name="to_port" maxlength="80" value="${esc(l?.to_port||'')}"></label>
@@ -1648,8 +1645,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
     return `<details class="roster-panel" data-link-export ${linkExportOpen?'open':''}><summary>匯出 Excel 線路清冊</summary>
       <fieldset class="riser-export-columns"><legend>選擇要匯出的欄位</legend>${RISER_LINK_COLUMNS.map(([key,label])=>`<label class="construction-item-check"><input type="checkbox" data-export-column value="${key}" ${chosen.has(key)?'checked':''}>${esc(label)}</label>`).join('')}</fieldset>
       <div class="construction-plan-actions riser-export-actions"><button type="button" class="outline" data-export-select="all">全選</button><button type="button" class="outline" data-export-select="none">全部取消</button>
-        <output data-export-count>${exportCountText(chosen.size)}</output><button type="button" class="primary" data-riser-export="xlsx" ${chosen.size?'':'disabled'}>匯出 Excel</button></div>
-      <p class="form-sync-hint">要修改後再匯入時，請保留「起點設備」「終點設備」（建議也保留「線路編號」）；匯入只更新檔案中有的欄位。施工子項目與施工狀態依施工規劃清冊與設備施工進度，只供參考，匯入時不套用。</p></details>`;
+        <output data-export-count>${exportCountText(chosen.size)}</output><button type="button" class="primary" data-riser-export="xlsx" ${chosen.size?'':'disabled'}>匯出 Excel</button></div></details>`;
   }
   const exportCountText=n=>n?`已選 ${n} 個欄位`:'請至少勾選一個欄位';
   function updateExportCount(){
@@ -1659,9 +1655,6 @@ async function openConstructionRiser(projectId,{onClose}={}){
   // Excel 匯入線路清冊（管理權限）：選擇檔案後完整預覽，確認後同一次儲存（任一條失敗則全部不寫入）。
   function linkImportPanel(){
     return `<details class="roster-panel" data-link-import ${linkImport||linkImportOpen?'open':''}><summary>Excel 匯入線路清冊</summary>
-      <p class="form-sync-hint">${['欄位與「匯出 Excel 線路清冊」相同，可先匯出目前的線路，修改或新增列後再匯入；「起點設備」「終點設備」必填（填施工規劃清冊的設備編號），其他欄位可只匯出需要的欄位，檔案沒有的欄位保留原值。',
-        '有填線路編號且系統已有該編號時更新該線路，否則依起點與終點對應既有線路，找不到才新增。線路編號留空或填起點設備編號時依施工規劃清冊，其他值為自訂編號。空白儲存格保留原值（不會清除），線材類型或規格填「待設定」表示清除；檔案沒有的線路不會刪除。',
-        `施工子項目與施工狀態依施工規劃清冊與設備施工進度自動同步，檔案的值不套用。每次最多 ${RISER_LINK_IMPORT_LIMIT} 條。`].join('')}</p>
       <div class="construction-plan-actions"><label class="outline-file">選擇 Excel 檔案<input type="file" data-link-import-file accept=".xlsx"></label></div>
       <div data-link-import-preview>${linkImportPreview()}</div></details>`;
   }
@@ -1694,14 +1687,12 @@ async function openConstructionRiser(projectId,{onClose}={}){
     const cell=(d,[field,label,min,max,integer])=>canManage?`<input type="number" min="${min}" max="${max}" step="${integer?1:0.1}" inputmode="decimal" data-spec-id="${esc(d.id)}" data-spec-field="${field}" value="${esc(specValue(d.id,field))}" aria-label="${esc(d.code)} ${esc(label)}">`:esc(specValue(d.id,field)||'—');
     const rack=d=>canManage?`<select data-spec-id="${esc(d.id)}" data-spec-field="rack_equipment_id" aria-label="${esc(d.code)} 安裝機櫃">${options(racks.filter(r=>r.id!==d.id).map(r=>[r.id,r.code]),specValue(d.id,'rack_equipment_id'),'未指定')}</select>`:esc(specValue(d.id,'rack_equipment_id')?code(specValue(d.id,'rack_equipment_id')):'—');
     const note=d=>canManage?`<input maxlength="500" data-spec-id="${esc(d.id)}" data-spec-field="note" value="${esc(specValue(d.id,'note'))}" aria-label="${esc(d.code)} 規格備註">`:esc(specValue(d.id,'note')||'—');
-    return `<p class="form-sync-hint">設備規格以清冊設備識別碼關聯（不另建設備資料），用於工程檢核：PoE 供電（交換器預算與下游設備耗電）、連接埠數量、機櫃容量（U）。空白表示未填，檢核會標示「待確認」或「無法判定」。</p>
-      ${canManage?`<details class="roster-panel"><summary>批次設定規格</summary><form class="roster-editor" data-spec-form="batch">
+    return `${canManage?`<details class="roster-panel"><summary>批次設定規格</summary><form class="roster-editor" data-spec-form="batch">
         <label>設備類型<select name="type">${options(typeList().map(t=>[t,t]),'','全部類型')}</select></label><label>所屬樓層<select name="floor">${options(floorList().map(f=>[f,f]),'','全部樓層')}</select></label>
         <label>起始編號<input name="from" maxlength="80" placeholder="例如 CAM10"></label><label>結束編號<input name="to" maxlength="80" placeholder="例如 CAM20"></label>
         ${fields.map(([field,label,min,max,integer])=>`<label>${esc(label)}<input name="${field}" type="number" min="${min}" max="${max}" step="${integer?1:0.1}" placeholder="空白為不變更"></label>`).join('')}
         <label>安裝於機櫃<select name="rack_equipment_id"><option value="__keep">不變更</option><option value="">清除</option>${racks.map(r=>`<option value="${esc(r.id)}">${esc(r.code)}</option>`).join('')}</select></label>
-        <output class="span-all" data-spec-batch-count></output><div class="construction-plan-actions span-all"><button class="primary">套用到符合的設備</button></div></form>
-        <p class="form-sync-hint">例如：類型「網路攝影機」、樓層 2F、編號 CAM10～CAM20、耗電 6.5，會更新 11 台設備的耗電；空白欄位不變更，未儲存的表格修改也會一併保留。</p></details>`:''}
+        <output class="span-all" data-spec-batch-count></output><div class="construction-plan-actions span-all"><button class="primary">套用到符合的設備</button></div></form></details>`:''}
       <div class="drawing-filter-bar riser-toolbar"><label>設備類型<select data-spec-filter="type">${options(typeList().map(t=>[t,t]),specFilter.type,'全部類型')}</select></label><label>所屬樓層<select data-spec-filter="floor">${options(floorList().map(f=>[f,f]),specFilter.floor,'全部樓層')}</select></label>
         <label>搜尋<input type="search" data-spec-filter="search" value="${esc(specFilter.search)}" placeholder="編號、名稱、類型"></label><label class="construction-item-check"><input type="checkbox" data-spec-filter="nodes" ${specFilter.nodes?'checked':''}>只顯示配線節點</label></div>
       ${canManage?`<div class="construction-plan-actions"><button type="button" class="primary" data-spec-save ${specDraft.size?'':'disabled'}>儲存規格變更（${specDraft.size} 台）</button>${specDraft.size?'<button type="button" class="outline" data-spec-discard>放棄變更</button>':''}</div>`:''}
@@ -1711,7 +1702,7 @@ async function openConstructionRiser(projectId,{onClose}={}){
   }
   function checksTab(){
     const labels={warn:'需處理',pending:'待確認',unknown:'無法判定',ok:'符合'};
-    return `<p class="form-sync-hint">依現有資料可判定的工程檢核（PoE、連接埠、機櫃容量依「設備規格」計算）；資料不足時標示「無法判定」或「待確認」。法規與技術標準的適用性須依工程類型、契約與設計圖說確認，系統檢核不取代專業審查。</p>
+    return `<p class="form-sync-hint">系統檢核不取代專業審查。</p>
       <div class="roster-table-scroll"><table class="roster-table"><thead><tr><th>結果</th><th>項目</th><th>說明</th></tr></thead><tbody>${riserChecks(devices,links,specs).map(c=>`<tr><td data-label="結果"><span class="riser-check ${c.level}">${labels[c.level]}</span></td><th scope="row" data-label="項目">${esc(c.title)}</th><td data-label="說明">${esc(c.detail)}</td></tr>`).join('')||'<tr><td colspan="3">目前沒有需要處理的項目。</td></tr>'}</tbody></table></div>`;
   }
   function versionsTab(){
@@ -1724,10 +1715,9 @@ async function openConstructionRiser(projectId,{onClose}={}){
     return `${canManage?`<details class="roster-panel" ${versions.length?'':'open'}><summary>儲存目前圖面為新版本</summary><form class="roster-editor" data-version-form>
         <label>版本名稱<input name="title" maxlength="160" required value="${esc(`${project?.name||''} 弱電工程圖 v${next}`.trim())}"></label><label>圖面<select name="view">${options(Object.entries(RISER_VIEWS),'riser')}</select></label>
         <label>圖面尺寸<select name="paper">${options(RISER_PAPERS,'A3')}</select></label><label class="span-all">說明（選填）<input name="note" maxlength="1000" placeholder="例如：依會勘結果調整 2F 配線"></label>
-        <p class="form-sync-hint span-all">依目前的篩選條件（建築物、樓層、系統）、展開狀態與已儲存的版面保存圖面快照（含圖示，上限 1.5 MB）與資料摘要。草稿可核定，核定後不可修改或刪除；之後的異動請儲存新版本。</p>
         <div class="construction-plan-actions span-all"><button class="primary">儲存新版本</button></div></form></details>`:''}
       <p class="roster-total">圖面版本共 <b>${versions.length}</b> 版${versions.some(v=>v.data_summary?.fingerprint!==current)?'；標示「資料已異動」的版本與目前的設備、線路、規格或版面不同':''}</p>
-      <div class="construction-plan-actions"><button type="button" class="outline" data-site-views-project="${esc(projectId)}">同步到案場承攬系統</button><span class="form-sync-hint">選擇要在案場承攬系統顯示的昇位圖、系統拓樸版本與工程圖。</span></div>
+      <div class="construction-plan-actions"><button type="button" class="outline" data-site-views-project="${esc(projectId)}">同步到案場承攬系統</button></div>
       <div class="roster-table-scroll"><table class="roster-table"><thead><tr><th>版本</th><th>名稱</th><th>圖面</th><th>狀態</th><th>建立</th><th>與目前資料</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan="7">尚未儲存圖面版本。</td></tr>'}</tbody></table></div>`;
   }
   function render(){

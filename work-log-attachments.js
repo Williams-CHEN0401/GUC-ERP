@@ -16,10 +16,10 @@ function workLogAttachmentMeta(row){
  return [formatBytes(row.file_size),uploader,formatDateTime(row.uploaded_at),row.description].filter(Boolean).join(' · ');
 }
 function workLogAttachmentSection(logId){
- const rows=workLogAttachments(logId),fresh=rows.filter(row=>freshWorkLogAttachments.has(row.id)).length,limited=rows.some(row=>!canDeleteWorkLogAttachment(row));
- const hint=!rows.length?'還沒有附件。上傳後會列在這裡，可以檢視內容，也可以刪除自己誤上傳的檔案。'
-  :fresh?`剛上傳 ${fresh} 個檔案，請檢視內容；傳錯了可以直接刪除，確認無誤後關閉視窗即可。`:'可以檢視內容，也可以刪除自己誤上傳的檔案。';
- return `<section class="work-log-attachments span-2" id="workLogAttachments" data-attachment-log="${esc(logId)}" aria-label="已上傳的附件"><h3>已上傳的附件（${rows.length}）</h3><p>${hint}${limited?'其他人上傳的檔案，只有上傳者或管理員可以刪除。':''}</p>${rows.length?`<ul>${rows.map(row=>`<li${freshWorkLogAttachments.has(row.id)?' class="is-new"':''}><div><strong>${esc(workLogAttachmentName(row))}</strong>${freshWorkLogAttachments.has(row.id)?'<em>剛上傳</em>':''}<small>${esc(workLogAttachmentMeta(row))}</small></div><div class="work-log-attachment-actions"><button type="button" class="outline" data-attachment-view="${esc(row.id)}" aria-label="檢視「${esc(workLogAttachmentName(row))}」">檢視</button>${canDeleteWorkLogAttachment(row)?`<button type="button" class="outline work-log-attachment-delete" data-attachment-remove="${esc(row.id)}" aria-label="刪除「${esc(workLogAttachmentName(row))}」">刪除</button>`:''}</div></li>`).join('')}</ul>`:''}</section>`;
+ const rows=workLogAttachments(logId),fresh=rows.filter(row=>freshWorkLogAttachments.has(row.id)).length;
+ const hint=!rows.length?'還沒有附件。'
+  :fresh?`剛上傳 ${fresh} 個檔案，請檢視內容；傳錯了可以直接刪除。`:'';
+ return `<section class="work-log-attachments span-2" id="workLogAttachments" data-attachment-log="${esc(logId)}" aria-label="已上傳的附件"><h3>已上傳的附件（${rows.length}）</h3>${hint?`<p>${hint}</p>`:''}${rows.length?`<ul>${rows.map(row=>`<li${freshWorkLogAttachments.has(row.id)?' class="is-new"':''}><div><strong>${esc(workLogAttachmentName(row))}</strong>${freshWorkLogAttachments.has(row.id)?'<em>剛上傳</em>':''}<small>${esc(workLogAttachmentMeta(row))}</small></div><div class="work-log-attachment-actions"><button type="button" class="outline" data-attachment-view="${esc(row.id)}" aria-label="檢視「${esc(workLogAttachmentName(row))}」">檢視</button>${canDeleteWorkLogAttachment(row)?`<button type="button" class="outline work-log-attachment-delete" data-attachment-remove="${esc(row.id)}" aria-label="刪除「${esc(workLogAttachmentName(row))}」">刪除</button>`:''}</div></li>`).join('')}</ul>`:''}</section>`;
 }
 function renderWorkLogAttachments(){
  const host=document.querySelector('#workLogAttachments');if(!host)return;
